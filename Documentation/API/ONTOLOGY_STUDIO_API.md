@@ -53,11 +53,93 @@ Neo4j mutations are performed by Learn Ontology.
 | POST | `/entities/{id}/properties` | Add typed property |
 | PATCH/DELETE | `/properties/{id}` | Property edits |
 | POST/PATCH/DELETE | `/relationships[/id]` | Directed edge CRUD |
+| GET | `/export` | Download every blueprint as a portable zip bundle |
+| POST | `/import` | Merge a bundle (zip or single JSON) by name in one revision; `dry_run` previews |
 
 All graph mutations take `expected_revision`; stale writes return HTTP 409.
 For a world that has no Ontology Studio definition graph, the first read returns
 `revision: 0`. Every successful mutation creates a new immutable revision.
 IDs are UUIDs, not display names.
+
+### AI generation flag
+
+Entities, properties and relationships each carry `ai_generation_allowed`
+(boolean, default `true`). It is the World Builder's policy for future instance
+agents: `false` means an agent must not create instances of that entity type,
+fill that property, or create that kind of edge, and leaves it to a human. Send
+it on any create or `PATCH`; omit it to keep the current value. The graph,
+revision snapshots and blueprint bundles include it.
+
+The flag is advisory today. No agent reads it yet, and Learn Ontology ignores it
+(it proposes definitions, not instances). Rows that existed before the column
+was added read as `true`, which matches the earlier behaviour.
+
+Use the existing `description` field to tell both people and agents what a
+definition means and how to fill it. There is no separate agent-only description.
+
+### Blueprint bundles (export and import)
+
+`GET /export` returns `application/zip` with
+`Content-Disposition: attachment; filename="<world-slug>-blueprints.zip"`:
+
+```
+manifest.json                 format, format_version, name, description, exported_at,
+                              source_revision, counts, blueprints (file order), relationships
+blueprints/001-item.json      {name, description, aliases, parent, ai_generation_allowed,
+                               properties: [{name, data_type, description, required, cardinality,
+                                             constraints, semantic_type, definition, value_schema,
+                                             ai_generation_allowed}]}
+relationships.json            [{name, source, target, description, cardinality, inverse_name,
+                                ai_generation_allowed}]
+```
+
+`format` is `shreckworld.ontology-blueprints` and `format_version` is `1`. A
+blueprint holds one entity type and only its own properties; inherited ones stay
+on the parent's file. Properties are ordered by `definition.sheet.order`, then by
+name. `definition` and `value_schema` are copied verbatim, custom keys included.
+`parent`, `source` and `target` are blueprint names, so a bundle has no
+world-local ids. It also leaves out revisions, `review_status` and source
+`evidence`, which can quote licensed rulebook text.
+
+`POST /import` is `multipart/form-data` with `file` (the zip, or the same bundle
+as one JSON document with `blueprints` and `relationships` inline),
+`expected_revision`, and optional `dry_run` (default `false`). Rules:
+
+- The bundle must be self-contained: every `parent`, `source` and `target`
+  names a blueprint in it. Names are unique ignoring case, inheritance is
+  acyclic, and every property passes the same `validate_property_spec` check as
+  a manual create. Anything else is HTTP 422 with
+  `Invalid blueprint bundle: <reason>`. A newer `format_version`, a file over
+  5 MB and an unsafe or missing archive path are also 422.
+- Matching is by name, ignoring case: entity types by name, properties by name
+  within their type, relationships by source, name and target.
+- **Existing definitions are never changed.** Missing entity types, properties
+  and relationships are created. Matches are listed under `unchanged`. When a
+  match differs in a way that matters, it is also listed under `conflicts` with
+  `reason` `parent_differs` or `data_type_differs`, plus the `existing` and
+  `incoming` values. Conflicts don't block the import.
+- If a soft-deleted entity type has the same exact name, its row is reused with
+  the imported fields, and its old properties are removed.
+- The import is one revision. A bundle that adds nothing creates no revision.
+  A stale `expected_revision` is HTTP 409 before anything is written. With
+  `dry_run=true`, the response is the same report, with no write.
+
+Response:
+
+```json
+{
+  "dry_run": false, "bundle": {"name": "Pendragon 6e", "source_revision": 135},
+  "base_revision": 0, "revision": 1,
+  "created": {"entities": ["Item"], "properties": [{"entity": "Item", "name": "Value"}],
+              "relationships": [{"source": "Player Knight", "name": "owns", "target": "Item"}]},
+  "unchanged": {"entities": [], "properties": [], "relationships": []},
+  "conflicts": [],
+  "graph": {"revision": 1, "entities": [], "properties": [], "relationships": []}
+}
+```
+
+The service lives in `app/services/ontology_bundles.py`, and the contract in
+`app/schemas/ontology_bundles.py`.
 
 ### Example: request learning
 
@@ -299,9 +381,12 @@ The source list is available only to authenticated world managers; distinguish
 Deploy Shrecknet config publisher and `shreckconfig` before ShreckWorld
 API/workers to ensure model targets are present. New SQL tables are additive,
 imported in `app.models`, and created by existing ShreckWorld schema setup.
+`create_schema()` adds `ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1` to the
+entity, property and relationship tables of an existing database; no manual
+migration is needed. To roll back, run the previous image: it ignores the column.
 Backups should retain the existing ShreckWorld SQLite data. Legacy
 Shrecknet/Core models and graph instances remain unchanged.
 
-Run `cd shreckworld && pytest tests/test_ontology_studio.py`, then the
+Run `cd shreckworld && pytest tests/test_ontology_studio.py tests/test_ontology_bundles.py`, then the
 full ShreckWorld suite. This change does not include the separate
 ShreckOS frontend repository or its production build.

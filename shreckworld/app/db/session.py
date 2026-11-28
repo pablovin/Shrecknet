@@ -75,10 +75,19 @@ def create_schema() -> None:
                 "semantic_type": "VARCHAR(100)",
                 "definition": "JSON NOT NULL DEFAULT '{}'",
                 "value_schema": "JSON NOT NULL DEFAULT '{}'",
+                "ai_generation_allowed": "BOOLEAN NOT NULL DEFAULT 1",
             }.items():
                 if name not in columns:
                     connection.execute(text(
                         f"ALTER TABLE shreckworld_ontology_properties ADD COLUMN {name} {definition}"
+                    ))
+        # Existing definitions stay agent-fillable, matching the behaviour before the flag existed.
+        for table in ("shreckworld_ontology_entities", "shreckworld_ontology_relationships"):
+            if table in inspector.get_table_names():
+                columns = {column["name"] for column in inspector.get_columns(table)}
+                if "ai_generation_allowed" not in columns:
+                    connection.execute(text(
+                        f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
         if "shreckworld_ontology_runs" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_ontology_runs")}

@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +18,7 @@ from app.models.document import (
 from app.models.shreckworld import ShreckWorldLibraryItem
 from app.models.ontology_studio import OntologyLearnRun, OntologyLearnSource, OntologyLearnChapter, OntologyLearnWindow, OntologyRevision
 from app.services import ontology_studio as service
+from app.services import ontology_bundles
 from app.services.ontology_compact import CONTRACT_VERSION, proposal_counts
 from app.services.ontology_discovery_batches import build_discovery_batches
 from app.services.book_map_contract import read_book_map
@@ -37,12 +38,14 @@ class EntityCreate(Versioned):
     description: str = ""
     aliases: list[str] = Field(default_factory=list)
     parent_id: str | None = None
+    ai_generation_allowed: bool = True
 
 class EntityPatch(Versioned):
     name: str | None = None
     description: str | None = None
     aliases: list[str] | None = None
     parent_id: str | None = None
+    ai_generation_allowed: bool | None = None
 
 class PropertyCreate(Versioned):
     name: str = Field(min_length=1)
@@ -54,6 +57,7 @@ class PropertyCreate(Versioned):
     semantic_type: str | None = None
     definition: dict = Field(default_factory=dict)
     value_schema: dict = Field(default_factory=dict)
+    ai_generation_allowed: bool = True
 
 class PropertyPatch(Versioned):
     name: str | None = None
@@ -65,6 +69,7 @@ class PropertyPatch(Versioned):
     semantic_type: str | None = None
     definition: dict | None = None
     value_schema: dict | None = None
+    ai_generation_allowed: bool | None = None
 
 class RelationshipCreate(Versioned):
     name: str = Field(min_length=1)
@@ -73,6 +78,7 @@ class RelationshipCreate(Versioned):
     description: str = ""
     cardinality: str = "many"
     inverse_name: str | None = None
+    ai_generation_allowed: bool = True
 
 class RelationshipPatch(Versioned):
     name: str | None = None
@@ -81,6 +87,7 @@ class RelationshipPatch(Versioned):
     description: str | None = None
     cardinality: str | None = None
     inverse_name: str | None = None
+    ai_generation_allowed: bool | None = None
 
 class LearnRequest(Strict):
     idempotency_key: str = Field(min_length=1, max_length=128)
@@ -184,6 +191,29 @@ def revisions(ontology_id: int, token: str = Depends(oauth2_scheme),
              "created_at": r.created_at, "snapshot": r.snapshot} for r in db.scalars(
         select(OntologyRevision).where(OntologyRevision.root_id == root.id)
         .order_by(OntologyRevision.revision.desc()).limit(100))]
+
+@router.get("/export")
+def export_blueprints(ontology_id: int, token: str = Depends(oauth2_scheme),
+                      _: ShrecknetPrincipal = Depends(require_world_manager),
+                      db: Session = Depends(get_db)):
+    """Download every blueprint of this world as a portable zip bundle."""
+    world = resolve_ontology(ontology_id, token)
+    data, filename = ontology_bundles.export_zip(db, ontology_id, world.name, world.description)
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+@router.post("/import")
+def import_blueprints(ontology_id: int, file: UploadFile = File(...),
+                      expected_revision: int = Form(ge=0), dry_run: bool = Form(False),
+                      token: str = Depends(oauth2_scheme),
+                      user: ShrecknetPrincipal = Depends(require_world_manager),
+                      db: Session = Depends(get_db)):
+    """Merge a bundle (zip or single JSON) by name in one revision; dry_run only reports."""
+    auth(ontology_id, token)
+    data = file.file.read(ontology_bundles.MAX_UPLOAD_BYTES + 1)
+    bundle = ontology_bundles.read_bundle(data)
+    return ontology_bundles.import_bundle(db, ontology_id, bundle, expected_revision,
+                                          user.user_id, dry_run)
 
 @router.post("/entities")
 def create_entity(ontology_id: int, data: EntityCreate, token: str = Depends(oauth2_scheme),

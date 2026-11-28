@@ -173,6 +173,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             id=entity["id"], root_id=owner.id, name=entity["name"],
             description=entity.get("description", ""), aliases=entity.get("aliases", []),
             evidence=entity.get("evidence", []), review_status=entity.get("review_status", "approved"),
+            ai_generation_allowed=entity.get("ai_generation_allowed", True),
         ))
     db.flush()
     for entity in previous.get("entities", []):
@@ -188,6 +189,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             definition=prop.get("definition", {}),
             value_schema=prop.get("value_schema", {}),
             evidence=prop.get("evidence", []),
+            ai_generation_allowed=prop.get("ai_generation_allowed", True),
         ))
     for relation in previous.get("relationships", []):
         db.add(OntologyRelationship(
@@ -195,6 +197,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             target_id=relation["target_id"], name=relation["name"],
             description=relation.get("description", ""), cardinality=relation.get("cardinality", "many"),
             inverse_name=relation.get("inverse_name"), evidence=relation.get("evidence", []),
+            ai_generation_allowed=relation.get("ai_generation_allowed", True),
         ))
     snapshot(db, owner, author)
     run.proposals = [{key: value for key, value in proposal.items() if key != "decision"}
@@ -265,15 +268,17 @@ def graph(session: Session, ontology_id: int) -> dict:
     entity_ids = set(ids)
     return {"revision": owner.revision,
         "entities": [{"id": e.id, "name": e.name, "description": e.description, "aliases": e.aliases,
-                      "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status} for e in entities],
+                      "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status,
+                      "ai_generation_allowed": e.ai_generation_allowed} for e in entities],
         "properties": [{"id": p.id, "entity_id": p.entity_id, "name": p.name, "data_type": p.data_type,
                         "required": p.required, "cardinality": p.cardinality, "description": p.description,
                         "constraints": p.constraints, "semantic_type": p.semantic_type,
                         "definition": p.definition or {}, "value_schema": p.value_schema or {},
-                        "evidence": p.evidence} for p in props],
+                        "evidence": p.evidence, "ai_generation_allowed": p.ai_generation_allowed} for p in props],
         "relationships": [{"id": r.id, "source_id": r.source_id, "target_id": r.target_id,
                            "name": r.name, "description": r.description, "cardinality": r.cardinality,
-                           "inverse_name": r.inverse_name, "evidence": r.evidence} for r in rels
+                           "inverse_name": r.inverse_name, "evidence": r.evidence,
+                           "ai_generation_allowed": r.ai_generation_allowed} for r in rels
                           if r.source_id in entity_ids and r.target_id in entity_ids]}
 
 def revision_check(owner: WorldOntology, expected_revision: int) -> None:
@@ -316,7 +321,8 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
                       OntologyEntity.name == name)):
         raise HTTPException(409, "Entity name already exists")
     row = OntologyEntity(root_id=owner.id, name=name, description=data.get("description", ""),
-                         aliases=data.get("aliases", []), parent_id=data.get("parent_id"))
+                         aliases=data.get("aliases", []), parent_id=data.get("parent_id"),
+                         ai_generation_allowed=data.get("ai_generation_allowed", True))
     session.add(row)
     snapshot(session, owner, author)
     session.commit()
@@ -329,7 +335,7 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
     row = resolve_entity(session, owner, entity_id)
     if "parent_id" in data:
         validate_parent(session, owner, entity_id, data["parent_id"])
-    for field in ("name", "description", "aliases", "parent_id"):
+    for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed"):
         if field in data:
             setattr(row, field, data[field])
     if not isinstance(row.name, str) or not row.name.strip():

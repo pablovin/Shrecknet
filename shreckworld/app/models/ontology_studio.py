@@ -28,6 +28,8 @@ class OntologyEntity(Base):
     evidence: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     review_status: Mapped[str] = mapped_column(String(24), default="approved", nullable=False)
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Admin policy for future instance agents: may an agent create or fill this? Advisory today.
+    ai_generation_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):
@@ -46,6 +48,8 @@ class OntologyProperty(Base):
     # Describes fields each implementing instance must expose, not instance data.
     value_schema: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     evidence: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # Admin policy for future instance agents: may an agent create or fill this? Advisory today.
+    ai_generation_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     __table_args__ = (UniqueConstraint("entity_id", "name", name="uq_world_ontology_property_name"),)
 
 class OntologyRelationship(Base):
@@ -59,6 +63,8 @@ class OntologyRelationship(Base):
     cardinality: Mapped[str] = mapped_column(String(16), default="many", nullable=False)
     inverse_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     evidence: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # Admin policy for future instance agents: may an agent create or fill this? Advisory today.
+    ai_generation_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     __table_args__ = (UniqueConstraint("root_id", "source_id", "target_id", "name", name="uq_world_ontology_relationship"),)
 
 class OntologyRevision(Base):

@@ -1,0 +1,26 @@
+# Knowledge Graph Objects Workflow
+
+Run:
+
+```bash
+SHRECKNET_ONTOLOGY_ID=3 SHRECKNET_KG_ENTITY_NAME="Player Knight" \
+python python_sdk/examples/02_ontology_management/06_knowledge_graph_objects.py
+```
+
+Covers:
+- read the member-readable blueprint with `sdk.shreckworld.blueprint(ontology_id)`
+- create an object from a blueprint entity type with `sdk.knowledge_graph.create(...)`
+- edit values with `expected_revision`; each `values` entry replaces that property's slots
+- read `drift` warnings (`retired_property`, `missing_required`, ...) and `blueprint_stale`
+- link objects with `sdk.knowledge_graph.link(...)` through a blueprint relationship id
+
+Values are keyed by blueprint property id, never by name:
+
+```python
+await sdk.knowledge_graph.create(3, entity_id=knight_id, alias="Sir Percival",
+    values={sword_id: {"current_value": 15, "improvement_mark": False}})
+```
+
+Only the owner or an admin may edit or delete an object. Stored values are kept when
+the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
+blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

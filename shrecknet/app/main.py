@@ -36,6 +36,7 @@ from app.api.routers import (
     media_admin,
     novelist,
     ontologies,
+    knowledge_graph,
     ontology_instances,
     personal_companion_agents,
     character_companion,
@@ -59,6 +60,7 @@ from app.graphrag.embedding_runtime import (
 )
 from app.graph.neo4j import (
     ensure_character_graph_constraints,
+    ensure_knowledge_graph_constraints,
     migrate_scene_perspective_contract,
     migrate_character_profile_assignments,
     ensure_entity_catalog_indexes,
@@ -322,6 +324,7 @@ async def lifespan(_: FastAPI):
                 logger.warning("Cleared %s stale Librarian ingestion locks on startup", lock_record["deleted"])
             await ensure_temporal_graph_constraints(neo4j_session)
             await ensure_character_graph_constraints(neo4j_session)
+            await ensure_knowledge_graph_constraints(neo4j_session)
             migrated_perspectives = await migrate_scene_perspective_contract(neo4j_session)
             if migrated_perspectives:
                 logger.info("Migrated %s legacy ScenePerspective records", migrated_perspectives)
@@ -410,6 +413,7 @@ app.include_router(media.router)
 app.include_router(media_admin.router)
 app.include_router(libraries.router)
 app.include_router(ontology_instances.router)
+app.include_router(knowledge_graph.router)
 app.include_router(personal_companion_agents.router)
 app.include_router(character_companion.router)
 app.include_router(character_companion.retrieval_router)

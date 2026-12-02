@@ -10,3 +10,4 @@ Generated from SDK source docstrings and method signatures.
 - [WorldsAPI](./worlds.md)
 - [OntologiesAPI](./ontologies.md)
 - [OntologyInstancesAPI](./ontology-instances.md)
+- [KnowledgeGraphAPI](./knowledge-graph.md)

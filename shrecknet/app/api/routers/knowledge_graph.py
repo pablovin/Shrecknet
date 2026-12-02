@@ -1,0 +1,120 @@
+"""Knowledge Graph objects built from Ontology Studio blueprints (HTTP transport only)."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from neo4j import AsyncSession as AsyncNeo4jSession
+
+from app.api.deps import get_current_user, oauth2_scheme
+from app.db.session import AsyncSessionCompat, get_db_session
+from app.graph.neo4j import get_neo4j_session
+from app.integrations.shreckworld_blueprints import BlueprintUnavailable
+from app.models import User
+from app.schemas.knowledge_graph import (
+    KGLinkCreate,
+    KGObjectCreate,
+    KGObjectPage,
+    KGObjectRead,
+    KGObjectUpdate,
+)
+from app.services.knowledge_graph_service import KnowledgeGraphError, KnowledgeGraphService
+from app.services.knowledge_graph_store import KnowledgeGraphStore
+
+router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["knowledge-graph"])
+
+
+async def get_knowledge_graph_service(
+    sql_session: AsyncSessionCompat = Depends(get_db_session),
+    graph_session: AsyncNeo4jSession = Depends(get_neo4j_session),
+) -> KnowledgeGraphService:
+    return KnowledgeGraphService(sql_session, KnowledgeGraphStore(graph_session))
+
+
+async def _call(awaitable):
+    try:
+        return await awaitable
+    except (KnowledgeGraphError, BlueprintUnavailable) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+@router.get("/objects", response_model=KGObjectPage)
+async def list_objects(
+    ontology_id: int,
+    entity_id: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=200),
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    token: str = Depends(oauth2_scheme),
+    _: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectPage:
+    return await _call(service.list_objects(ontology_id, token=token, entity_id=entity_id,
+                                            search=search, skip=skip, limit=limit))
+
+
+@router.post("/objects", response_model=KGObjectRead, status_code=status.HTTP_201_CREATED)
+async def create_object(
+    ontology_id: int,
+    payload: KGObjectCreate,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectRead:
+    return await _call(service.create_object(ontology_id, payload, actor=user, token=token))
+
+
+@router.get("/objects/{object_id}", response_model=KGObjectRead)
+async def get_object(
+    ontology_id: int,
+    object_id: str,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectRead:
+    return await _call(service.get_object(ontology_id, object_id, actor=user, token=token))
+
+
+@router.patch("/objects/{object_id}", response_model=KGObjectRead)
+async def update_object(
+    ontology_id: int,
+    object_id: str,
+    payload: KGObjectUpdate,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectRead:
+    return await _call(service.update_object(ontology_id, object_id, payload, actor=user, token=token))
+
+
+@router.delete("/objects/{object_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_object(
+    ontology_id: int,
+    object_id: str,
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> Response:
+    await _call(service.delete_object(ontology_id, object_id, actor=user))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/objects/{object_id}/links", response_model=KGObjectRead, status_code=status.HTTP_201_CREATED)
+async def create_link(
+    ontology_id: int,
+    object_id: str,
+    payload: KGLinkCreate,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectRead:
+    return await _call(service.create_link(ontology_id, object_id, payload, actor=user, token=token))
+
+
+@router.delete("/objects/{object_id}/links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_link(
+    ontology_id: int,
+    object_id: str,
+    link_id: str,
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> Response:
+    await _call(service.delete_link(ontology_id, object_id, link_id, actor=user))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

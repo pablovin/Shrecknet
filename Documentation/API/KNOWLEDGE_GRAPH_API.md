@@ -1,0 +1,257 @@
+# Knowledge Graph objects
+
+The Knowledge Graph stores real **objects** built from the blueprints a World Builder defines in
+[Ontology Studio](ONTOLOGY_STUDIO_API.md). Sir Percival, a Pendragon Player Knight, is one example.
+Objects are Neo4j nodes in a separate, logically isolated graph next to the
+existing `:EntityInstance` data. Moving that older data into this graph is
+planned for a later release.
+
+Owners:
+
+- **Shrecknet** owns the objects. It writes and reads them in Neo4j through
+  `app/services/knowledge_graph_service.py`, which holds the business rules, and
+  `app/services/knowledge_graph_store.py`, which holds the Cypher.
+- **ShreckWorld** owns the blueprints, stored in its SQLite `shreckworld_ontology*` tables.
+  Shrecknet reads them on every request through
+  [`GET /blueprint`](ONTOLOGY_STUDIO_API.md#member-readable-blueprint) and
+  forwards the caller's own access token (`app/integrations/shreckworld_blueprints.py`).
+  ShreckWorld verifies that token against Shrecknet JWKS and checks world
+  access itself, so no service credential is involved.
+
+## Graph model
+
+Neo4j 5 Community has a single user database, so this graph is isolated by label.
+
+```
+(:KGObject {entity_instance_id, ontology_id, entity_definition_id, alias, ...})
+    -[:KG_RELATES {id, relationship_id, name, created_at, created_by}]->
+(:KGObject)
+```
+
+`:KGObject` node properties:
+
+| Property | Meaning |
+| --- | --- |
+| `entity_instance_id` | Stable object id (UUID), unique (`kg_object_id_unique`). The API calls it `id`. |
+| `ontology_id` | Shrecknet ontology (world) id. Every query is scoped by it. |
+| `entity_definition_id` | Blueprint entity type id (`OntologyEntity.id`, UUID). The API calls it `entity_id`. |
+| `alias`, `normalized_name` | Display name, and the case-folded name used for search and ordering. |
+| `text` | Description or background. |
+| `node_avatar_url` | Optional portrait URL. |
+| `properties` | JSON string of values keyed by blueprint property id (see below). |
+| `owner_id` | Shrecknet user id of the creator. |
+| `revision` | Object revision; starts at 1 and increases by one on every edit. |
+| `blueprint_revision` | `WorldOntology.revision` the object was last saved against. |
+| `created_at`, `updated_at`, `created_by`, `updated_by` | Audit fields. |
+
+Design decisions (open to review):
+
+- **Separate labels.** Objects never carry `:EntityInstance`, so Elder,
+  retrieval, Architect and CharacterAgent queries cannot see them.
+- **CharacterAgent-compatible property names.** CharacterAgent reads
+  `entity_instance_id`, `ontology_id`, `entity_definition_id`, `alias`, `text`,
+  `node_avatar_url` and `properties` on `:EntityInstance`. Objects use the same
+  names, so supporting agents later means changing the label in those queries,
+  with no data rewrite. CharacterAgents can't embody objects yet.
+- **One relationship type.** Every link is `:KG_RELATES`, which stores the blueprint
+  relationship's stable `relationship_id` and the `name` it had when linked.
+  Renaming a blueprint relationship therefore needs no graph rewrite.
+
+Startup creates the constraint and indexes idempotently
+(`ensure_knowledge_graph_constraints`): `kg_object_id_unique`,
+`kg_object_scope_idx`, `kg_object_name_idx` and `kg_relates_id_idx`.
+
+### Values
+
+Values are keyed by the **stable property id** (`OntologyProperty.id`), never by name.
+Each entry holds one key per `value_schema` slot of that property:
+
+```json
+{
+  "<Sword property id>": {"current_value": 15, "improvement_mark": true},
+  "<Chaste / Lustful property id>": {"current_value": 12, "improvement_mark": false,
+                                      "opposite_improvement_mark": false},
+  "<Homeland property id>": {"current_value": "Salisbury"}
+}
+```
+
+Validation rules, applied only to the entries being written:
+
+- The property must belong to the object's entity type or one of its ancestors
+  (`parent_id`) in the **current** blueprint.
+- Every slot must exist in the property's `value_schema`. `current_value` always
+  exists, even on legacy properties without a `value_schema`.
+- `current_value` must match the property `data_type`. When `cardinality` is
+  `many`, it must be a list of such values. Other slots must match their own slot
+  `type`:
+  - `text`, `image`, `reference`: a string.
+  - `integer`: a whole number (booleans are rejected).
+  - `number`: a finite number.
+  - `boolean`: `true` or `false`.
+  - `date`, `datetime`: an ISO 8601 string.
+  - `url`: an `http(s)://` string.
+  - `json`: any value.
+  - `array`: a list.
+  - `object`: a JSON object.
+  - `enum`: a string, which must be in the slot's `values` or `options` list
+    when the slot has one.
+- `null` is allowed unless the slot sets `nullable: false`. When a slot with
+  `required: true` is missing, it is stored as `null`, or rejected if the slot is
+  also non-nullable.
+- `definition` hints such as `min`/`max` are not enforced. They are used to lay
+  out the sheet.
+- The serialized values may be at most 512,000 characters.
+
+## Blueprint drift
+
+Rule: **keep the data, report the drift, and never migrate automatically.**
+
+- Stored values are never rewritten or dropped because the blueprint changed.
+  Renaming a property needs no migration, because values are keyed by id.
+- Every save records the blueprint's current revision in `blueprint_revision`.
+  On read, `blueprint_stale` is `true` when the blueprint has changed since.
+- Deleting an entity type never deletes or changes its objects. They remain
+  and are flagged.
+- Each read compares the object with the current blueprint and returns the
+  differences as `drift` warnings:
+
+| `code` | Meaning |
+| --- | --- |
+| `retired_entity_type` | The object's entity type was deleted. `name` holds its old name. |
+| `retired_property` | The object stores a value for a deleted property. `name` holds the old name, for example "removed property: Glory". |
+| `detached_property` | The property still exists but no longer applies to this entity type, for example after a `parent_id` change. |
+| `invalid_value` | The stored entry no longer passes validation, for example after a `data_type` change or a removed slot. `slot` names the field. |
+| `missing_required` | A `required` property has no `current_value`. |
+| `retired_relationship` | An outgoing link uses a deleted blueprint relationship. |
+| `invalid_link` | A link's entity types no longer match its relationship's source and target. |
+
+Old names come from ShreckWorld's `retired` lookup (soft-deleted rows, then
+revision snapshots). A relationship whose old name can't be found there falls
+back to the `name` stored on the link.
+
+Only explicit edits remove orphaned data: `remove_property_ids` deletes
+specific entries, and `drop_retired_values: true` deletes every entry the
+current blueprint no longer defines for the type. A property that is no longer
+in the blueprint can't be written again. Bulk migration tools, such as type
+converters or rename-by-mapping, are out of scope.
+
+## Access
+
+- Every signed-in user can list and read all objects of an existing world. A
+  sheet is visible to everyone in the world.
+- Any signed-in user can create an object and becomes its `owner_id`.
+- Only the owner or an admin can edit or delete an object, or add and remove
+  its outgoing links. `can_edit` in the response reports this for the caller.
+- `ai_generation_allowed` on blueprint definitions is advisory. Every write here
+  is a human edit. A future object-creating agent must respect the flag.
+
+## API
+
+Prefix: `/knowledge-graph/ontologies/{ontology_id}`. Every route needs a Bearer
+token. Request bodies reject unknown fields (HTTP 422).
+
+| Method | Route suffix | Purpose |
+| --- | --- | --- |
+| GET | `/objects?entity_id=&search=&skip=0&limit=50` | Page of object summaries (`limit` ≤ 200) with `drift_count` |
+| POST | `/objects` | Create an object (201) |
+| GET | `/objects/{object_id}` | Full object with values, links and drift |
+| PATCH | `/objects/{object_id}` | Edit with `expected_revision` |
+| DELETE | `/objects/{object_id}` | Delete the object and its links (204) |
+| POST | `/objects/{object_id}/links` | Link to another object through a blueprint relationship (201) |
+| DELETE | `/objects/{object_id}/links/{link_id}` | Remove an outgoing link (204) |
+
+### Create
+
+```json
+POST /knowledge-graph/ontologies/3/objects
+{
+  "entity_id": "<Player Knight entity id>",
+  "alias": "Sir Percival",
+  "text": "A young knight of Salisbury.",
+  "node_avatar_url": null,
+  "values": {"<Sword property id>": {"current_value": 15, "improvement_mark": false}}
+}
+```
+
+The entity type must exist in the current blueprint. Missing `required`
+properties don't block creation, because sheets are filled in gradually.
+They appear as `missing_required` drift.
+
+### Read response
+
+```json
+{
+  "id": "<object uuid>", "ontology_id": 3, "entity_id": "<entity uuid>",
+  "entity_name": "Player Knight", "alias": "Sir Percival", "text": "...",
+  "node_avatar_url": null, "values": {"<property uuid>": {"current_value": 15}},
+  "owner_id": 12, "can_edit": true, "revision": 4,
+  "blueprint_revision": 135, "current_blueprint_revision": 136, "blueprint_stale": true,
+  "drift": [{"code": "retired_property", "message": "Property was removed from the blueprint",
+             "property_id": "<uuid>", "name": "Glory"}],
+  "links": [{"id": "<link uuid>", "relationship_id": "<uuid>", "name": "rides",
+             "direction": "outgoing", "object_id": "<horse uuid>", "object_alias": "Bucephalus",
+             "object_entity_id": "<Horse entity uuid>", "created_at": "..."}],
+  "created_at": "...", "updated_at": "..."
+}
+```
+
+`links` lists both outgoing and incoming links. A link's `name` is the
+relationship's current blueprint name, or its stored name once the
+relationship is deleted. The list response returns `{items, total,
+blueprint_revision}`; each item carries `id`, `ontology_id`, `entity_id`,
+`alias`, `node_avatar_url`, `owner_id`, `revision`, `blueprint_revision`,
+`drift_count` and `updated_at`.
+
+### Edit
+
+```json
+PATCH /knowledge-graph/ontologies/3/objects/<id>
+{"expected_revision": 4, "alias": "Sir Percival of Wales",
+ "values": {"<Glory property id>": {"current_value": 1200}},
+ "remove_property_ids": [], "drop_retired_values": false}
+```
+
+- `values` entries replace the stored entry for that property **wholesale**.
+  Send every slot you want to keep. Entries you don't send stay unchanged.
+- Omitted `alias`, `text` and `node_avatar_url` stay unchanged. Send
+  `node_avatar_url: null` to clear the portrait.
+- A property listed in both `values` and `remove_property_ids` returns 422.
+- A stale `expected_revision` returns 409. The store compares revisions
+  again under the node's write lock.
+
+### Links
+
+```json
+POST /knowledge-graph/ontologies/3/objects/<knight id>/links
+{"relationship_id": "<rides relationship id>", "target_object_id": "<horse id>"}
+```
+
+The relationship must be in the current blueprint. The source object's type
+must be the relationship's `source_id` type or a descendant of it, and the
+target object's type must likewise match `target_id`. When the relationship has
+cardinality `one`, the source can have only one link of that relationship; a
+second link returns 409, as does an exact duplicate. Both objects must be in
+the same world. The response is the source object.
+
+### Errors
+
+| Status | When |
+| --- | --- |
+| 401 | Missing or invalid token |
+| 403 | Caller isn't the owner or an admin; or ShreckWorld refused blueprint access |
+| 404 | Unknown world, object, target object or link |
+| 409 | Stale `expected_revision`, duplicate link, or link cardinality exceeded |
+| 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |
+| 503 | ShreckWorld is unreachable or returned an invalid blueprint |
+
+## Operations
+
+- No migration is needed. The constraint and indexes are created at startup,
+  and existing `:EntityInstance` data is untouched.
+- Shrecknet must reach ShreckWorld at `shreckworld_base_url`
+  (`SHRECKNET_SHRECKWORLD_BASE_URL`; Compose default `http://shreckworld_api:8120`).
+- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` drops
+  the data, and dropping the four `kg_*` schema items removes the schema.
+
+Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md),
+[Shrecknet architecture](../Architecture/SHRECKNET_ARCHITECTURE.md).

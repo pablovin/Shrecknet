@@ -14,6 +14,10 @@ from .shreckworld import (
     KnowledgeClaimSupport, KnowledgeEvidence,
 )
 from .client import AsyncShrecknetClient
+from .knowledge_graph import (
+    KnowledgeGraphAPI, KnowledgeGraphObject, KnowledgeGraphObjectPage, KnowledgeGraphObjectSummary,
+    KnowledgeGraphLink, KnowledgeGraphDrift,
+)
 from .models import *
 from .resources import AgentsAPI, ArchitectAPI, CharacterAgentsAPI, ElderAPI, EmbeddingsAPI, JobsAPI, NovelistAPI, OntologiesAPI, OntologyEmbeddingsAPI, OntologyInstancesAPI, PersonalCompanionAPI, ShreckLLMAPI, WorldsAPI
 
@@ -35,6 +39,7 @@ class Shrecknet:
         self.worlds = WorldsAPI(self.client)
         self.ontologies = OntologiesAPI(self.client)
         self.ontology_instances = OntologyInstancesAPI(self.client)
+        self.knowledge_graph = KnowledgeGraphAPI(self.client)
         self.agents = AgentsAPI(self.client)
         self.character_agents = CharacterAgentsAPI(self.client)
         self.character_companion = CharacterCompanionAPI(self.client)

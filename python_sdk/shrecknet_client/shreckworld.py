@@ -1,6 +1,6 @@
 """Typed source reading, semantic retrieval, and indexing-job access for ShreckWorld."""
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel, Field
@@ -374,6 +374,11 @@ class ShreckWorldAPI:
 
     async def worlds(self) -> list[KnowledgeWorld]:
         return [KnowledgeWorld.model_validate(value) for value in await self._request('GET', '/shreckworlds')]
+
+    async def blueprint(self, ontology_id: int, retired_ids: list[str] | None = None) -> dict[str, Any]:
+        """Member-readable Ontology Studio blueprint (no evidence); `retired` names deleted ids you ask about."""
+        params = {'retired_ids': retired_ids} if retired_ids else None
+        return await self._request('GET', f'/api/v1/ontology-studio/worlds/{ontology_id}/blueprint', params=params)
 
     async def sources(self, world_id: int | str) -> list[KnowledgeSource]:
         """List items directly by integer ontology ID; string IDs use legacy collections."""

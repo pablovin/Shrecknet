@@ -10,6 +10,10 @@ Integer scope arguments address ontology-owned items directly, e.g. `await sdk.s
 
 No description.
 
+### `blueprint(self, ontology_id, retired_ids=None)`
+
+Member-readable Ontology Studio blueprint (no evidence); `retired` names deleted ids you ask about.
+
 ### `sources(self, world_id)`
 
 No description.

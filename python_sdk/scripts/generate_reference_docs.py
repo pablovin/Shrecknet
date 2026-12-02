@@ -76,6 +76,7 @@ def main(only: set[str] | None = None) -> None:
     shreckworld_mod = ast.parse(_get_source(ROOT / "shrecknet_client" / "shreckworld.py"))
     resources_mod = ast.parse(_get_source(ROOT / "shrecknet_client" / "resources.py"))
 
+    knowledge_graph_mod = ast.parse(_get_source(ROOT / "shrecknet_client" / "knowledge_graph.py"))
     companion_mod = ast.parse(_get_source(ROOT / "shrecknet_client" / "character_companion.py"))
     companion_class = _find_class(companion_mod, "CharacterCompanionAPI")
 
@@ -83,7 +84,7 @@ def main(only: set[str] | None = None) -> None:
         "character-companion.md": _class_page("CharacterCompanionAPI", companion_class,
             [node.name for node in companion_class.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_")]),
         "shreckworld.md": _class_page("ShreckWorldAPI", _find_class(shreckworld_mod, "ShreckWorldAPI"),
-            ["worlds", "sources", "query", "start_agent_query", "agent_job", "model_settings",
+            ["worlds", "blueprint", "sources", "query", "start_agent_query", "agent_job", "model_settings",
              "update_model_settings", "resolve_action", "readiness",
              "start_indexing", "indexing_job", "aclose"]),
         "character-agents.md": _class_page(
@@ -112,6 +113,11 @@ def main(only: set[str] | None = None) -> None:
             _find_class(resources_mod, "OntologiesAPI"),
             ["create", "list", "get", "update", "delete", "world_stats"],
         ),
+        "knowledge-graph.md": _class_page(
+            "KnowledgeGraphAPI",
+            _find_class(knowledge_graph_mod, "KnowledgeGraphAPI"),
+            ["list", "create", "get", "update", "delete", "link", "unlink"],
+        ),
         "ontology-instances.md": _class_page(
             "OntologyInstancesAPI",
             _find_class(resources_mod, "OntologyInstancesAPI"),
@@ -125,7 +131,7 @@ def main(only: set[str] | None = None) -> None:
 
     if only is None or "index.md" in only:
         (OUT_DIR / "index.md").write_text(
-        """# API Reference (Generated)\n\nGenerated from SDK source docstrings and method signatures.\n\n- [AsyncShrecknetClient](./async-client.md)\n- [Shrecknet](./shrecknet.md)\n- [ShreckWorldAPI](./shreckworld.md)\n- [CharacterAgentsAPI](./character-agents.md)\n- [CharacterCompanionAPI](./character-companion.md)\n- [WorldsAPI](./worlds.md)\n- [OntologiesAPI](./ontologies.md)\n- [OntologyInstancesAPI](./ontology-instances.md)\n""",
+        """# API Reference (Generated)\n\nGenerated from SDK source docstrings and method signatures.\n\n- [AsyncShrecknetClient](./async-client.md)\n- [Shrecknet](./shrecknet.md)\n- [ShreckWorldAPI](./shreckworld.md)\n- [CharacterAgentsAPI](./character-agents.md)\n- [CharacterCompanionAPI](./character-companion.md)\n- [WorldsAPI](./worlds.md)\n- [OntologiesAPI](./ontologies.md)\n- [OntologyInstancesAPI](./ontology-instances.md)\n- [KnowledgeGraphAPI](./knowledge-graph.md)\n""",
         encoding="utf-8",
     )
 

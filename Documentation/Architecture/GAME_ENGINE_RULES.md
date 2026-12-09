@@ -1,10 +1,10 @@
 # Game Engine rules: executable rules, sandbox and execution log
 
-Status: **slices 1 to 3** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
+Status: **slices 1 to 4** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
 sandbox and execution log (slice 1); publication into ruleset versions, save-time warnings and
 fixed sandbox dice (slice 2); numbers entered at run time, several objects, linked objects and
-rules that call rules (slice 3). This page is the canonical design and API contract. It was
-written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
+rules that call rules (slice 3); a read-only visual view of the rule (slice 4). This page is the
+canonical design and API contract. It was written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
 
 Related pages: [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the objects a rule
 reads), [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (the blueprints that type them),
@@ -70,6 +70,21 @@ same, so the format name stays `shreck-rule/1`.
    its values (`{"var": "attack.roll"}`). Calls never form a cycle; that is checked on every
    save.
 
+## What the fourth slice adds
+
+The visual editor's first half: a **flow view** in Game Rules that draws a rule as nodes, read
+from the same `shreck-rule/1` JSON (decision 16). It is read-only; editing stays in the JSON until
+slice 5. There is no backend or format change.
+
+1. Every input and step is a node; the outcomes are one decision-table node with a row per
+   outcome, in order, each with its condition written as a formula (`roll < target`).
+2. Edges show the data: a property or linked input from its object, a step from what it reads,
+   a call from the caller inputs it binds, an outcome row from what its condition reads.
+3. Server validation errors and warnings are pinned to the node their JSON path points into
+   (`steps[1].sides` marks step 1).
+4. After a sandbox run, the nodes show the run's values and the table marks the outcome that
+   matched.
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -87,7 +102,7 @@ credential is involved, and a user can only run a rule against an object they ca
 
 ### 2. Rules are raw JSON; the JSON is the contract
 
-A rule's document (format `shreck-rule/1`, below) is the canonical form. A future visual
+A rule's document (format `shreck-rule/1`, below) is the canonical form. The visual
 editor is an interpretation layer that reads and writes this same JSON, just as the Ledger's
 sheet form sits on top of raw object values. The format is a small typed flow:
 
@@ -96,11 +111,12 @@ sheet form sits on top of raw object values. The format is a small typed flow:
   roll dice, compute an expression);
 - **outcomes**: an ordered decision table; the first matching condition wins.
 
-Each step and outcome maps one-to-one onto a node of the future visual editor. The roadmap's
-operation categories map as: *data access* → `read`, *dice* → `roll`, *mathematics* and
-*logic* → `compute` expressions and outcome conditions, *output* → outcomes. Slice 3 adds
-*user interaction* → `number` inputs, *relationships* → `linked` inputs and *flow control* →
-the `if` operator and `call` steps. *State modification* and loops are left for later slices.
+Each input and step maps one-to-one onto a node of the visual editor (slice 4), and the
+outcomes onto one decision-table node. The roadmap's operation categories map as: *data
+access* → `read`, *dice* → `roll`, *mathematics* and *logic* → `compute` expressions and
+outcome conditions, *output* → outcomes. Slice 3 adds *user interaction* → `number` inputs,
+*relationships* → `linked` inputs and *flow control* → the `if` operator and `call` steps.
+*State modification* and loops are left for later slices.
 
 ### 3. Rules are editable drafts with a revision, scoped to one world
 
@@ -312,6 +328,19 @@ A rule reads only the objects its inputs name; it does not walk the graph on its
 optionally one per `linked` input) and returns each object, the link choices of each `linked`
 input and the property choices of each `property` input. The older `GET ...?object_id=`
 still fills every object input with the one object.
+
+### 16. The flow view is derived from the JSON and stores nothing
+
+The flow view (slice 4) is computed in the browser from the rule document, including unsaved
+edits; nothing about it is saved. A node's identity is its JSON path (`inputs[0]`, `steps[2]`,
+`outcomes`), which is also how server problems are attached to it. The layout is automatic:
+columns follow the data (inputs first; each input right of the object it belongs to; each step
+right of what it reads; the outcomes last), and nodes within a column are ordered to keep edges
+short. Moving a node is a reading aid that is forgotten on reload. Keeping layout out of the
+document means `shreck-rule/1`, its digest and published snapshots are unchanged by looking at a
+rule. Slice 5 edits the document through this view; if authors then want to keep their own
+arrangement, positions would go in a separate, optional part of the rule, not in the
+executable document.
 
 ## Rule document format `shreck-rule/1`
 
@@ -683,6 +712,22 @@ Slice 3 adds to the sandbox:
 The admin "Game Engine" tool's ruleset line now labels the definition revision "Revision"
 instead of reusing the revision-conflict message.
 
+Slice 4 adds a **Flow | JSON** switch to the editor (Flow is the default; JSON is where the rule
+is edited):
+
+- nodes per input and step with their kind, label or id, key and details (semantic type,
+  relationship, number default and range, dice such as `1d20`, a compute step's formula, a call's
+  rule name, bindings and the called rule's outcomes), and one outcome table;
+- edges from each value to what uses it, labelled with the relationship of a linked input and with
+  the called rule's input for call bindings; a reference that resolves to nothing draws no edge;
+- server errors (after a failed save) and warnings marked on their node with a count;
+- selecting a node (click, or Enter when focused) shows its JSON path, problems, last-run value and
+  JSON fragment;
+- after a sandbox run of the shown revision, each node shows its value and the outcome table marks
+  the matched row and dims the rows tested before it; editing the rule hides them;
+- the canvas fits itself when its window changes size; zoom buttons; the mouse wheel scrolls the
+  page.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -699,13 +744,14 @@ instead of reusing the revision-conflict message.
   into the execution's existing `inputs`, `trace`, `values_read`, `dice` and `variables` JSON.
   Rolling back slice 3 leaves the data readable, but rules that use the new operations then
   fail validation and must be edited or deleted; records of their runs stay readable.
+- Slice 4 is frontend-only (ShreckOS). It changes no API, table or document; rolling it back
+  removes the flow view and leaves the JSON editor as before.
 
 ## Later slices
 
-Step 3 (this roadmap phase) continues with:
+Step 3 (this roadmap phase) ends with:
 
-4. Visual editor, view: a node view rendered from the same JSON.
-5. Visual editor, edit: the editor reads and writes the JSON, which stays canonical.
+5. Visual editor, edit: the flow view reads and writes the JSON, which stays canonical.
 
 After step 3 (roadmap Phase 4): player rolls from the sheet (only rules of the world's active
 version, `mode: "live"`, "rolls for this character" from the log); write-back (experience

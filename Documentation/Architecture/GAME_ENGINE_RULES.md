@@ -293,9 +293,14 @@ A rule reads only the objects its inputs name; it does not walk the graph on its
   as `{"var": "attack.roll"}` (one level: a callee's own calls are not reachable from the
   caller).
 - **No cycles.** Every save checks the call graph through the world's saved rules: a rule may
-  not call itself, directly or indirectly, and calls nest at most 4 levels. A run also stops
-  at 4 levels and at 1,000 executed steps, as a guard. A rule that other rules call can't be
+  not call itself, directly or indirectly, and the calls below the saved rule nest at most 4
+  levels. A run also stops at 4 levels and at 1,000 executed steps, which also covers a rule
+  that ends up deeper because a rule above it was saved later. A rule that other rules call can't be
   deleted (409 naming the callers).
+- **Changed callees.** Saving a callee does not re-check its callers. A caller whose bindings
+  no longer fit (the callee renamed or added an input, or dropped an outcome or value the caller
+  reads) lists the problems in its `warnings`, and its runs are refused with 422 until it is
+  fixed.
 - **Audit.** The execution record keeps, in the trace entry of each call, the callee's id,
   name, revision, digest and document snapshot, plus its own trace. The callee's reads, dice
   and variables appear in the record with ids prefixed by the call step (`attack.roll`), and

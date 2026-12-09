@@ -27,6 +27,8 @@ def blueprint() -> engine.Blueprint:
             {"id": NAME, "entity_id": CHARACTER, "name": "Name", "semantic_type": "Characteristic"},
             {"id": SPEED, "entity_id": HORSE, "name": "Speed", "semantic_type": "Characteristic"},
         ],
+        "relationships": [{"id": "rel-rides", "source_id": KNIGHT, "target_id": HORSE, "name": "rides",
+                           "inverse_name": "ridden by"}],
     })
 
 
@@ -143,9 +145,9 @@ def test_huge_numbers_fail_cleanly():
     engine.validate_document(document)  # big integers are exact, not an error
 
 
-def _errors(document) -> dict[str, str]:
+def _errors(document, load_rule=None, self_id=None) -> dict[str, str]:
     with pytest.raises(engine.RuleDocumentError) as caught:
-        engine.validate_document(document)
+        engine.validate_document(document, load_rule, self_id)
     return {e["path"]: e["message"] for e in caught.value.errors}
 
 
@@ -161,9 +163,9 @@ def test_validation_reports_paths():
     document["extra"] = 1
     errors = _errors(document)
     assert errors["format"].startswith("Must be")
-    assert errors["inputs[1].object"] == "Must name an object input declared before it"
+    assert errors["inputs[1].object"] == "Must name an object or linked input declared before it"
     assert errors["inputs[2].key"] == "Duplicate key"
-    assert errors["steps[0].expr.add[0].var"] == "Must name a step declared earlier"
+    assert errors["steps[0].expr.add[0].var"] == "Must name a number input or a step declared earlier"
     assert "steps[2].sides" in errors and "steps[2].keep" in errors
     assert errors["outcomes[2].when"] == "Only the last outcome may omit its condition"
     assert errors["outcomes[3].when"].startswith("The last outcome is the default")
@@ -276,6 +278,320 @@ def test_fixed_dice_are_checked(fixed, message):
         engine.run(TEMPLATE, blueprint(), {"character": knight()}, {"characteristic": STR}, dice(), fixed=fixed)
 
 
+# ------------------------------------------------------------------------------ slice 3: operations
+
+OPPOSED = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-opposed")
+MOUNT = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-mount-roll")
+
+
+def horse(**values) -> dict:
+    stored = {SPEED: {"current_value": 9}}
+    stored.update(values)
+    return {"id": "obj-horse", "ontology_id": 7, "entity_id": HORSE, "alias": "Bucephalus", "values": stored,
+            "revision": 1, "links": [{"id": "link-1", "relationship_id": "rel-rides", "direction": "incoming",
+                                      "object_id": "obj-percival", "object_alias": "Sir Percival"}]}
+
+
+def rider(**values) -> dict:
+    return {**knight(**values), "links": [{"id": "link-1", "relationship_id": "rel-rides", "direction": "outgoing",
+                                           "object_id": "obj-horse", "object_alias": "Bucephalus",
+                                           "object_entity_id": HORSE}]}
+
+
+def _skill_blueprint() -> engine.Blueprint:
+    data = {"entities": list(blueprint().entities.values()),
+            "properties": [*blueprint().properties.values(),
+                           {"id": "p-sword", "entity_id": CHARACTER, "name": "Sword", "semantic_type": "Skill"}],
+            "relationships": list(blueprint().relationships.values())}
+    return engine.Blueprint(data)
+
+
+def test_new_templates_are_valid():
+    keys = [t["key"] for t in engine.TEMPLATES]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll"]
+    for template in engine.TEMPLATES:
+        engine.validate_document(template["document"])
+
+
+@pytest.mark.parametrize(("mine", "theirs", "mods", "outcome"), [
+    ((5, 8), (9, 12), (0, 0), "opponent_wins"),     # both succeed: higher roll wins
+    ((9, 12), (5, 8), (0, 0), "character_wins"),
+    ((7, 12), (7, 12), (0, 0), "tie"),              # equal successes
+    ((12, 12), (11, 12), (0, 0), "character_wins"),  # critical beats success
+    ((12, 12), (12, 12), (0, 0), "tie"),            # two criticals
+    ((15, 12), (20, 12), (0, 0), "both_fail"),      # failure and fumble
+    ((14, 12), (15, 12), (0, 0), "both_fail"),
+    ((14, 12), (3, 12), (0, 0), "opponent_wins"),   # only the opponent succeeds
+    ((14, 12), (3, 12), (3, -10), "character_wins"),  # modifiers: 14 < 15 succeeds, 3 vs 2 fails
+    ((15, 12), (3, 12), (3, 0), "character_wins"),  # 15 == 12 + 3 is a critical
+])
+def test_opposed_template_outcomes_with_modifiers(mine, theirs, mods, outcome):
+    (my_roll, my_skill), (their_roll, their_skill) = mine, theirs
+    gawain = {**knight(**{"p-sword": {"current_value": their_skill}}), "id": "obj-gawain", "alias": "Sir Gawain"}
+    result = engine.run(OPPOSED, _skill_blueprint(),
+                        {"character": knight(**{"p-sword": {"current_value": my_skill}}), "opponent": gawain},
+                        {"character_skill": "p-sword", "opponent_skill": "p-sword"}, dice(),
+                        fixed={"character_roll": [my_roll], "opponent_roll": [their_roll]},
+                        numbers={"character_modifier": mods[0], "opponent_modifier": mods[1]})
+    assert result["outcome"]["key"] == outcome
+    assert result["inputs"]["opponent"]["alias"] == "Sir Gawain"
+    assert result["inputs"]["character_modifier"] == {"kind": "number", "value": mods[0]}
+
+
+def test_number_inputs_default_bounds_and_whole_numbers():
+    base = {"character": knight(**{"p-sword": {"current_value": 10}}),
+            "opponent": knight(**{"p-sword": {"current_value": 10}})}
+    props = {"character_skill": "p-sword", "opponent_skill": "p-sword"}
+    fixed = {"character_roll": [1], "opponent_roll": [2]}
+    result = engine.run(OPPOSED, _skill_blueprint(), base, props, dice(), fixed=fixed)  # defaults: 0
+    assert result["variables"]["character_modifier"] == 0
+    assert engine.run(OPPOSED, _skill_blueprint(), base, props, dice(), fixed=fixed,
+                      numbers={"character_modifier": 2.0})["inputs"]["character_modifier"]["value"] == 2
+    for value, message in ((21, "must be from -20 to 20"), (1.5, "must be a whole number"),
+                           (True, "must be a number"), ("3", "must be a number")):
+        with pytest.raises(engine.RuleRunError, match=message):
+            engine.run(OPPOSED, _skill_blueprint(), base, props, dice(), fixed=fixed,
+                       numbers={"character_modifier": value})
+    document = copy.deepcopy(OPPOSED)
+    del document["inputs"][4]["default"]
+    with pytest.raises(engine.RuleRunError, match="Enter a number for Character's modifier"):
+        engine.run(document, _skill_blueprint(), base, props, dice(), fixed=fixed)
+
+
+@pytest.mark.parametrize(("change", "path", "message"), [
+    ({"min": 5, "max": 1}, "inputs[4].max", "Must not be less than min"),
+    ({"default": 30}, "inputs[4].default", "Must lie between min and max"),
+    ({"default": 0.5}, "inputs[4].default", "Must be a whole number"),
+    ({"integer": "yes"}, "inputs[4].integer", "Must be true or false"),
+    ({"step": 1}, "inputs[4].step", "Unknown field"),
+    ({"min": True}, "inputs[4].min", "Must be a number"),
+])
+def test_number_input_validation(change, path, message):
+    document = copy.deepcopy(OPPOSED)
+    document["inputs"][4].update(change)
+    assert _errors(document)[path] == message
+    fractional = copy.deepcopy(OPPOSED)
+    fractional["inputs"][4].update(integer=False, default=0.5, min=-0.5, max=0.5)
+    engine.validate_document(fractional)
+
+
+def test_if_operator_types_and_lazy_branches():
+    document = copy.deepcopy(TEMPLATE)
+    document["steps"].append({"id": "safe", "op": "compute",
+                              "expr": {"if": [{"gt": [{"var": "target"}, 0]}, {"var": "target"}, {"div": [1, 0]}]}})
+    engine.validate_document(document)
+    assert run(document)["variables"]["safe"] == 12  # the else branch (division by zero) is not evaluated
+    for expr, path in (({"if": [1, 2, 3]}, "steps[2].expr.if[0]"), ({"if": [True, 2, False]}, "steps[2].expr.if"),
+                       ({"if": [True, 2]}, "steps[2].expr.if")):
+        document["steps"][2]["expr"] = expr
+        assert path in _errors(document)
+
+
+def test_linked_input_reads_the_horse_through_the_rides_link():
+    result = engine.run(MOUNT, blueprint(), {"character": rider(), "horse": horse()}, {"characteristic": SPEED},
+                        dice(), fixed={"roll": [11]}, numbers={"modifier": 2})
+    assert result["outcome"]["key"] == "critical"  # 9 + 2
+    assert result["inputs"]["horse"] == {"kind": "linked", "object_id": "obj-horse", "alias": "Bucephalus",
+                                         "entity_id": HORSE, "object_revision": 1, "relationship": "rides",
+                                         "link_id": "link-1"}
+    assert result["values_read"][0] == {"step": "value", "property_id": SPEED, "name": "Speed",
+                                        "slot": "current_value", "value": 9}
+    stranger = {**horse(), "id": "obj-other", "alias": "Llamrei"}
+    with pytest.raises(engine.RuleRunError, match="Llamrei is not linked to Sir Percival as 'rides'"):
+        engine.run(MOUNT, blueprint(), {"character": rider(), "horse": stranger}, {"characteristic": SPEED}, dice())
+    # The inverse name walks the link back from the horse to its rider.
+    back = copy.deepcopy(TEMPLATE)
+    back["inputs"] = [{"key": "mount", "kind": "object", "label": "Horse"},
+                      {"key": "character", "kind": "linked", "label": "Rider", "object": "mount",
+                       "relationship": "Ridden By"},
+                      back["inputs"][1]]
+    result = engine.run(back, blueprint(), {"mount": horse(), "character": rider()}, {"characteristic": STR},
+                        dice(), fixed={"roll": [3]})
+    assert result["inputs"]["character"]["alias"] == "Sir Percival" and result["outcome"]["key"] == "success"
+    assert engine.link_options(back["inputs"][1], rider(), blueprint()) == []  # wrong direction
+
+
+def test_linked_input_options_and_warnings():
+    options = engine.input_options(MOUNT, blueprint(), {"character": rider(), "horse": horse()})
+    assert options["linked"] == [{"key": "horse", "label": "Horse", "object": "character", "relationship": "rides",
+                                  "options": [{"object_id": "obj-horse", "alias": "Bucephalus", "entity_id": HORSE}],
+                                  "selected": "obj-horse"}]
+    assert [o["name"] for o in options["inputs"][0]["options"]] == ["Speed"] and options["problems"] == []
+    alone = engine.input_options(MOUNT, blueprint(), {"character": knight()})
+    assert alone["problems"] == ["Sir Percival has no link 'rides'"] and alone["inputs"][0]["options"] == []
+    assert engine.selected_link([{"object_id": "a"}, {"object_id": "b"}], None) is None
+    assert engine.selected_link([{"object_id": "a"}], "b") is None
+    assert engine.document_warnings(MOUNT, blueprint()) == []
+    document = copy.deepcopy(MOUNT)
+    document["inputs"][2]["semantic_type"] = "Statistic"  # horses have no Statistic
+    assert engine.document_warnings(document, blueprint()) == [{
+        "path": "inputs[2].semantic_type",
+        "message": "None of the accepted entity types has a property with semantic type 'Statistic'"}]
+    document["inputs"][1]["relationship"] = "owns"
+    assert [w["path"] for w in engine.document_warnings(document, blueprint())] == ["inputs[1].relationship"]
+
+
+def test_linked_input_validation():
+    document = copy.deepcopy(MOUNT)
+    document["inputs"][1]["object"] = "nobody"
+    document["inputs"][1]["relationship"] = " "
+    document["inputs"][2]["object"] = "modifier"
+    errors = _errors(document)
+    assert errors["inputs[1].object"] == "Must name an object or linked input declared before it"
+    assert errors["inputs[1].relationship"].startswith("Must be non-empty text")
+    assert errors["inputs[2].object"] == "Must name an object or linked input declared before it"
+
+
+UNOPPOSED = {"id": "rule-unopposed", "name": "Unopposed Roll", "revision": 3, "digest": engine.digest(TEMPLATE),
+             "document": TEMPLATE}
+CALLER = {
+    "format": "shreck-rule/1",
+    "inputs": [
+        {"key": "knight", "kind": "object", "label": "Knight"},
+        {"key": "rival", "kind": "object", "label": "Rival"},
+        {"key": "knight_trait", "kind": "property", "label": "Knight's", "object": "knight", "semantic_type": "Characteristic"},
+        {"key": "rival_trait", "kind": "property", "label": "Rival's", "object": "rival", "semantic_type": "Characteristic"},
+        {"key": "modifier", "kind": "number", "label": "Modifier", "default": 0},
+    ],
+    "steps": [
+        {"id": "mine", "op": "call", "rule": "rule-unopposed", "inputs": {"character": "knight", "characteristic": "knight_trait"}},
+        {"id": "theirs", "op": "call", "rule": "rule-unopposed", "inputs": {"character": "rival", "characteristic": "rival_trait"}},
+        {"id": "margin", "op": "compute", "expr": {"add": [{"sub": [{"var": "mine.roll"}, {"var": "theirs.roll"}]}, {"var": "modifier"}]}},
+    ],
+    "outcomes": [
+        {"key": "win", "label": "Win", "when": {"and": [{"outcome": ["mine", "critical", "success"]},
+                                                         {"outcome": ["theirs", "failure", "fumble"]}]}},
+        {"key": "contest", "label": "Contest", "when": {"gt": [{"var": "margin"}, 0]}},
+        {"key": "lose", "label": "Lose"},
+    ],
+}
+
+
+def loader(*rules):
+    table = {rule["id"]: rule for rule in rules}
+    return table.get
+
+
+def test_call_runs_the_callee_with_bound_inputs_and_prefixed_records():
+    engine.validate_document(CALLER)  # format only
+    engine.validate_document(CALLER, loader(UNOPPOSED), "rule-caller")
+    gawain = {**knight(**{STR: {"current_value": 15}}), "id": "obj-gawain", "alias": "Sir Gawain"}
+    result = engine.run(CALLER, blueprint(), {"knight": knight(), "rival": gawain},
+                        {"knight_trait": STR, "rival_trait": STR}, dice(4, 17),
+                        numbers={"modifier": 1}, rules={"rule-unopposed": UNOPPOSED})
+    assert result["outcome"]["key"] == "win"
+    assert result["variables"]["mine"] == "success" and result["variables"]["theirs"] == "failure"
+    assert result["variables"]["mine.roll"] == 4 and result["variables"]["theirs.target"] == 15
+    assert [d["step"] for d in result["dice"]] == ["mine.roll", "theirs.roll"]
+    assert [(v["step"], v["value"]) for v in result["values_read"]] == [("mine.target", 12), ("theirs.target", 15)]
+    call = result["trace"][0]
+    assert {k: call[k] for k in ("type", "id", "rule_id", "rule_name", "rule_revision", "outcome")} == {
+        "type": "call", "id": "mine", "rule_id": "rule-unopposed", "rule_name": "Unopposed Roll",
+        "rule_revision": 3, "outcome": {"key": "success", "label": "Success"}}
+    assert call["document"] == TEMPLATE and call["trace"][-1] == {"type": "outcome", "key": "success", "matched": True}
+    # Fixed dice reach the callee's roll step through the call step id.
+    fixed = engine.run(CALLER, blueprint(), {"knight": knight(), "rival": gawain},
+                       {"knight_trait": STR, "rival_trait": STR}, dice(), rules={"rule-unopposed": UNOPPOSED},
+                       fixed={"mine.roll": [12], "theirs.roll": [20]})
+    assert fixed["variables"]["mine"] == "critical" and fixed["dice"][0]["fixed"] is True
+    with pytest.raises(engine.RuleRunError, match="'mine.target' is not a roll step"):
+        engine.run(CALLER, blueprint(), {"knight": knight(), "rival": gawain}, {"knight_trait": STR, "rival_trait": STR},
+                   dice(), rules={"rule-unopposed": UNOPPOSED}, fixed={"mine.target": [1]})
+    # The callee checks its inputs as a direct run would.
+    with pytest.raises(engine.RuleRunError, match="Glory is not a Characteristic"):
+        engine.run(CALLER, blueprint(), {"knight": knight(), "rival": gawain}, {"knight_trait": GLORY, "rival_trait": STR},
+                   dice(1, 1), rules={"rule-unopposed": UNOPPOSED})
+    with pytest.raises(engine.RuleRunError, match="no longer exists"):
+        engine.run(CALLER, blueprint(), {"knight": knight(), "rival": gawain}, {"knight_trait": STR, "rival_trait": STR},
+                   dice(1, 1))
+
+
+def test_call_number_bindings_are_expressions():
+    modified = {"id": "rule-mod", "name": "Modified", "revision": 1, "digest": "x", "document": MOUNT}
+    document = copy.deepcopy(MOUNT)
+    document["steps"] = [{"id": "again", "op": "call", "rule": "rule-mod",
+                          "inputs": {"character": "character", "horse": "horse", "characteristic": "characteristic",
+                                     "modifier": {"mul": [{"var": "modifier"}, 2]}}}]
+    document["outcomes"] = [{"key": "good", "label": "Good", "when": {"outcome": ["again", "critical", "success"]}},
+                            {"key": "bad", "label": "Bad"}]
+    engine.validate_document(document, loader(modified))
+    result = engine.run(document, blueprint(), {"character": rider(), "horse": horse()}, {"characteristic": SPEED},
+                        dice(), fixed={"again.roll": [13]}, numbers={"modifier": 2}, rules={"rule-mod": modified})
+    assert result["variables"]["again.modifier"] == 4 and result["variables"]["again"] == "critical"
+
+
+@pytest.mark.parametrize(("change", "path", "message"), [
+    (lambda d: d["steps"][0].update(rule="rule-gone"), "steps[0].rule", "No rule with this id in this world"),
+    (lambda d: d["steps"][0].update(rule="rule-caller"), "steps[0].rule", "A rule can't call itself"),
+    (lambda d: d["steps"][0]["inputs"].pop("characteristic"), "steps[0].inputs.characteristic",
+     "Required by the called rule 'Unopposed Roll'"),
+    (lambda d: d["steps"][0]["inputs"].update(character="knight_trait"), "steps[0].inputs.character",
+     "Must name an object or linked input of this rule"),
+    (lambda d: d["steps"][0]["inputs"].update(characteristic="rival"), "steps[0].inputs.characteristic",
+     "Must name a property input of this rule"),
+    (lambda d: d["steps"][0]["inputs"].update(extra="knight"), "steps[0].inputs.extra",
+     "The called rule 'Unopposed Roll' has no input 'extra'"),
+    (lambda d: d["steps"][0]["inputs"].update(character="modifier"), "steps[0].inputs.character",
+     "Must name an object, linked or property input of this rule (pass numbers as an expression)"),
+    (lambda d: d["steps"][2].update(expr={"var": "mine.nothing"}), "steps[2].expr.var",
+     "The called rule 'Unopposed Roll' has no number input or step 'nothing'"),
+    (lambda d: d["steps"][2].update(expr={"var": "mine"}), "steps[2].expr.var",
+     "A call step's value is its outcome: test it with {\"outcome\": [...]}"),
+    (lambda d: d["outcomes"][0].update(when={"outcome": ["mine", "victory"]}), "outcomes[0].when.outcome[1]",
+     "The called rule 'Unopposed Roll' has no outcome 'victory'"),
+    (lambda d: d["outcomes"][0].update(when={"outcome": ["margin", "win"]}), "outcomes[0].when.outcome[0]",
+     "Must name a call step declared earlier"),
+    (lambda d: d["steps"][0].update(inputs="knight"), "steps[0].inputs", "Must be an object of at most 10 bindings"),
+])
+def test_call_validation(change, path, message):
+    document = copy.deepcopy(CALLER)
+    change(document)
+    assert _errors(document, loader(UNOPPOSED, {"id": "rule-caller", "name": "Caller", "document": CALLER}),
+                   "rule-caller")[path] == message
+
+
+def test_call_graph_has_no_cycles_and_bounded_depth():
+    def chain_rule(rule_id, calls, name=None):
+        document = copy.deepcopy(TEMPLATE)
+        if calls:
+            document["steps"].append({"id": "next", "op": "call", "rule": calls,
+                                      "inputs": {"character": "character", "characteristic": "characteristic"}})
+        return {"id": rule_id, "name": name or rule_id, "document": document}
+
+    # a -> b -> c; saving c with a call to a closes the cycle.
+    rules = loader(chain_rule("a", "b", "Alpha"), chain_rule("b", "c", "Beta"), chain_rule("c", None, "Gamma"))
+    closing = chain_rule("c", "a")["document"]
+    assert _errors(closing, rules, "c")["steps[2].rule"] == \
+        "This call forms a cycle: this rule → Alpha → Beta → this rule"
+    # A pre-existing cycle elsewhere does not loop forever.
+    looping = loader(chain_rule("x", "y"), chain_rule("y", "x"))
+    engine.validate_document(chain_rule("new", "x")["document"], looping, "new")
+    # Five nested calls below the saved rule are too deep.
+    deep = loader(*(chain_rule(f"r{i}", f"r{i + 1}") for i in range(5)), chain_rule("r5", None))
+    assert "nest deeper than 4" in _errors(chain_rule("top", "r0")["document"], deep, "top")["steps[2].rule"]
+    engine.validate_document(chain_rule("top", "r2")["document"], deep, "top")
+
+
+def test_call_warnings_name_callees_missing_from_a_version():
+    assert engine.call_warnings(CALLER, {"rule-unopposed"}) == []
+    assert engine.call_warnings(CALLER, set()) == [
+        {"path": "steps[0].rule", "message": "The called rule is not in this ruleset version"},
+        {"path": "steps[1].rule", "message": "The called rule is not in this ruleset version"}]
+
+
+def test_run_step_budget():
+    document = copy.deepcopy(TEMPLATE)
+    document["steps"] += [{"id": f"s{i}", "op": "compute", "expr": 1} for i in range(48)]
+    callee = {"id": "big", "name": "Big", "revision": 1, "digest": "x", "document": document}
+    caller = copy.deepcopy(TEMPLATE)
+    caller["steps"] = [{"id": f"c{i}", "op": "call", "rule": "big",
+                        "inputs": {"character": "character", "characteristic": "characteristic"}} for i in range(21)]
+    caller["outcomes"] = [{"key": "done", "label": "Done"}]
+    with pytest.raises(engine.RuleRunError, match="more than 1000 steps"):
+        engine.run(caller, blueprint(), {"character": knight()}, {"characteristic": STR},
+                   lambda sides: 1, rules={"big": callee})
+
+
 # ------------------------------------------------------------------------------ API
 
 def _seed_blueprint(ontology_id=7) -> dict[str, str]:
@@ -297,6 +613,15 @@ def _seed_blueprint(ontology_id=7) -> dict[str, str]:
                 "definition": {"sheet": {"order": order}}, "value_schema": value_schema}, revision, "1")
             revision += 1
             ids[name] = next(p["id"] for p in g["properties"] if p["name"] == name)
+        g = studio.create_entity(db, ontology_id, {"name": "Horse"}, revision, "1")
+        ids["horse"] = next(e["id"] for e in g["entities"] if e["name"] == "Horse")
+        g = studio.create_property(db, ontology_id, ids["horse"], {
+            "name": "SIZ", "data_type": "integer", "semantic_type": "Characteristic",
+            "value_schema": value_schema}, revision + 1, "1")
+        ids["horse SIZ"] = next(p["id"] for p in g["properties"] if p["name"] == "SIZ")
+        g = studio.create_relationship(db, ontology_id, {"source_id": knight_id, "target_id": ids["horse"],
+                                                         "name": "rides", "inverse_name": "ridden by"}, revision + 2, "1")
+        ids["rides"] = g["relationships"][0]["id"]
         db.commit()
     return ids
 
@@ -308,7 +633,18 @@ def world(api, monkeypatch):  # noqa: F811
     objects = {"obj-percival": {
         "id": "obj-percival", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
         "alias": "Sir Percival", "values": {ids["STR"]: {"current_value": 12}, ids["DEX"]: {"current_value": 10}},
-        "revision": 4, "can_edit": True, "links": []}}
+        "revision": 4, "can_edit": True,
+        "links": [{"id": "link-1", "relationship_id": ids["rides"], "direction": "outgoing",
+                   "object_id": "obj-horse", "object_alias": "Bucephalus", "object_entity_id": ids["horse"]}]},
+        "obj-gawain": {
+        "id": "obj-gawain", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
+        "alias": "Sir Gawain", "values": {ids["STR"]: {"current_value": 15}, ids["DEX"]: {"current_value": 11}},
+        "revision": 2, "can_edit": True, "links": []},
+        "obj-horse": {
+        "id": "obj-horse", "ontology_id": 7, "entity_id": ids["horse"], "entity_name": "Horse",
+        "alias": "Bucephalus", "values": {ids["horse SIZ"]: {"current_value": 18}}, "revision": 1, "can_edit": True,
+        "links": [{"id": "link-1", "relationship_id": ids["rides"], "direction": "incoming",
+                   "object_id": "obj-percival", "object_alias": "Sir Percival", "object_entity_id": ids["knight"]}]}}
 
     def read(path, _token):
         if path == "/contracts/worlds/world-7":
@@ -641,3 +977,106 @@ def test_rule_entries_need_a_ruleset_bound_to_the_world(world):
     assert response.status_code == 404 and response.json()["detail"] == "Ruleset not found in this world"
     assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
                        json={"ruleset_id": "missing"}).status_code == 404
+
+
+# ------------------------------------------------------------------------------ API, slice 3
+
+def test_input_options_and_runs_with_linked_objects_and_numbers(world):
+    client, headers, ids, rolls = world
+    rule = _create(client, headers, "Horse Roll", MOUNT)
+    url = f"{BASE}/rules/{rule['id']}"
+    options = client.post(f"{url}/input-options", headers=headers, json={"inputs": {"character": "obj-percival"}})
+    assert options.status_code == 200, options.text
+    body = options.json()
+    assert body["object"]["alias"] == "Sir Percival"
+    assert body["objects"]["horse"] == {"id": "obj-horse", "alias": "Bucephalus", "entity_id": ids["horse"],
+                                        "entity_name": "Horse"}
+    assert body["linked"][0]["selected"] == "obj-horse" and body["linked"][0]["options"][0]["alias"] == "Bucephalus"
+    assert [(o["name"], o["value"]) for o in body["inputs"][0]["options"]] == [("SIZ", 18)]
+    legacy = client.get(f"{url}/input-options?object_id=obj-percival", headers=headers).json()
+    assert legacy["linked"] == body["linked"]
+    wrong = client.post(f"{url}/input-options", headers=headers,
+                        json={"inputs": {"character": "obj-percival", "horse": "obj-gawain"}}).json()
+    assert wrong["linked"][0]["selected"] is None
+    assert wrong["problems"] == ["The chosen object is not linked to Sir Percival as 'rides'"]
+    bad = client.post(f"{url}/input-options", headers=headers, json={"inputs": {"modifier": "obj-percival"}})
+    assert bad.status_code == 422 and bad.json()["detail"] == "Not object or linked inputs of this rule: modifier"
+    gawain = client.post(f"{url}/input-options", headers=headers, json={"inputs": {"character": "obj-gawain"}}).json()
+    assert gawain["problems"] == ["Sir Gawain has no link 'rides'"]
+
+    inputs = {"character": "obj-percival", "horse": "obj-horse", "characteristic": ids["horse SIZ"]}
+    run = client.post(f"{url}/sandbox-runs", headers=headers,
+                      json={"inputs": {**inputs, "modifier": -3}, "dice": {"roll": [15]}})
+    assert run.status_code == 201, run.text
+    record = run.json()
+    assert record["outcome"]["key"] == "critical"  # 18 - 3
+    assert record["inputs"]["horse"]["relationship"] == "rides" and record["inputs"]["modifier"] == {"kind": "number", "value": -3}
+    rolls.append(4)
+    default = client.post(f"{url}/sandbox-runs", headers=headers, json={"inputs": inputs})
+    assert default.status_code == 201 and default.json()["variables"]["modifier"] == 0
+    for payload, detail in (
+        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id or a number: modifier)"),
+        ({**inputs, "horse": 3}, "Invalid inputs (expected an id or a number: horse)"),
+        ({**inputs, "modifier": 25}, "Modifier must be from -20 to 20"),
+        ({**inputs, "horse": "obj-gawain"}, "Sir Gawain is not linked to Sir Percival as 'rides'"),
+        ({"character": "obj-percival", "characteristic": ids["horse SIZ"]}, "Invalid inputs (missing inputs: horse)"),
+    ):
+        response = client.post(f"{url}/sandbox-runs", headers=headers, json={"inputs": payload})
+        assert response.status_code == 422 and response.json()["detail"] == detail, response.text
+    assert client.post(f"{url}/sandbox-runs", headers=headers,
+                       json={"inputs": {**inputs, "modifier": True}}).status_code == 422
+
+
+def test_rules_call_rules_without_cycles(world):
+    client, headers, ids, rolls = world
+    callee = _create(client, headers)
+    document = copy.deepcopy(CALLER)
+    for step in document["steps"][:2]:
+        step["rule"] = callee["id"]
+    caller = _create(client, headers, "Contest", document)
+    assert caller["warnings"] == []
+    run = client.post(f"{BASE}/rules/{caller['id']}/sandbox-runs", headers=headers, json={
+        "inputs": {"knight": "obj-percival", "rival": "obj-gawain", "knight_trait": ids["STR"], "rival_trait": ids["DEX"]},
+        "dice": {"mine.roll": [12], "theirs.roll": [20]}})
+    assert run.status_code == 201, run.text
+    record = run.json()
+    assert record["outcome"]["key"] == "win" and record["object_alias"] == "Sir Percival"
+    assert [d["step"] for d in record["dice"]] == ["mine.roll", "theirs.roll"]
+    assert record["trace"][0]["type"] == "call" and record["trace"][0]["rule_name"] == "Unopposed Roll"
+    assert record["trace"][0]["rule_revision"] == 1 and record["trace"][0]["document"] == TEMPLATE
+
+    # A called rule can't be deleted, and can't call its caller back.
+    blocked = client.delete(f"{BASE}/rules/{callee['id']}", headers=headers)
+    assert blocked.status_code == 409 and "Contest" in blocked.json()["detail"]
+    loop = copy.deepcopy(TEMPLATE)
+    loop["steps"].append({"id": "back", "op": "call", "rule": caller["id"], "inputs": {}})
+    cycle = client.put(f"{BASE}/rules/{callee['id']}", headers=headers,
+                       json={"name": "Unopposed Roll", "document": loop, "expected_revision": 1})
+    assert cycle.status_code == 422
+    assert {"path": "steps[2].rule", "message": "This call forms a cycle: this rule → Contest → this rule"} \
+        in cycle.json()["detail"]["errors"]
+    unknown = copy.deepcopy(document)
+    unknown["steps"][0]["rule"] = "no-such-rule"
+    created = client.post(f"{BASE}/rules", headers=headers, json={"name": "Broken", "document": unknown})
+    assert created.status_code == 422
+    assert created.json()["detail"]["errors"][0] == {"path": "steps[0].rule", "message": "No rule with this id in this world"}
+
+    # The callee changes its input key: the caller turns into a warning and refuses to run.
+    renamed = copy.deepcopy(TEMPLATE)
+    renamed["inputs"][1]["key"] = "trait"
+    renamed["steps"][0]["property"] = "trait"
+    assert client.put(f"{BASE}/rules/{callee['id']}", headers=headers, json={
+        "name": "Unopposed Roll", "document": renamed, "expected_revision": 1}).status_code == 200
+    warned = client.get(f"{BASE}/rules/{caller['id']}", headers=headers).json()
+    assert {"path": "steps[0].inputs.trait", "message": "Required by the called rule 'Unopposed Roll'"} in warned["warnings"]
+    stale = client.post(f"{BASE}/rules/{caller['id']}/sandbox-runs", headers=headers, json={
+        "inputs": {"knight": "obj-percival", "rival": "obj-gawain", "knight_trait": ids["STR"], "rival_trait": ids["DEX"]}})
+    assert stale.status_code == 422 and stale.json()["detail"].startswith("This rule can't run: steps[0].inputs.trait")
+    assert client.delete(f"{BASE}/rules/{caller['id']}", headers=headers).status_code == 204
+    assert client.delete(f"{BASE}/rules/{callee['id']}", headers=headers).status_code == 204
+
+
+def test_templates_endpoint_lists_the_slice_3_templates(world):
+    client, headers, _, _ = world
+    keys = [t["key"] for t in client.get("/api/v1/game-engine/rule-templates", headers=headers).json()]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll"]

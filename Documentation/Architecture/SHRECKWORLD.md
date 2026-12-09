@@ -82,9 +82,11 @@ for payloads, errors, roles, source revision checks, and compatibility.
 ShreckWorld also executes rules. Administrators and GMs store revisioned
 `shreck-rule/1` JSON documents per world ontology (`game_engine_rules`) and run
 them in a sandbox. The pure interpreter is `app/services/game_rule_engine.py`
-(validation, semantic-type input binding, dice, expressions, outcome table);
-`app/services/game_rules.py` owns authoring, runs and the log. A run reads the
-target Knowledge Graph object from Shrecknet with the caller's token
+(validation, semantic-type input binding, linked objects through blueprint
+relationships, numbers entered at run time, dice, expressions, outcome table,
+calls to other rules without cycles); `app/services/game_rules.py` owns
+authoring, the call graph checks, runs and the log. A run reads the Knowledge
+Graph objects (and their links) from Shrecknet with the caller's token
 (`app/integrations/knowledge_graph.py`), resolves properties against the local
 blueprint, rolls dice on the server and appends one record to
 `game_engine_executions`, which stores a snapshot of the rule it ran. These

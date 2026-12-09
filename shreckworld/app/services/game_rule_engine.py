@@ -1,8 +1,11 @@
 """Pure interpreter for `shreck-rule/1` rule documents: validation, blueprint warnings,
 the published `resolution` envelope, and execution (with optional fixed sandbox dice).
 
+Inputs are objects, properties chosen by semantic type, numbers entered at run time and objects
+linked through a Knowledge Graph relationship; steps read, roll, compute or call another rule.
+
 No database, HTTP or randomness of its own: callers pass the blueprint, the Knowledge Graph
-objects and a dice function. The contract is documented in
+objects, the called rules and a dice function. The contract is documented in
 Documentation/Architecture/GAME_ENGINE_RULES.md ("Rule document format").
 """
 from __future__ import annotations
@@ -19,6 +22,7 @@ MAX_DOCUMENT_CHARS = 32_000
 MAX_INPUTS, MAX_STEPS, MAX_OUTCOMES = 10, 50, 20
 MAX_DICE, MIN_SIDES, MAX_SIDES = 100, 2, 1000
 MAX_EXPRESSION_DEPTH, MAX_OPERANDS = 12, 20
+MAX_CALL_DEPTH, MAX_RUN_STEPS = 4, 1000
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLOT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -28,9 +32,15 @@ NUMERIC_UNARY = {"floor", "ceil", "round", "abs"}
 EQUALITY = {"eq", "ne"}
 ORDERING = {"lt", "lte", "gt", "gte"}
 LOGIC_VARIADIC = {"and", "or"}
-OPERATORS = NUMERIC_VARIADIC | NUMERIC_BINARY | NUMERIC_UNARY | EQUALITY | ORDERING | LOGIC_VARIADIC | {"not"}
+OPERATORS = (NUMERIC_VARIADIC | NUMERIC_BINARY | NUMERIC_UNARY | EQUALITY | ORDERING | LOGIC_VARIADIC
+             | {"not", "if", "outcome"})
 
 NUMBER, BOOLEAN = "number", "boolean"
+CALL = "call"  # a call step's value is the callee's outcome key, tested with the `outcome` operator
+OBJECT_KINDS = {"object", "linked"}
+
+# Callee lookup for validation: rule id -> {"name", "document"} of a saved rule of the same world.
+RuleLoader = Callable[[str], Mapping[str, Any] | None]
 
 
 class RuleDocumentError(ValueError):
@@ -56,11 +66,23 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
 
 
+def _is_whole(value: Any) -> bool:
+    return _is_number(value) and float(value).is_integer()
+
+
+def call_steps(document: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
+    steps = document.get("steps") if isinstance(document, Mapping) else None
+    return [(i, step) for i, step in enumerate(steps if isinstance(steps, list) else [])
+            if isinstance(step, Mapping) and step.get("op") == "call" and isinstance(step.get("rule"), str)]
+
+
 # ---------------------------------------------------------------------------------- validation
 
 class _Validator:
     def __init__(self) -> None:
         self.errors: list[dict[str, str]] = []
+        # call step id -> the callee's interface, or None when the callee is not resolved
+        self.calls: dict[str, dict[str, Any] | None] = {}
 
     def error(self, path: str, message: str) -> None:
         if len(self.errors) < 100:
@@ -91,13 +113,23 @@ class _Validator:
             return None
         (op, args), = expr.items()
         if op == "var":
-            if not isinstance(args, str) or args not in variables:
-                self.error(f"{path}.var", "Must name a step declared earlier")
-                return None
-            return variables[args]
+            return self.variable(f"{path}.var", args, variables)
         if op not in OPERATORS:
             self.error(path, f"Unknown operator {op!r}")
             return None
+        if op == "outcome":
+            self.outcome(f"{path}.outcome", args)
+            return BOOLEAN
+        if op == "if":
+            if not isinstance(args, list) or len(args) != 3:
+                self.error(f"{path}.if", "Takes [condition, then, else]")
+                return None
+            kinds = [self.expression(f"{path}.if[{i}]", arg, variables, depth + 1) for i, arg in enumerate(args)]
+            if kinds[0] is not None and kinds[0] != BOOLEAN:
+                self.error(f"{path}.if[0]", "Must be a condition (true/false)")
+            if kinds[1] is not None and kinds[2] is not None and kinds[1] != kinds[2]:
+                self.error(f"{path}.if", "Both branches must have the same type")
+            return kinds[1] or kinds[2]
         if op in NUMERIC_UNARY or op == "not":
             kind = self.expression(f"{path}.{op}", args, variables, depth + 1)
             wanted = BOOLEAN if op == "not" else NUMBER
@@ -129,9 +161,186 @@ class _Validator:
         return BOOLEAN if op in ORDERING | LOGIC_VARIADIC else NUMBER
 
 
-def validate_document(document: Any) -> None:
-    """Raise RuleDocumentError listing every problem; return None when the document is valid."""
+    def variable(self, path: str, name: Any, variables: Mapping[str, str | None]) -> str | None:
+        if isinstance(name, str) and name in variables:
+            if variables[name] == CALL:
+                self.error(path, "A call step's value is its outcome: test it with {\"outcome\": [...]}")
+                return None
+            return variables[name]
+        prefix, _, rest = name.partition(".") if isinstance(name, str) else ("", "", "")
+        if rest and prefix in self.calls:
+            callee = self.calls[prefix]
+            if callee is None:
+                return None  # unresolved callee (format-only check): checked when it is resolved
+            if rest not in callee["variables"]:
+                self.error(path, f"The called rule {callee['name']!r} has no number input or step {rest!r}")
+                return None
+            return callee["variables"][rest]
+        self.error(path, "Must name a number input or a step declared earlier")
+        return None
+
+    def outcome(self, path: str, args: Any) -> None:
+        if (not isinstance(args, list) or not 2 <= len(args) <= MAX_OUTCOMES + 1
+                or not all(isinstance(arg, str) for arg in args)):
+            self.error(path, "Takes [call step id, outcome key, ...] with 1 to 20 outcome keys")
+            return
+        call_id, keys = args[0], args[1:]
+        if call_id not in self.calls:
+            self.error(f"{path}[0]", "Must name a call step declared earlier")
+            return
+        callee = self.calls[call_id]
+        for i, key in enumerate(keys, start=1):
+            if callee is not None and key not in callee["outcomes"]:
+                self.error(f"{path}[{i}]", f"The called rule {callee['name']!r} has no outcome {key!r}")
+
+    def number_input(self, path: str, item: Mapping[str, Any]) -> None:
+        integer = item.get("integer", True)
+        if not isinstance(integer, bool):
+            self.error(f"{path}.integer", "Must be true or false")
+            integer = True
+        bounds: dict[str, Any] = {}
+        for field in ("default", "min", "max"):
+            if field not in item:
+                continue
+            value = item[field]
+            if not _is_number(value) or abs(value) > 1e12:
+                self.error(f"{path}.{field}", "Must be a number")
+            elif integer and not _is_whole(value):
+                self.error(f"{path}.{field}", "Must be a whole number")
+            else:
+                bounds[field] = value
+        if "min" in bounds and "max" in bounds and bounds["min"] > bounds["max"]:
+            self.error(f"{path}.max", "Must not be less than min")
+        elif "default" in bounds and not bounds.get("min", -math.inf) <= bounds["default"] <= bounds.get("max", math.inf):
+            self.error(f"{path}.default", "Must lie between min and max")
+
+    def entity_ids(self, path: str, item: Mapping[str, Any]) -> None:
+        ids = item.get("entity_ids")
+        if ids is not None and (not isinstance(ids, list) or not ids or len(ids) > 50
+                                or not all(isinstance(x, str) and x for x in ids)):
+            self.error(f"{path}.entity_ids", "Must be a non-empty list of entity ids")
+
+    def call(self, path: str, step_id: str | None, step: Mapping[str, Any], input_kinds: Mapping[str, str],
+             variables: Mapping[str, str | None], load_rule: RuleLoader | None, self_id: str | None) -> None:
+        """Check a `call` step; with `load_rule`, also the callee, its bindings and the call graph."""
+        self.keys(path, step, {"id", "op", "rule", "inputs"}, {"id", "op", "rule", "inputs"})
+        rule_id, bindings = step.get("rule"), step.get("inputs")
+        if "rule" in step and (not isinstance(rule_id, str) or not 1 <= len(rule_id) <= 36):
+            self.error(f"{path}.rule", "Must be a rule id")
+            rule_id = None
+        if "inputs" in step and (not isinstance(bindings, dict) or len(bindings) > MAX_INPUTS):
+            self.error(f"{path}.inputs", f"Must be an object of at most {MAX_INPUTS} bindings")
+        if not isinstance(bindings, dict):
+            bindings = {}
+        reported: set[str] = set()
+        for key, binding in bindings.items():
+            where = f"{path}.inputs.{key}"
+            if isinstance(binding, str):
+                if input_kinds.get(binding) not in OBJECT_KINDS | {"property"}:
+                    reported.add(key)
+                    self.error(where, "Must name an object, linked or property input of this rule "
+                                      "(pass numbers as an expression)")
+            else:
+                kind = self.expression(where, binding, variables)
+                if kind is not None and kind != NUMBER:
+                    self.error(where, "Must be a number")
+        if load_rule is None or not isinstance(rule_id, str):
+            return
+        callee = load_rule(rule_id)
+        if callee is None:
+            self.error(f"{path}.rule", "No rule with this id in this world")
+            return
+        if rule_id == self_id:
+            self.error(f"{path}.rule", "A rule can't call itself")
+            return
+        problem = _call_graph_problem(rule_id, self_id, load_rule)
+        if problem:
+            self.error(f"{path}.rule", problem)
+            return
+        interface = _interface(callee)
+        if interface is None:
+            self.error(f"{path}.rule", f"The called rule {callee.get('name')!r} is not valid. Fix it first.")
+            return
+        if step_id is not None:
+            self.calls[step_id] = interface
+        for key, item in interface["inputs"].items():
+            binding, where = bindings.get(key), f"{path}.inputs.{key}"
+            if key in reported:
+                continue
+            if binding is None:
+                if item["kind"] != "number" or "default" not in item:
+                    self.error(where, f"Required by the called rule {interface['name']!r}")
+            elif item["kind"] in OBJECT_KINDS and not (isinstance(binding, str)
+                                                       and input_kinds.get(binding) in OBJECT_KINDS):
+                self.error(where, "Must name an object or linked input of this rule")
+            elif item["kind"] == "property" and not (isinstance(binding, str)
+                                                     and input_kinds.get(binding) == "property"):
+                self.error(where, "Must name a property input of this rule")
+            elif item["kind"] == "number" and isinstance(binding, str):
+                self.error(where, "Must be a number expression")
+        for key in sorted(set(bindings) - set(interface["inputs"])):
+            self.error(f"{path}.inputs.{key}", f"The called rule {interface['name']!r} has no input {key!r}")
+
+
+def _interface(callee: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What a caller can bind and read of a saved rule: inputs, outcome keys, variable types."""
+    document = callee.get("document")
     v = _Validator()
+    try:
+        variables = _check(v, document, None, None)
+    except RuleDocumentError:
+        return None
+    if variables is None or v.errors:
+        return None
+    return {"name": callee.get("name") or "", "inputs": {item["key"]: item for item in document["inputs"]},
+            "outcomes": {outcome["key"] for outcome in document["outcomes"]},
+            "variables": {name: kind for name, kind in variables.items() if kind in (NUMBER, BOOLEAN) and "." not in name}}
+
+
+def _call_graph_problem(callee_id: str, self_id: str | None, load_rule: RuleLoader) -> str | None:
+    """A cycle back to `self_id` or calls nesting deeper than MAX_CALL_DEPTH below this call."""
+    checked: dict[str, int] = {}
+
+    def walk(rule_id: str, depth: int, chain: list[str]) -> str | None:
+        if depth > MAX_CALL_DEPTH:
+            return f"Calls nest deeper than {MAX_CALL_DEPTH} levels: {' → '.join(chain)}"
+        if checked.get(rule_id, MAX_CALL_DEPTH + 1) <= depth:
+            return None
+        checked[rule_id] = depth
+        rule = load_rule(rule_id)
+        if rule is None:
+            return None  # a missing callee further down is reported when that rule is saved or run
+        for _, step in call_steps(rule.get("document") or {}):
+            target = step["rule"]
+            target_rule = load_rule(target)
+            name = (target_rule or {}).get("name") or target
+            if target == self_id:
+                return f"This call forms a cycle: this rule → {' → '.join(chain)} → this rule"
+            problem = walk(target, depth + 1, [*chain, name])
+            if problem:
+                return problem
+        return None
+
+    first = load_rule(callee_id) or {}
+    return walk(callee_id, 1, [first.get("name") or callee_id])
+
+
+def validate_document(document: Any, load_rule: RuleLoader | None = None, self_id: str | None = None) -> None:
+    """Raise RuleDocumentError listing every problem; return None when the document is valid.
+
+    Without `load_rule` only the format is checked (calls are not resolved). With it, every
+    `call` step's callee must exist, be valid, accept the bindings, and not lead back to
+    `self_id` (the id of the rule being saved, if it has one) or nest too deep.
+    """
+    v = _Validator()
+    _check(v, document, load_rule, self_id)
+    if v.errors:
+        raise RuleDocumentError(v.errors)
+
+
+def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
+           self_id: str | None) -> dict[str, str | None] | None:
+    """Collect the document's errors into `v`; return its variable types (None when unreadable)."""
     if not isinstance(document, dict):
         raise RuleDocumentError([{"path": "$", "message": "The rule must be a JSON object"}])
     try:
@@ -140,13 +349,14 @@ def validate_document(document: Any) -> None:
         raise RuleDocumentError([{"path": "$", "message": "The rule must be plain JSON"}]) from None
     if size > MAX_DOCUMENT_CHARS:
         raise RuleDocumentError([{"path": "$", "message": f"The rule is larger than {MAX_DOCUMENT_CHARS} characters"}])
+    variables: dict[str, str | None] = {}
     v.keys("$", document, {"format", "inputs", "steps", "outcomes"}, {"format"})
     if "format" in document and document["format"] != RULE_FORMAT:
         v.error("format", f"Must be {RULE_FORMAT!r}")
 
     names: set[str] = set()
     object_inputs: set[str] = set()
-    property_inputs: set[str] = set()
+    input_kinds: dict[str, str] = {}
     inputs = document.get("inputs")
     if not isinstance(inputs, list) or not 1 <= len(inputs) <= MAX_INPUTS:
         v.error("inputs", f"Must be a list of 1 to {MAX_INPUTS} inputs")
@@ -161,35 +371,47 @@ def validate_document(document: Any) -> None:
             v.error(f"{path}.key", "Must match ^[a-z][a-z0-9_]{0,39}$")
         elif key in names:
             v.error(f"{path}.key", "Duplicate key")
+        object_like = {k for k, found in input_kinds.items() if found in OBJECT_KINDS}
         if kind == "object":
             v.keys(path, item, {"key", "kind", "label", "entity_ids"}, {"key", "kind", "label"})
-            ids = item.get("entity_ids")
-            if ids is not None and (not isinstance(ids, list) or not ids or len(ids) > 50
-                                    or not all(isinstance(x, str) and x for x in ids)):
-                v.error(f"{path}.entity_ids", "Must be a non-empty list of entity ids")
+            v.entity_ids(path, item)
             if isinstance(key, str):
                 object_inputs.add(key)
+        elif kind == "linked":
+            v.keys(path, item, {"key", "kind", "label", "object", "relationship", "entity_ids"},
+                   {"key", "kind", "label", "object", "relationship"})
+            if "object" in item and item["object"] not in object_like:
+                v.error(f"{path}.object", "Must name an object or linked input declared before it")
+            relationship = item.get("relationship")
+            if "relationship" in item and (not isinstance(relationship, str) or not relationship.strip()
+                                           or len(relationship) > 200):
+                v.error(f"{path}.relationship", "Must be non-empty text of at most 200 characters")
+            v.entity_ids(path, item)
         elif kind == "property":
             v.keys(path, item, {"key", "kind", "label", "object", "semantic_type"},
                    {"key", "kind", "label", "object", "semantic_type"})
-            if "object" in item and item["object"] not in object_inputs:
-                v.error(f"{path}.object", "Must name an object input declared before it")
+            if "object" in item and item["object"] not in object_like:
+                v.error(f"{path}.object", "Must name an object or linked input declared before it")
             semantic = item.get("semantic_type")
             if "semantic_type" in item and (not isinstance(semantic, str) or not semantic.strip()
                                             or len(semantic) > 100):
                 v.error(f"{path}.semantic_type", "Must be non-empty text of at most 100 characters")
-            if isinstance(key, str):
-                property_inputs.add(key)
+        elif kind == "number":
+            v.keys(path, item, {"key", "kind", "label", "default", "min", "max", "integer"}, {"key", "kind", "label"})
+            v.number_input(path, item)
         else:
-            v.error(f"{path}.kind", "Must be 'object' or 'property'")
+            v.error(f"{path}.kind", "Must be 'object', 'property', 'number' or 'linked'")
         if "label" in item:
             v.label(f"{path}.label", item["label"])
-        if isinstance(key, str):
+        if isinstance(key, str) and key not in names:
             names.add(key)
+            if kind in OBJECT_KINDS | {"property", "number"}:
+                input_kinds[key] = kind
+            if kind == "number":
+                variables[key] = NUMBER
     if inputs and not object_inputs:
         v.error("inputs", "At least one object input is required")
 
-    variables: dict[str, str | None] = {}
     steps = document.get("steps", [])
     if not isinstance(steps, list) or len(steps) > MAX_STEPS:
         v.error("steps", f"Must be a list of at most {MAX_STEPS} steps")
@@ -209,7 +431,7 @@ def validate_document(document: Any) -> None:
         kind: str | None = NUMBER
         if op == "read":
             v.keys(path, step, {"id", "op", "property", "slot"}, {"id", "op", "property"})
-            if "property" in step and step["property"] not in property_inputs:
+            if "property" in step and input_kinds.get(step["property"]) != "property":
                 v.error(f"{path}.property", "Must name a property input")
             if "slot" in step and (not isinstance(step["slot"], str) or not SLOT_PATTERN.match(step["slot"])):
                 v.error(f"{path}.slot", "Must match ^[a-z][a-z0-9_]{0,59}$")
@@ -232,8 +454,16 @@ def validate_document(document: Any) -> None:
         elif op == "compute":
             v.keys(path, step, {"id", "op", "expr"}, {"id", "op", "expr"})
             kind = v.expression(f"{path}.expr", step.get("expr"), variables) if "expr" in step else None
+        elif op == "call":
+            if step_id is not None:
+                v.calls[step_id] = None
+            v.call(path, step_id, step, input_kinds, variables, load_rule, self_id)
+            kind = CALL
+            if step_id is not None and v.calls.get(step_id):
+                for name, var_kind in v.calls[step_id]["variables"].items():
+                    variables[f"{step_id}.{name}"] = var_kind
         else:
-            v.error(f"{path}.op", "Must be 'read', 'roll' or 'compute'")
+            v.error(f"{path}.op", "Must be 'read', 'roll', 'compute' or 'call'")
             kind = None
         if step_id is not None:
             names.add(step_id)
@@ -268,8 +498,7 @@ def validate_document(document: Any) -> None:
             kind = v.expression(f"{path}.when", outcome["when"], variables)
             if kind is not None and kind != BOOLEAN:
                 v.error(f"{path}.when", "Must be a condition (true/false)")
-    if v.errors:
-        raise RuleDocumentError(v.errors)
+    return variables
 
 
 # ---------------------------------------------------------------------------------- blueprint
@@ -280,6 +509,7 @@ class Blueprint:
     def __init__(self, data: Mapping[str, Any]):
         self.entities = {str(e["id"]): e for e in data.get("entities") or []}
         self.properties = {str(p["id"]): p for p in data.get("properties") or []}
+        self.relationships = {str(r["id"]): r for r in data.get("relationships") or []}
 
     def lineage(self, entity_id: str) -> list[str]:
         chain: list[str] = []
@@ -304,6 +534,21 @@ class Blueprint:
         lineages = {pid for eid in accepted for pid in self.lineage(eid)}
         return [p for p in self.properties.values() if p.get("entity_id") in lineages]
 
+    def link_directions(self, name: str) -> dict[tuple[str, str], str]:
+        """`(relationship id, direction)` walked by a relationship name -> the far end's entity id.
+
+        The name walks a relationship from its source type (`outgoing`); the inverse name walks
+        it back from its target type (`incoming`). Compared case-insensitively (decision 13).
+        """
+        wanted = name.strip().casefold()
+        found: dict[tuple[str, str], str] = {}
+        for rid, rel in self.relationships.items():
+            if isinstance(rel.get("name"), str) and rel["name"].strip().casefold() == wanted:
+                found[(rid, "outgoing")] = str(rel.get("target_id"))
+            if isinstance(rel.get("inverse_name"), str) and rel["inverse_name"].strip().casefold() == wanted:
+                found[(rid, "incoming")] = str(rel.get("source_id"))
+        return found
+
 
 def _same_semantic(prop: Mapping[str, Any], semantic_type: str) -> bool:
     value = prop.get("semantic_type")
@@ -319,19 +564,61 @@ def _object_problem(item: Mapping[str, Any], obj: Mapping[str, Any], blueprint: 
     return None
 
 
-def input_options(document: Mapping[str, Any], blueprint: Blueprint,
-                  objects: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """For each property input: the matching properties of its (already chosen) object.
+def link_options(item: Mapping[str, Any], source: Mapping[str, Any], blueprint: Blueprint) -> list[dict[str, Any]]:
+    """The objects a `linked` input may be set to: `source`'s links walked by its relationship."""
+    directions = blueprint.link_directions(item["relationship"])
+    options, seen = [], set()
+    for link in source.get("links") or []:
+        if not isinstance(link, Mapping):
+            continue
+        key = (str(link.get("relationship_id")), link.get("direction"))
+        target = link.get("object_id")
+        if key in directions and isinstance(target, str) and target not in seen:
+            seen.add(target)
+            options.append({"object_id": target, "alias": link.get("object_alias") or target,
+                            "entity_id": link.get("object_entity_id"), "link_id": link.get("id")})
+    return options
 
-    `objects` maps object input keys to Knowledge Graph object payloads. Used by the sandbox to
-    offer choices; `run` applies the same checks, so an offered property is always accepted.
+
+def selected_link(options: list[dict[str, Any]], requested: str | None) -> str | None:
+    """The requested object when it is an option, else the only option, else None."""
+    ids = [option["object_id"] for option in options]
+    if requested:
+        return requested if requested in ids else None
+    return ids[0] if len(ids) == 1 else None
+
+
+def input_options(document: Mapping[str, Any], blueprint: Blueprint,
+                  objects: Mapping[str, Mapping[str, Any]],
+                  requested: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Choices for every `linked` and `property` input, given the objects resolved so far.
+
+    `objects` maps object and linked input keys to Knowledge Graph object payloads (a linked
+    input is present once its object is selected); `requested` holds the ids the caller asked
+    for. Used by the sandbox to offer choices; `run` applies the same checks, so an offered
+    choice is always accepted.
     """
+    requested = requested or {}
     problems: list[str] = []
+    linked: list[dict[str, Any]] = []
     for item in document["inputs"]:
-        if item["kind"] == "object" and item["key"] in objects:
+        if item["kind"] in OBJECT_KINDS and item["key"] in objects:
             problem = _object_problem(item, objects[item["key"]], blueprint)
             if problem:
                 problems.append(problem)
+        if item["kind"] != "linked":
+            continue
+        source = objects.get(item["object"])
+        options = link_options(item, source, blueprint) if source is not None else []
+        chosen = objects.get(item["key"])
+        if source is not None and not options:
+            problems.append(f"{source['alias']} has no link {item['relationship']!r}")
+        elif source is not None and requested.get(item["key"]) and chosen is None:
+            problems.append(f"The chosen object is not linked to {source['alias']} as {item['relationship']!r}")
+        linked.append({"key": item["key"], "label": item["label"], "object": item["object"],
+                       "relationship": item["relationship"],
+                       "options": [{k: o[k] for k in ("object_id", "alias", "entity_id")} for o in options],
+                       "selected": str(chosen["id"]) if chosen is not None else None})
     result = []
     for item in document["inputs"]:
         if item["kind"] != "property":
@@ -350,7 +637,7 @@ def input_options(document: Mapping[str, Any], blueprint: Blueprint,
             problems.append(f"{obj['alias']} has no property with semantic type {item['semantic_type']!r}")
         result.append({"key": item["key"], "label": item["label"], "object": item["object"],
                        "semantic_type": item["semantic_type"], "options": options})
-    return {"inputs": result, "problems": problems}
+    return {"linked": linked, "inputs": result, "problems": problems}
 
 
 def _sheet_order(prop: Mapping[str, Any]) -> float:
@@ -365,20 +652,31 @@ def document_warnings(document: Mapping[str, Any], blueprint: Blueprint) -> list
     """References of a valid document that the world's blueprint does not know.
 
     Warnings never block saving or running (Documentation/Architecture/GAME_ENGINE_RULES.md,
-    decision 10): unknown `entity_ids` of object inputs, and `semantic_type`s of property
-    inputs that no property carries (or none of the accepted entity types carries).
+    decision 10): unknown `entity_ids` of object and linked inputs, relationship names of linked
+    inputs that no relationship carries, and `semantic_type`s of property inputs that no
+    property carries (or none of the entity types the input's object can have carries).
     """
     warnings: list[dict[str, str]] = []
+    # input key -> entity types its object can have (None: any type; []: none known)
     accepted: dict[str, list[str] | None] = {}
     for i, item in enumerate(document.get("inputs") or []):
-        if item.get("kind") == "object":
+        kind = item.get("kind")
+        if kind in OBJECT_KINDS:
             listed = item.get("entity_ids")
             for j, entity_id in enumerate(listed or []):
                 if entity_id not in blueprint.entities:
                     warnings.append({"path": f"inputs[{i}].entity_ids[{j}]",
                                      "message": f"Entity type id {entity_id!r} is not in the world's blueprint"})
-            accepted[item["key"]] = [e for e in listed if e in blueprint.entities] if listed else None
-        elif item.get("kind") == "property":
+            known = [e for e in listed if e in blueprint.entities] if listed else None
+            if kind == "linked":
+                ends = sorted(set(blueprint.link_directions(item["relationship"]).values()))
+                if not ends:
+                    warnings.append({"path": f"inputs[{i}].relationship",
+                                     "message": f"No relationship in the blueprint is named {item['relationship']!r} "
+                                                "or has it as its inverse name"})
+                known = [e for e in known if e in ends or set(blueprint.lineage(e)) & set(ends)] if known else ends
+            accepted[item["key"]] = known
+        elif kind == "property":
             known = accepted.get(item.get("object"))
             if known == []:
                 continue  # every accepted entity type is already reported as unknown
@@ -389,6 +687,12 @@ def document_warnings(document: Mapping[str, Any], blueprint: Blueprint) -> list
                            if known else f"No property in the blueprint has semantic type {semantic!r}")
                 warnings.append({"path": f"inputs[{i}].semantic_type", "message": message})
     return warnings
+
+
+def call_warnings(document: Mapping[str, Any], available: set[str]) -> list[dict[str, str]]:
+    """Calls whose callee is not among `available` rule ids (a published ruleset version's rules)."""
+    return [{"path": f"steps[{i}].rule", "message": "The called rule is not in this ruleset version"}
+            for i, step in call_steps(document) if step["rule"] not in available]
 
 
 # ---------------------------------------------------------------------------------- publication
@@ -438,11 +742,25 @@ def validate_resolution_payload(payload: Any) -> None:
         raise RuleDocumentError(v.errors)
 
 
-def check_fixed_dice(document: Mapping[str, Any], fixed: Mapping[str, Any]) -> None:
-    """Sandbox fixed dice: each key a `roll` step, `count` values from 1 to `sides`."""
-    steps = {step["id"]: step for step in document.get("steps", []) if step["op"] == "roll"}
+def _roll_step(document: Mapping[str, Any], path: str, rules: Mapping[str, Mapping[str, Any]]) -> Mapping | None:
+    """The roll step a fixed-dice key names: `roll`, or `call_id.roll` inside a called rule."""
+    head, _, rest = path.partition(".")
+    for step in document.get("steps", []):
+        if step.get("id") != head:
+            continue
+        if not rest:
+            return step if step["op"] == "roll" else None
+        callee = rules.get(step.get("rule")) if step["op"] == "call" else None
+        return _roll_step(callee["document"], rest, rules) if callee else None
+    return None
+
+
+def check_fixed_dice(document: Mapping[str, Any], fixed: Mapping[str, Any],
+                     rules: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+    """Sandbox fixed dice: each key a `roll` step (prefixed by call step ids inside called
+    rules), `count` values from 1 to `sides`."""
     for step_id, values in fixed.items():
-        step = steps.get(step_id)
+        step = _roll_step(document, step_id, rules or {}) if isinstance(step_id, str) else None
         if step is None:
             raise RuleRunError(f"Fixed dice: {step_id!r} is not a roll step of this rule")
         count, sides = step["count"], step["sides"]
@@ -459,9 +777,16 @@ def _evaluate(expr: Any, variables: Mapping[str, Any]) -> Any:
         return expr
     (op, args), = expr.items()
     if op == "var":
+        if args not in variables:
+            raise RuleRunError(f"The value {args!r} is not available (a called rule may have changed)")
         return variables[args]
     if op == "not":
         return not _evaluate(args, variables)
+    if op == "if":
+        condition, then, otherwise = args
+        return _evaluate(then if _evaluate(condition, variables) else otherwise, variables)
+    if op == "outcome":
+        return variables.get(args[0]) in args[1:]
     if op in NUMERIC_UNARY:
         value = _evaluate(args, variables)
         return {"floor": math.floor, "ceil": math.ceil, "round": round, "abs": abs}[op](value)
@@ -502,95 +827,232 @@ def _safe_evaluate(expr: Any, variables: Mapping[str, Any], where: str) -> Any:
     return value
 
 
+def _number_value(item: Mapping[str, Any], numbers: Mapping[str, Any]) -> int | float:
+    label = item["label"]
+    if item["key"] in numbers:
+        value = numbers[item["key"]]
+    elif "default" in item:
+        value = item["default"]
+    else:
+        raise RuleRunError(f"Enter a number for {label}")
+    if not _is_number(value):
+        raise RuleRunError(f"{label} must be a number")
+    if item.get("integer", True):
+        if not _is_whole(value):
+            raise RuleRunError(f"{label} must be a whole number")
+        value = int(value)
+    low, high = item.get("min"), item.get("max")
+    if (low is not None and value < low) or (high is not None and value > high):
+        bounds = (f"from {low} to {high}" if low is not None and high is not None
+                  else f"at least {low}" if low is not None else f"at most {high}")
+        raise RuleRunError(f"{label} must be {bounds}")
+    return value
+
+
+class _Runner:
+    """One execution: shared dice, budget and record lists across the rule and its calls."""
+
+    def __init__(self, blueprint: Blueprint, roll_die: Callable[[int], int], fixed: Mapping[str, list[int]],
+                 rules: Mapping[str, Mapping[str, Any]]):
+        self.blueprint, self.roll_die, self.fixed, self.rules = blueprint, roll_die, fixed, rules
+        self.values_read: list[dict[str, Any]] = []
+        self.dice: list[dict[str, Any]] = []
+        self.steps_run = 0
+
+    def resolve(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
+                properties: Mapping[str, str], numbers: Mapping[str, Any]) -> tuple[dict, dict, dict]:
+        """Check every input; return (resolved inputs record, chosen properties, number variables)."""
+        blueprint = self.blueprint
+        resolved: dict[str, dict[str, Any]] = {}
+        chosen: dict[str, dict] = {}
+        variables: dict[str, Any] = {}
+        for item in document["inputs"]:
+            key, kind = item["key"], item["kind"]
+            if kind == "number":
+                variables[key] = _number_value(item, numbers)
+                resolved[key] = {"kind": "number", "value": variables[key]}
+                continue
+            if kind in OBJECT_KINDS:
+                obj = objects.get(key)
+                if obj is None:
+                    raise RuleRunError(f"Choose an object for {item['label']}")
+                problem = _object_problem(item, obj, blueprint)
+                if problem:
+                    raise RuleRunError(problem)
+                resolved[key] = {"kind": kind, "object_id": str(obj["id"]), "alias": obj["alias"],
+                                 "entity_id": str(obj["entity_id"]), "object_revision": obj.get("revision")}
+                if kind == "linked":
+                    source = objects[item["object"]]
+                    link = next((o for o in link_options(item, source, blueprint) if o["object_id"] == str(obj["id"])), None)
+                    if link is None:
+                        raise RuleRunError(f"{obj['alias']} is not linked to {source['alias']} as {item['relationship']!r}")
+                    resolved[key].update(relationship=item["relationship"], link_id=link["link_id"])
+                continue
+            obj = objects[item["object"]]
+            pid = properties.get(key)
+            prop = blueprint.entity_properties(str(obj["entity_id"])).get(pid) if pid else None
+            if prop is None:
+                raise RuleRunError(f"The chosen {item['label']} is not a property of {obj['alias']}")
+            if not _same_semantic(prop, item["semantic_type"]):
+                raise RuleRunError(f"{prop['name']} is not a {item['semantic_type']}")
+            chosen[key] = prop
+            resolved[key] = {"kind": "property", "property_id": pid, "name": prop["name"],
+                             "semantic_type": prop.get("semantic_type")}
+        return resolved, chosen, variables
+
+    def execute(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
+                properties: Mapping[str, str], numbers: Mapping[str, Any], prefix: str = "",
+                depth: int = 0) -> dict[str, Any]:
+        resolved, chosen, variables = self.resolve(document, objects, properties, numbers)
+        by_key = {item["key"]: item for item in document["inputs"]}
+        trace: list[dict[str, Any]] = []
+        for step in document.get("steps", []):
+            self.steps_run += 1
+            if self.steps_run > MAX_RUN_STEPS:
+                raise RuleRunError(f"The rule ran more than {MAX_RUN_STEPS} steps")
+            op, step_id = step["op"], step["id"]
+            if op == "read":
+                item = by_key[step["property"]]
+                obj, prop = objects[item["object"]], chosen[step["property"]]
+                slot = step.get("slot", "current_value")
+                pid = resolved[step["property"]]["property_id"]
+                entry = (obj.get("values") or {}).get(pid)
+                value = entry.get(slot) if isinstance(entry, Mapping) else None
+                if value is None:
+                    where = "" if slot == "current_value" else f" ({slot})"
+                    raise RuleRunError(f"{obj['alias']} has no value for {prop['name']}{where}")
+                if not _is_number(value):
+                    raise RuleRunError(f"{prop['name']} of {obj['alias']} is not a number")
+                self.values_read.append({"step": prefix + step_id, "property_id": pid,
+                                         "name": prop["name"], "slot": slot, "value": value})
+            elif op == "roll":
+                value = self.roll(step, prefix + step_id)
+            elif op == "compute":
+                value = _safe_evaluate(step["expr"], variables, f"Step {prefix + step_id!r}")
+            else:
+                entry = self.call(step, objects, properties, variables, prefix, depth)
+                for name, inner in entry.pop("variables").items():
+                    variables[f"{step_id}.{name}"] = inner
+                value = entry["outcome"]["key"]
+                variables[step_id] = value
+                trace.append(entry)
+                continue
+            variables[step_id] = value
+            trace.append({"type": "step", "id": step_id, "op": op, "value": value})
+
+        for outcome in document["outcomes"]:
+            matched = "when" not in outcome or bool(
+                _safe_evaluate(outcome["when"], variables, f"Outcome {prefix + outcome['key']!r}"))
+            trace.append({"type": "outcome", "key": outcome["key"], "matched": matched})
+            if matched:
+                return {"inputs": resolved, "variables": variables,
+                        "outcome": {"key": outcome["key"], "label": outcome["label"]}, "trace": trace}
+        raise RuntimeError("Validated rule ended without an outcome")  # the default outcome always matches
+
+    def roll(self, step: Mapping[str, Any], full_id: str) -> int:
+        forced = full_id in self.fixed
+        rolls = (list(self.fixed[full_id]) if forced
+                 else [int(self.roll_die(step["sides"])) for _ in range(step["count"])])
+        if any(not 1 <= r <= step["sides"] for r in rolls):
+            raise RuntimeError("Dice function returned an out-of-range value")
+        keep = step.get("keep")
+        if keep:
+            (direction, n), = keep.items()
+            kept = sorted(rolls, reverse=direction == "highest")[:n]
+        else:
+            kept = list(rolls)
+        value = sum(kept)
+        entry = {"step": full_id, "count": step["count"], "sides": step["sides"],
+                 "rolls": rolls, "kept": kept, "total": value}
+        if forced:
+            entry["fixed"] = True
+        self.dice.append(entry)
+        return value
+
+    def call(self, step: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]], properties: Mapping[str, str],
+             variables: Mapping[str, Any], prefix: str, depth: int) -> dict[str, Any]:
+        """Run a called rule with inputs bound from the caller (decision 14)."""
+        step_id = step["id"]
+        callee = self.rules.get(step["rule"])
+        if callee is None:
+            raise RuleRunError(f"The rule called by step {prefix + step_id!r} no longer exists")
+        if depth + 1 > MAX_CALL_DEPTH:
+            raise RuleRunError(f"Calls nest deeper than {MAX_CALL_DEPTH} levels")
+        document, bindings = callee["document"], step["inputs"]
+        sub_objects: dict[str, Mapping[str, Any]] = {}
+        sub_properties: dict[str, str] = {}
+        sub_numbers: dict[str, Any] = {}
+        for item in document["inputs"]:
+            key, binding = item["key"], bindings.get(item["key"])
+            if binding is None:
+                if item["kind"] == "number" and "default" in item:
+                    continue
+                raise RuleRunError(f"Step {prefix + step_id!r} does not bind the input {key!r} of {callee['name']!r}")
+            if item["kind"] in OBJECT_KINDS and isinstance(binding, str) and binding in objects:
+                sub_objects[key] = objects[binding]
+            elif item["kind"] == "property" and isinstance(binding, str) and binding in properties:
+                sub_properties[key] = properties[binding]
+            elif item["kind"] == "number" and not isinstance(binding, str):
+                sub_numbers[key] = _safe_evaluate(binding, variables, f"Step {prefix + step_id!r}")
+            else:
+                raise RuleRunError(f"Step {prefix + step_id!r} binds the input {key!r} of {callee['name']!r} wrongly")
+        result = self.execute(document, sub_objects, sub_properties, sub_numbers, f"{prefix}{step_id}.", depth + 1)
+        return {"type": "call", "id": step_id, "rule_id": callee["id"], "rule_name": callee["name"],
+                "rule_revision": callee.get("revision"), "rule_digest": callee.get("digest") or digest(document),
+                "document": document, "outcome": result["outcome"], "trace": result["trace"],
+                "variables": result["variables"]}
+
+
 def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str, Mapping[str, Any]],
         properties: Mapping[str, str], roll_die: Callable[[int], int],
-        fixed: Mapping[str, list[int]] | None = None) -> dict[str, Any]:
+        fixed: Mapping[str, list[int]] | None = None, numbers: Mapping[str, Any] | None = None,
+        rules: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """Execute a validated document.
 
-    `objects` maps every object input key to its Knowledge Graph object payload (`id`,
-    `entity_id`, `alias`, `values`, `revision`); `properties` maps every property input key to a
-    blueprint property id. `roll_die(sides)` returns one die result from 1 to `sides`.
-    `fixed` (sandbox only) maps roll step ids to the values their dice show instead.
+    `objects` maps every object and linked input key to its Knowledge Graph object payload
+    (`id`, `entity_id`, `alias`, `values`, `revision`, `links`); `properties` maps every property
+    input key to a blueprint property id; `numbers` maps number input keys to values (a missing
+    one takes its default). `rules` maps the ids of every rule reachable through `call` steps to
+    `{id, name, revision, digest, document}` (validated by the caller). `roll_die(sides)` returns
+    one die result from 1 to `sides`. `fixed` (sandbox only) maps roll step ids (prefixed by call
+    step ids inside called rules, e.g. `mine.roll`) to the values their dice show instead.
     Returns the execution record body (inputs, values_read, dice, variables, outcome, trace).
     """
-    fixed = fixed or {}
-    check_fixed_dice(document, fixed)
-    resolved: dict[str, dict[str, Any]] = {}
-    chosen: dict[str, dict] = {}
-    for item in document["inputs"]:
-        key = item["key"]
-        if item["kind"] == "object":
-            obj = objects[key]
-            problem = _object_problem(item, obj, blueprint)
-            if problem:
-                raise RuleRunError(problem)
-            resolved[key] = {"kind": "object", "object_id": str(obj["id"]), "alias": obj["alias"],
-                             "entity_id": str(obj["entity_id"]), "object_revision": obj.get("revision")}
-            continue
-        obj = objects[item["object"]]
-        pid = properties[key]
-        prop = blueprint.entity_properties(str(obj["entity_id"])).get(pid)
-        if prop is None:
-            raise RuleRunError(f"The chosen {item['label']} is not a property of {obj['alias']}")
-        if not _same_semantic(prop, item["semantic_type"]):
-            raise RuleRunError(f"{prop['name']} is not a {item['semantic_type']}")
-        chosen[key] = prop
-        resolved[key] = {"kind": "property", "property_id": pid, "name": prop["name"],
-                         "semantic_type": prop.get("semantic_type")}
-
-    by_key = {item["key"]: item for item in document["inputs"]}
-    variables: dict[str, Any] = {}
-    values_read: list[dict[str, Any]] = []
-    dice: list[dict[str, Any]] = []
-    trace: list[dict[str, Any]] = []
-    for step in document.get("steps", []):
-        op = step["op"]
-        if op == "read":
-            item = by_key[step["property"]]
-            obj, prop = objects[item["object"]], chosen[step["property"]]
-            slot = step.get("slot", "current_value")
-            entry = (obj.get("values") or {}).get(resolved[step["property"]]["property_id"])
-            value = entry.get(slot) if isinstance(entry, Mapping) else None
-            if value is None:
-                where = "" if slot == "current_value" else f" ({slot})"
-                raise RuleRunError(f"{obj['alias']} has no value for {prop['name']}{where}")
-            if not _is_number(value):
-                raise RuleRunError(f"{prop['name']} of {obj['alias']} is not a number")
-            values_read.append({"step": step["id"], "property_id": resolved[step["property"]]["property_id"],
-                                "name": prop["name"], "slot": slot, "value": value})
-        elif op == "roll":
-            forced = step["id"] in fixed
-            rolls = list(fixed[step["id"]]) if forced else [int(roll_die(step["sides"])) for _ in range(step["count"])]
-            if any(not 1 <= r <= step["sides"] for r in rolls):
-                raise RuntimeError("Dice function returned an out-of-range value")
-            keep = step.get("keep")
-            if keep:
-                (direction, n), = keep.items()
-                kept = sorted(rolls, reverse=direction == "highest")[:n]
-            else:
-                kept = list(rolls)
-            value = sum(kept)
-            entry = {"step": step["id"], "count": step["count"], "sides": step["sides"],
-                     "rolls": rolls, "kept": kept, "total": value}
-            if forced:
-                entry["fixed"] = True
-            dice.append(entry)
-        else:
-            value = _safe_evaluate(step["expr"], variables, f"Step {step['id']!r}")
-        variables[step["id"]] = value
-        trace.append({"type": "step", "id": step["id"], "op": op, "value": value})
-
-    for outcome in document["outcomes"]:
-        matched = "when" not in outcome or bool(
-            _safe_evaluate(outcome["when"], variables, f"Outcome {outcome['key']!r}"))
-        trace.append({"type": "outcome", "key": outcome["key"], "matched": matched})
-        if matched:
-            return {"inputs": resolved, "values_read": values_read, "dice": dice, "variables": variables,
-                    "outcome": {"key": outcome["key"], "label": outcome["label"]}, "trace": trace}
-    raise RuntimeError("Validated rule ended without an outcome")  # the default outcome always matches
+    fixed, rules = fixed or {}, rules or {}
+    check_fixed_dice(document, fixed, rules)
+    runner = _Runner(blueprint, roll_die, fixed, rules)
+    result = runner.execute(document, objects, properties, numbers or {})
+    return {"inputs": result["inputs"], "values_read": runner.values_read, "dice": runner.dice,
+            "variables": result["variables"], "outcome": result["outcome"], "trace": result["trace"]}
 
 
 # ---------------------------------------------------------------------------------- templates
+
+def _d20_rank(roll: str, target: str) -> dict[str, Any]:
+    """Pendragon result rank of a d20 roll-under: critical 3, fumble 0, success 2, failure 1."""
+    r, t = {"var": roll}, {"var": target}
+    return {"if": [{"eq": [r, t]}, 3, {"if": [{"eq": [r, 20]}, 0, {"if": [{"lt": [r, t]}, 2, 1]}]}]}
+
+
+def _modifier(key: str, label: str) -> dict[str, Any]:
+    return {"key": key, "kind": "number", "label": label, "default": 0, "min": -20, "max": 20}
+
+
+_D20_OUTCOMES = [
+    {"key": "critical", "label": "Critical", "when": {"eq": [{"var": "roll"}, {"var": "target"}]}},
+    {"key": "fumble", "label": "Fumble", "when": {"eq": [{"var": "roll"}, 20]}},
+    {"key": "success", "label": "Success", "when": {"lt": [{"var": "roll"}, {"var": "target"}]}},
+    {"key": "failure", "label": "Failure"},
+]
+
+
+def _side_wins(side: str, other: str) -> dict[str, Any]:
+    """`side` ranks higher, or both succeed normally and `side` rolled higher."""
+    mine, theirs = {"var": f"{side}_rank"}, {"var": f"{other}_rank"}
+    return {"or": [{"gt": [mine, theirs]},
+                   {"and": [{"eq": [mine, 2]}, {"eq": [theirs, 2]},
+                            {"gt": [{"var": f"{side}_roll"}, {"var": f"{other}_roll"}]}]}]}
+
 
 TEMPLATES: list[dict[str, Any]] = [{
     "key": "d20-roll-under",
@@ -608,11 +1070,65 @@ TEMPLATES: list[dict[str, Any]] = [{
             {"id": "target", "op": "read", "property": "characteristic", "slot": "current_value"},
             {"id": "roll", "op": "roll", "count": 1, "sides": 20},
         ],
-        "outcomes": [
-            {"key": "critical", "label": "Critical", "when": {"eq": [{"var": "roll"}, {"var": "target"}]}},
-            {"key": "fumble", "label": "Fumble", "when": {"eq": [{"var": "roll"}, 20]}},
-            {"key": "success", "label": "Success", "when": {"lt": [{"var": "roll"}, {"var": "target"}]}},
-            {"key": "failure", "label": "Failure"},
+        "outcomes": _D20_OUTCOMES,
+    },
+}, {
+    "key": "d20-opposed",
+    "name": "Opposed Roll",
+    "description": "A character and an opponent each roll 1d20 against a skill plus a modifier. If both "
+                   "fail, nobody wins; otherwise the better result wins (critical over success), and "
+                   "between two successes the higher roll wins. Targets 1 to 19.",
+    "document": {
+        "format": RULE_FORMAT,
+        "inputs": [
+            {"key": "character", "kind": "object", "label": "Character"},
+            {"key": "opponent", "kind": "object", "label": "Opponent"},
+            {"key": "character_skill", "kind": "property", "label": "Character's skill",
+             "object": "character", "semantic_type": "Skill"},
+            {"key": "opponent_skill", "kind": "property", "label": "Opponent's skill",
+             "object": "opponent", "semantic_type": "Skill"},
+            _modifier("character_modifier", "Character's modifier"),
+            _modifier("opponent_modifier", "Opponent's modifier"),
         ],
+        "steps": [
+            {"id": "character_value", "op": "read", "property": "character_skill"},
+            {"id": "opponent_value", "op": "read", "property": "opponent_skill"},
+            {"id": "character_target", "op": "compute",
+             "expr": {"add": [{"var": "character_value"}, {"var": "character_modifier"}]}},
+            {"id": "opponent_target", "op": "compute",
+             "expr": {"add": [{"var": "opponent_value"}, {"var": "opponent_modifier"}]}},
+            {"id": "character_roll", "op": "roll", "count": 1, "sides": 20},
+            {"id": "opponent_roll", "op": "roll", "count": 1, "sides": 20},
+            {"id": "character_rank", "op": "compute", "expr": _d20_rank("character_roll", "character_target")},
+            {"id": "opponent_rank", "op": "compute", "expr": _d20_rank("opponent_roll", "opponent_target")},
+        ],
+        "outcomes": [
+            {"key": "both_fail", "label": "Both fail",
+             "when": {"and": [{"lt": [{"var": "character_rank"}, 2]}, {"lt": [{"var": "opponent_rank"}, 2]}]}},
+            {"key": "character_wins", "label": "Character wins", "when": _side_wins("character", "opponent")},
+            {"key": "opponent_wins", "label": "Opponent wins", "when": _side_wins("opponent", "character")},
+            {"key": "tie", "label": "Tie"},
+        ],
+    },
+}, {
+    "key": "d20-mount-roll",
+    "name": "Horse Roll",
+    "description": "Roll 1d20 against a characteristic of the character's horse (linked through "
+                   "'rides') plus a modifier, with the outcomes of the Unopposed Roll. Targets 1 to 19.",
+    "document": {
+        "format": RULE_FORMAT,
+        "inputs": [
+            {"key": "character", "kind": "object", "label": "Character"},
+            {"key": "horse", "kind": "linked", "label": "Horse", "object": "character", "relationship": "rides"},
+            {"key": "characteristic", "kind": "property", "label": "Horse's characteristic",
+             "object": "horse", "semantic_type": "Characteristic"},
+            _modifier("modifier", "Modifier"),
+        ],
+        "steps": [
+            {"id": "value", "op": "read", "property": "characteristic"},
+            {"id": "target", "op": "compute", "expr": {"add": [{"var": "value"}, {"var": "modifier"}]}},
+            {"id": "roll", "op": "roll", "count": 1, "sides": 20},
+        ],
+        "outcomes": _D20_OUTCOMES,
     },
 }]

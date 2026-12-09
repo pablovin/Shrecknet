@@ -297,8 +297,8 @@ response is the stored execution record (201):
 }
 ```
 
-The list response's items have the same shape without `rule_document`; the single records
-in the list are enough to rebuild the sandbox history.
+Log list items have the same shape. The stored `rule_document` snapshot is kept for audit
+and is not returned by the API in this slice.
 
 ### Errors
 

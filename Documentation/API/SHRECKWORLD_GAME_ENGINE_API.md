@@ -21,7 +21,7 @@ Errors use FastAPI's `{ "detail": "safe message" }` envelope. `401` means missin
 
 `SourceReference` fields are `source_id`, `document_id`, `document_revision_id`, `content_digest` (64 hexadecimal characters), `locator_kind` (`physical_page`, `printed_page`, `passage`, `section`), and `locator`. Phase 1 validates definition provenance and generation-run source references against persisted ShreckWorld document revisions, the binding ontology, and the requested physical page/printed label/block/section locator. Current structured document IDs are immutable revision IDs; therefore `document_id` and `document_revision_id` must match. Missing, changed, or cross-ontology references return `422` without exposing source content.
 
-Publication requires at least one validated definition. Published snapshots cannot be edited. A successor version records `supersedes_version_id`; a Shreckworld selects which published version applies to all its tables. Phase 1 does not execute definition payloads.
+Publication requires at least one validated definition. Published snapshots cannot be edited. A successor version records `supersedes_version_id`; a Shreckworld selects which published version applies to all its tables. Phase 1 does not execute definition payloads. Executable rules, their sandbox runs and the execution log are a separate, world-scoped resource for administrators and GMs under `/api/v1/game-engine/ontologies/{ontology_id}/rules` and `…/executions`; see [Game Engine rules](../Architecture/GAME_ENGINE_RULES.md).
 
 ## Generation setup runs
 

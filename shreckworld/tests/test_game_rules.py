@@ -214,6 +214,68 @@ def test_input_options_follow_sheet_order_and_report_problems():
     assert result["problems"] == ["Bucephalus has no property with semantic type 'Passion'"]
 
 
+def test_warnings_report_unknown_semantic_types_and_entity_ids():
+    assert engine.document_warnings(TEMPLATE, blueprint()) == []
+    document = copy.deepcopy(TEMPLATE)
+    document["inputs"][1]["semantic_type"] = "Passion"
+    assert engine.document_warnings(document, blueprint()) == [
+        {"path": "inputs[1].semantic_type", "message": "No property in the blueprint has semantic type 'Passion'"}]
+    # Restricted to horses: Speed is a Characteristic, Glory (a knight's Statistic) is not reachable.
+    document = copy.deepcopy(TEMPLATE)
+    document["inputs"][0]["entity_ids"] = [HORSE, "ent-gone"]
+    assert engine.document_warnings(document, blueprint()) == [
+        {"path": "inputs[0].entity_ids[1]", "message": "Entity type id 'ent-gone' is not in the world's blueprint"}]
+    document["inputs"][1]["semantic_type"] = "Statistic"
+    assert engine.document_warnings(document, blueprint())[1] == {
+        "path": "inputs[1].semantic_type",
+        "message": "None of the accepted entity types has a property with semantic type 'Statistic'"}
+    # A parent type accepts descendants, so the knight's Glory counts for "Character".
+    document["inputs"][0]["entity_ids"] = [CHARACTER]
+    assert engine.document_warnings(document, blueprint()) == []
+    # Only unknown ids: the entity ids are reported, the property is not reported twice.
+    document["inputs"][0]["entity_ids"] = ["ent-gone"]
+    assert [w["path"] for w in engine.document_warnings(document, blueprint())] == ["inputs[0].entity_ids[0]"]
+    assert engine.document_warnings(TEMPLATE, engine.Blueprint({})) == [
+        {"path": "inputs[1].semantic_type",
+         "message": "No property in the blueprint has semantic type 'Characteristic'"}]
+
+
+def test_resolution_payload_envelope():
+    source = {"rule_id": "r1", "rule_revision": 3, "rule_digest": engine.digest(TEMPLATE)}
+    engine.validate_resolution_payload({"name": "Unopposed Roll", "source": source, "document": TEMPLATE})
+    engine.validate_resolution_payload({"name": "Direct", "description": "", "source": None, "document": TEMPLATE})
+    broken = copy.deepcopy(TEMPLATE)
+    broken["steps"][1]["sides"] = 1
+    with pytest.raises(engine.RuleDocumentError) as caught:
+        engine.validate_resolution_payload({"name": " ", "source": {"rule_id": "r1", "rule_revision": 0},
+                                            "document": broken, "extra": 1})
+    paths = {e["path"] for e in caught.value.errors}
+    assert paths >= {"name", "extra", "source.rule_digest", "source.rule_revision", "document.steps[1].sides"}
+    with pytest.raises(engine.RuleDocumentError) as caught:
+        engine.validate_resolution_payload({"name": "x", "document": "nope"})
+    assert caught.value.errors == [{"path": "document", "message": "The rule must be a JSON object"}]
+
+
+@pytest.mark.parametrize(("roll", "outcome"), [(12, "critical"), (20, "fumble"), (5, "success"), (15, "failure")])
+def test_fixed_dice_reach_every_outcome(roll, outcome):
+    result = engine.run(TEMPLATE, blueprint(), {"character": knight()}, {"characteristic": STR},
+                        dice(), fixed={"roll": [roll]})  # dice() is empty: nothing is rolled
+    assert result["outcome"]["key"] == outcome
+    assert result["dice"] == [{"step": "roll", "count": 1, "sides": 20, "rolls": [roll], "kept": [roll],
+                               "total": roll, "fixed": True}]
+
+
+@pytest.mark.parametrize(("fixed", "message"), [
+    ({"target": [3]}, "'target' is not a roll step"),
+    ({"roll": [21]}, "must be 1 value from 1 to 20"),
+    ({"roll": [1, 2]}, "must be 1 value from 1 to 20"),
+    ({"roll": [True]}, "must be 1 value"),
+])
+def test_fixed_dice_are_checked(fixed, message):
+    with pytest.raises(engine.RuleRunError, match=message):
+        engine.run(TEMPLATE, blueprint(), {"character": knight()}, {"characteristic": STR}, dice(), fixed=fixed)
+
+
 # ------------------------------------------------------------------------------ API
 
 def _seed_blueprint(ontology_id=7) -> dict[str, str]:
@@ -249,6 +311,8 @@ def world(api, monkeypatch):  # noqa: F811
         "revision": 4, "can_edit": True, "links": []}}
 
     def read(path, _token):
+        if path == "/contracts/worlds/world-7":
+            return {"id": "world-7", "name": "Logres", "ontology_ids": [7], "active_ontology_id": 7}
         if path.startswith("/ontologies/"):
             value = int(path.rsplit("/", 1)[-1])
             if value == 99:
@@ -265,6 +329,7 @@ def world(api, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr("app.integrations.ontologies.shrecknet_read", read)
     monkeypatch.setattr("app.integrations.knowledge_graph.shrecknet_read", read)
+    monkeypatch.setattr("app.integrations.worlds.shrecknet_read", read)
     rolls: list[int] = []
 
     class FixedDice:
@@ -285,9 +350,9 @@ def _as(role: str, user_id: str = "1"):
 BASE = "/api/v1/game-engine/ontologies/7"
 
 
-def _create(client, headers, name="Unopposed Roll"):
+def _create(client, headers, name="Unopposed Roll", document=TEMPLATE):
     response = client.post(f"{BASE}/rules", headers=headers,
-                           json={"name": name, "description": "d20", "document": TEMPLATE})
+                           json={"name": name, "description": "d20", "document": document})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -413,3 +478,166 @@ def test_roles_admins_and_gms_author_only_their_own_rules(world):
         assert client.get(f"{BASE}/executions", headers=headers).status_code == 403
         assert client.post(f"{BASE}/rules/{gm_rule['id']}/sandbox-runs", headers=headers,
                            json={"inputs": {}}).status_code == 403
+
+
+# ------------------------------------------------------------------------------ slice 2 API
+
+def test_rule_responses_carry_blueprint_warnings(world):
+    client, headers, ids, _ = world
+    rule = _create(client, headers)
+    assert rule["warnings"] == []
+    document = copy.deepcopy(TEMPLATE)
+    document["inputs"][0]["entity_ids"] = ["ent-gone"]
+    document["inputs"][1]["semantic_type"] = "Passion"
+    warned = client.put(f"{BASE}/rules/{rule['id']}", headers=headers, json={
+        "name": "Unopposed Roll", "document": document, "expected_revision": 1})
+    assert warned.status_code == 200, warned.text  # warnings never block saving
+    assert warned.json()["warnings"] == [
+        {"path": "inputs[0].entity_ids[0]", "message": "Entity type id 'ent-gone' is not in the world's blueprint"}]
+    document["inputs"][0]["entity_ids"] = [ids["character"]]
+    saved = client.put(f"{BASE}/rules/{rule['id']}", headers=headers, json={
+        "name": "Unopposed Roll", "document": document, "expected_revision": 2}).json()
+    assert [w["path"] for w in saved["warnings"]] == ["inputs[1].semantic_type"]
+    assert client.get(f"{BASE}/rules", headers=headers).json()[0]["warnings"] == saved["warnings"]
+    assert client.get(f"{BASE}/rules/{rule['id']}", headers=headers).json()["warnings"] == saved["warnings"]
+
+
+def test_sandbox_fixed_dice_check_every_outcome_and_are_logged_as_fixed(world):
+    client, headers, ids, rolls = world
+    rule = _create(client, headers)
+    url = f"{BASE}/rules/{rule['id']}/sandbox-runs"
+    inputs = {"character": "obj-percival", "characteristic": ids["STR"]}  # STR 12
+    for value, outcome in ((12, "critical"), (20, "fumble"), (3, "success"), (17, "failure")):
+        record = client.post(url, headers=headers, json={"inputs": inputs, "dice": {"roll": [value]}}).json()
+        assert record["outcome"]["key"] == outcome
+        assert record["dice"][0]["fixed"] is True and record["dice"][0]["rolls"] == [value]
+    assert rolls == []  # nothing was rolled at random
+    rolls.append(4)
+    assert "fixed" not in client.post(url, headers=headers, json={"inputs": inputs}).json()["dice"][0]
+    bad = client.post(url, headers=headers, json={"inputs": inputs, "dice": {"roll": [0]}})
+    assert bad.status_code == 422 and bad.json()["detail"] == "Fixed dice for 'roll' must be 1 value from 1 to 20"
+    other = client.post(url, headers=headers, json={"inputs": inputs, "dice": {"target": [5]}})
+    assert other.status_code == 422 and "not a roll step" in other.json()["detail"]
+    log = client.get(f"{BASE}/executions?rule_id={rule['id']}&limit=100", headers=headers).json()["items"]
+    assert len(log) == 5 and sum(1 for item in log if item["dice"][0].get("fixed")) == 4
+
+
+def _ruleset(client, headers, name="Pendragon"):
+    ruleset = client.post("/api/v1/game-engine/rulesets", headers=headers, json={"name": name, "edition": "6e"})
+    assert ruleset.status_code == 201, ruleset.text
+    binding = client.post("/api/v1/game-engine/bindings", headers=headers,
+                          json={"ontology_id": 7, "ruleset_id": ruleset.json()["id"]})
+    assert binding.status_code == 201, binding.text
+    return ruleset.json()["id"]
+
+
+def test_publication_flow_pins_the_blueprint_and_decides_which_rules_count(world):
+    client, headers, ids, _ = world
+    from app.db.session import session_factory
+    from app.services import ontology_studio as studio
+    rule = _create(client, headers)
+    ruleset_id = _ruleset(client, headers)
+    GE = "/api/v1/game-engine"
+
+    # Nothing counts before a version is selected.
+    empty = client.get(f"{GE}/worlds/world-7/active-rules", headers=headers)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["version"] is None and empty.json()["rules"] == []
+
+    # A GM proposes the rule; a newer revision replaces the older entry in the draft.
+    _as("gm", "2")
+    added = client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                        json={"ruleset_id": ruleset_id, "expected_revision": 1})
+    assert added.status_code == 201, added.text
+    assert [(e["name"], e["source"]["rule_revision"]) for e in added.json()["entries"]] == [("Unopposed Roll", 1)]
+    _as("admin", "1")
+    changed = copy.deepcopy(TEMPLATE)
+    changed["outcomes"][1]["label"] = "Disaster"
+    client.put(f"{BASE}/rules/{rule['id']}", headers=headers, json={
+        "name": "Unopposed Roll", "document": changed, "expected_revision": 1})
+    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                       json={"ruleset_id": ruleset_id, "expected_revision": 1}).status_code == 409
+    replaced = client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                           json={"ruleset_id": ruleset_id}).json()
+    assert [e["source"]["rule_revision"] for e in replaced["entries"]] == [2]
+    assert replaced["entries"][0]["digest"] == engine.digest(changed)
+
+    # A resolution definition posted directly must be a valid envelope; names stay unique.
+    direct = f"{GE}/rulesets/{ruleset_id}/definitions?ontology_id=7"
+    invalid = client.post(direct, headers=headers, json={"kind": "resolution", "schema_version": "1.0",
+                                                         "payload": {"name": "Broken", "document": {"format": "x"}}})
+    assert invalid.status_code == 422 and "document.format" in {e["path"] for e in invalid.json()["detail"]["errors"]}
+    other = _create(client, headers, "Other roll")
+    assert client.post(direct, headers=headers, json={"kind": "resolution", "schema_version": "1.0", "payload": {
+        "name": "other ROLL", "document": TEMPLATE}}).status_code == 201
+    clash = client.post(f"{BASE}/rules/{other['id']}/ruleset-entries", headers=headers, json={"ruleset_id": ruleset_id})
+    assert clash.status_code == 409 and "already in this ruleset" in clash.json()["detail"]
+
+    # Approve, publish: the version pins the world's blueprint revision.
+    listed = client.get(f"{BASE}/rulesets", headers=headers).json()
+    assert [r["id"] for r in listed] == [ruleset_id] and listed[0]["latest_version"] is None
+    revision = listed[0]["definition_revision"]
+    assert client.post(f"{GE}/rulesets/{ruleset_id}/approve?expected_revision={revision}", headers=headers).status_code == 200
+    version = client.post(f"{GE}/rulesets/{ruleset_id}/publish", headers=headers, json={"expected_revision": revision})
+    assert version.status_code == 201, version.text
+    with session_factory()() as db:
+        blueprint_revision = studio.root(db, 7).revision
+    assert version.json()["dependency_pins"] == [{"kind": "blueprint", "ontology_id": 7, "revision": blueprint_revision}]
+    after = client.get(f"{BASE}/rulesets", headers=headers).json()[0]
+    assert after["status"] == "published" and after["latest_version"]["blueprint_revisions"] == {"7": blueprint_revision}
+    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                       json={"ruleset_id": ruleset_id}).status_code == 409  # published rulesets are frozen
+
+    # The world selects the version: its rules count, not the editable drafts.
+    selected = client.put(f"{GE}/worlds/world-7/rules", headers=headers,
+                          json={"version_id": version.json()["id"], "expected_revision": 0})
+    assert selected.status_code == 200, selected.text
+    _as("player", "3")
+    active = client.get(f"{GE}/worlds/world-7/active-rules", headers=headers).json()
+    assert active["version"]["id"] == version.json()["id"] and active["version"]["ruleset_name"] == "Pendragon"
+    assert [(r["name"], (r["source"] or {}).get("rule_revision")) for r in active["rules"]] == [
+        ("other ROLL", None), ("Unopposed Roll", 2)]
+    assert active["blueprint"] == {"pinned_revision": blueprint_revision, "current_revision": blueprint_revision,
+                                   "changed": False}
+    assert active["problems"] == [] and all(r["warnings"] == [] for r in active["rules"])
+    assert client.get(f"{BASE}/rulesets", headers=headers).status_code == 403  # players don't manage rules
+
+    # A later blueprint change is flagged, never blocking.
+    _as("admin", "1")
+    with session_factory()() as db:
+        studio.create_property(db, 7, ids["character"], {"name": "APP", "data_type": "integer",
+                                                         "semantic_type": "Characteristic"}, blueprint_revision, "1")
+        db.commit()
+    drift = client.get(f"{GE}/worlds/world-7/active-rules", headers=headers).json()["blueprint"]
+    assert drift == {"pinned_revision": blueprint_revision, "current_revision": blueprint_revision + 1, "changed": True}
+
+    # Reopen as a new draft; entries can then be removed. The published version is untouched.
+    current = client.get(f"{BASE}/rulesets", headers=headers).json()[0]
+    assert client.post(f"{GE}/rulesets/{ruleset_id}/reopen?expected_revision=1", headers=headers).status_code == 409
+    reopened = client.post(f"{GE}/rulesets/{ruleset_id}/reopen?expected_revision={current['definition_revision']}",
+                           headers=headers)
+    assert reopened.status_code == 200 and reopened.json()["status"] == "draft"
+    assert reopened.json()["definition_revision"] == current["definition_revision"] + 1
+    entry = next(e for e in current["entries"] if e["name"] == "Unopposed Roll")
+    _as("gm", "2")
+    removed = client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}", headers=headers)
+    assert removed.status_code == 204
+    assert client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}",
+                         headers=headers).status_code == 404
+    assert [e["name"] for e in client.get(f"{BASE}/rulesets", headers=headers).json()[0]["entries"]] == ["other ROLL"]
+    still = client.get(f"{GE}/worlds/world-7/active-rules", headers=headers).json()
+    assert [r["name"] for r in still["rules"]] == ["other ROLL", "Unopposed Roll"]
+    _as("world_builder", "4")
+    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                       json={"ruleset_id": ruleset_id}).status_code == 403
+
+
+def test_rule_entries_need_a_ruleset_bound_to_the_world(world):
+    client, headers, _, _ = world
+    rule = _create(client, headers)
+    unbound = client.post("/api/v1/game-engine/rulesets", headers=headers, json={"name": "Other", "edition": "1"})
+    response = client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                           json={"ruleset_id": unbound.json()["id"]})
+    assert response.status_code == 404 and response.json()["detail"] == "Ruleset not found in this world"
+    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                       json={"ruleset_id": "missing"}).status_code == 404

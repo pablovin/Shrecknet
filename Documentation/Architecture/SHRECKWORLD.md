@@ -88,8 +88,12 @@ target Knowledge Graph object from Shrecknet with the caller's token
 (`app/integrations/knowledge_graph.py`), resolves properties against the local
 blueprint, rolls dice on the server and appends one record to
 `game_engine_executions`, which stores a snapshot of the rule it ran. These
-rules are not ruleset definitions yet; publication into ruleset versions is a
-later slice. Design, format and API: [Game Engine rules](GAME_ENGINE_RULES.md).
+rules are editable drafts. They are published through the ruleset registry
+(`app/services/game_engine.py`): a rule revision enters a draft ruleset as a
+`resolution` definition, each published version pins the blueprint revision of
+its bound ontologies, and only the resolution rules of the world's active
+version (`app/services/world_rules.py`) count in play. Design, format and API:
+[Game Engine rules](GAME_ENGINE_RULES.md).
 
 ## Structured indexing pipeline
 

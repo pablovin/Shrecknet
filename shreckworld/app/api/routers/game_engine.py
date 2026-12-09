@@ -110,6 +110,12 @@ def publish_ruleset(ruleset_id: str, payload: PublishRequest,
                                    principal.user_id, payload.supersedes_version_id)
 
 
+@router.post("/rulesets/{ruleset_id}/reopen", response_model=RulesetRead)
+def reopen_ruleset(ruleset_id: str, expected_revision: int = Query(ge=1),
+                   _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+    return service.reopen_ruleset(session, ruleset_id, expected_revision)
+
+
 @router.post("/rulesets/{ruleset_id}/approve", response_model=RulesetRead)
 def approve_ruleset(ruleset_id: str, expected_revision: int = Query(ge=1),
                     principal: ShrecknetPrincipal = Depends(_reviewer), session: Session = Depends(get_db)):

@@ -32,6 +32,11 @@ class RuleUpdate(RuleWrite):
     expected_revision: int = Field(ge=1)
 
 
+class RuleWarning(Strict):
+    path: str
+    message: str
+
+
 class RuleRead(Strict):
     id: str
     ontology_id: int
@@ -43,6 +48,8 @@ class RuleRead(Strict):
     created_by: str
     updated_by: str
     can_edit: bool
+    # Blueprint references the world does not know (never blocking; decision 10).
+    warnings: list[RuleWarning]
     created_at: datetime
     updated_at: datetime
 
@@ -58,12 +65,21 @@ class SandboxRunCreate(Strict):
     # Object input key -> Knowledge Graph object id; property input key -> blueprint property id.
     inputs: dict[str, str] = Field(max_length=10)
     expected_revision: int | None = Field(default=None, ge=1)
+    # Sandbox only: roll step id -> the value of each die (checked against the rule at run time).
+    dice: dict[str, list[int]] | None = Field(default=None, max_length=50)
 
     @field_validator("inputs")
     @classmethod
     def bounded_ids(cls, value: dict[str, str]) -> dict[str, str]:
         if any(not item or len(item) > 64 or len(key) > 40 for key, item in value.items()):
             raise ValueError("Input ids must be 1 to 64 characters")
+        return value
+
+    @field_validator("dice")
+    @classmethod
+    def bounded_dice(cls, value: dict[str, list[int]] | None) -> dict[str, list[int]] | None:
+        if value and any(len(key) > 40 or len(rolls) > 100 for key, rolls in value.items()):
+            raise ValueError("Fixed dice: at most 100 values per step")
         return value
 
 
@@ -121,3 +137,79 @@ class ExecutionRead(Strict):
 class ExecutionPage(Strict):
     items: list[ExecutionRead]
     next_cursor: str | None
+
+
+# ------------------------------------------------------------------------- publication (slice 2)
+
+class RuleSource(Strict):
+    rule_id: str
+    rule_revision: int
+    rule_digest: str
+
+
+class RulesetEntry(Strict):
+    """A rule inside a ruleset: one `resolution` definition."""
+    definition_id: str
+    name: str
+    digest: str
+    source: RuleSource | None
+
+
+class RulesetVersionSummary(Strict):
+    id: str
+    definition_revision: int
+    status: str
+    published_at: datetime
+    # ontology id (as text) -> pinned blueprint revision
+    blueprint_revisions: dict[str, int]
+
+
+class WorldRulesetRead(Strict):
+    id: str
+    name: str
+    edition: str
+    status: str
+    definition_revision: int
+    entries: list[RulesetEntry]
+    latest_version: RulesetVersionSummary | None
+
+
+class RuleEntryCreate(Strict):
+    ruleset_id: str = Field(min_length=1, max_length=36)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class ActiveVersion(Strict):
+    id: str
+    ruleset_id: str
+    ruleset_name: str
+    edition: str
+    definition_revision: int
+    status: str
+    published_at: datetime
+
+
+class BlueprintPin(Strict):
+    pinned_revision: int | None
+    current_revision: int
+    changed: bool | None
+
+
+class ActiveRule(Strict):
+    definition_id: str
+    name: str
+    description: str
+    digest: str
+    source: RuleSource | None
+    warnings: list[RuleWarning]
+
+
+class ActiveRulesRead(Strict):
+    world_id: str
+    ontology_id: int
+    selection_revision: int
+    legacy_conflict: bool
+    version: ActiveVersion | None
+    blueprint: BlueprintPin
+    rules: list[ActiveRule]
+    problems: list[str]

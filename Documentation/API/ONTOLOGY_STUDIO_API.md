@@ -10,6 +10,8 @@ for the integer `ontology_id`, authentication, world access, and existing
 legacy ontology/Neo4j data. No Ontology Studio API mutates the legacy graph.
 
 Use an authenticated world-manager token with access to the selected world.
+The one exception is `GET /blueprint`, which any signed-in user with access to
+the world may call (see [Member-readable blueprint](#member-readable-blueprint)).
 API prefix: `/api/v1/ontology-studio/worlds/{ontology_id}`.
 
 ## Configure the Architect
@@ -47,6 +49,7 @@ Neo4j mutations are performed by Learn Ontology.
 | PATCH | `/runs/{id}/proposals/{proposal_id}` | Human correction of proposed schema |
 | POST | `/runs/{id}/review` | Explicitly accept/reject every proposal |
 | GET | `/ontology` | World-local definition graph |
+| GET | `/blueprint` | Member-readable definition graph without evidence, plus names of retired definitions |
 | GET | `/revisions` | Historical graph snapshots |
 | GET | `/entities/{entity_id}/instance-template` | Preview world-scoped instance value schema |
 | POST/PATCH/DELETE | `/entities[/id]` | Entity CRUD |
@@ -60,6 +63,32 @@ All graph mutations take `expected_revision`; stale writes return HTTP 409.
 For a world that has no Ontology Studio definition graph, the first read returns
 `revision: 0`. Every successful mutation creates a new immutable revision.
 IDs are UUIDs, not display names.
+
+### Member-readable blueprint
+
+`GET /blueprint?retired_ids=<id>&retired_ids=<id>` serves the Knowledge Graph
+(see [Knowledge Graph objects](KNOWLEDGE_GRAPH_API.md)), which validates objects
+against the current blueprint. Unlike `GET /ontology` it needs only a signed-in
+user with access to the world, not World Builder privileges, and it omits each
+definition's `evidence` (book excerpts). Otherwise the `revision`, `entities`,
+`properties` and `relationships` match `GET /ontology`.
+
+`retired` names definitions that are no longer in the current blueprint, so a
+stored value keyed by a deleted property id can still be labelled. It holds an
+entry only for requested `retired_ids` (at most 500, otherwise HTTP 422) that
+are not current; unknown ids and ids from other worlds are omitted:
+
+```json
+{"revision": 136, "entities": [], "properties": [], "relationships": [],
+ "retired": {"<property-uuid>": {"kind": "property", "name": "Glory",
+   "entity_id": "<entity-uuid>", "data_type": "integer", "last_seen_revision": 135}}}
+```
+
+`kind` is `entity`, `property` or `relationship`. Soft-deleted entities, and the
+properties of a deleted entity, still have rows and resolve with
+`last_seen_revision: null`. Deleted properties and relationships no longer have
+rows; their names come from the newest of the last 500 revision snapshots that
+contained them.
 
 ### AI generation flag
 

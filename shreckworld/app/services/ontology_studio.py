@@ -281,6 +281,63 @@ def graph(session: Session, ontology_id: int) -> dict:
                            "ai_generation_allowed": r.ai_generation_allowed} for r in rels
                           if r.source_id in entity_ids and r.target_id in entity_ids]}
 
+BLUEPRINT_RETIRED_ID_LIMIT = 500
+BLUEPRINT_SNAPSHOT_SCAN_LIMIT = 500
+
+
+def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple[str, ...] = ()) -> dict:
+    """Member-readable blueprint used to validate Knowledge Graph objects.
+
+    Same shape as `graph()` without book `evidence`, plus `retired`: names for
+    requested ids that are no longer in the current blueprint, so stored object
+    values keyed by a deleted property id can still be labelled.
+    """
+    current = graph(session, ontology_id)
+    result = {"revision": current["revision"]}
+    for kind in ("entities", "properties", "relationships"):
+        result[kind] = [{k: v for k, v in row.items() if k != "evidence"} for row in current[kind]]
+    known = {row["id"] for kind in ("entities", "properties", "relationships") for row in current[kind]}
+    wanted = {str(value) for value in retired_ids if value} - known
+    result["retired"] = _retired_names(session, ontology_id, wanted) if wanted else {}
+    return result
+
+
+def _retired_names(session: Session, ontology_id: int, wanted: set[str]) -> dict:
+    """Resolve names of deleted definitions: soft-deleted rows first, then revision snapshots."""
+    owner = root(session, ontology_id)
+    if owner is None:
+        return {}
+    found: dict[str, dict] = {}
+    for e in session.scalars(select(OntologyEntity).where(
+            OntologyEntity.root_id == owner.id, OntologyEntity.id.in_(wanted))):
+        found[e.id] = {"kind": "entity", "name": e.name, "last_seen_revision": None}
+    for p in session.scalars(select(OntologyProperty).join(
+            OntologyEntity, OntologyProperty.entity_id == OntologyEntity.id).where(
+            OntologyEntity.root_id == owner.id, OntologyProperty.id.in_(wanted))):
+        found[p.id] = {"kind": "property", "name": p.name, "entity_id": p.entity_id,
+                       "data_type": p.data_type, "last_seen_revision": None}
+    for r in session.scalars(select(OntologyRelationship).where(
+            OntologyRelationship.root_id == owner.id, OntologyRelationship.id.in_(wanted))):
+        found[r.id] = {"kind": "relationship", "name": r.name, "last_seen_revision": None}
+    missing = wanted - set(found)
+    if missing:
+        snapshots = session.scalars(select(OntologyRevision).where(OntologyRevision.root_id == owner.id)
+            .order_by(OntologyRevision.revision.desc()).limit(BLUEPRINT_SNAPSHOT_SCAN_LIMIT))
+        kinds = {"entities": "entity", "properties": "property", "relationships": "relationship"}
+        for snap in snapshots:
+            for key, kind in kinds.items():
+                for row in (snap.snapshot or {}).get(key) or []:
+                    if row.get("id") in missing:
+                        item = {"kind": kind, "name": row.get("name"), "last_seen_revision": snap.revision}
+                        if kind == "property":
+                            item.update(entity_id=row.get("entity_id"), data_type=row.get("data_type"))
+                        found[row["id"]] = item
+                        missing.discard(row["id"])
+            if not missing:
+                break
+    return found
+
+
 def revision_check(owner: WorldOntology, expected_revision: int) -> None:
     if owner.revision != expected_revision:
         raise HTTPException(409, "Ontology revision conflict; reload before editing")

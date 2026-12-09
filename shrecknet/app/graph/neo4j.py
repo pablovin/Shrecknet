@@ -154,6 +154,18 @@ async def ensure_character_graph_constraints(session: AsyncSession) -> None:
         await session.run(statement)
 
 
+async def ensure_knowledge_graph_constraints(session: AsyncSession) -> None:
+    """Create idempotent constraints/indexes for blueprint-built `:KGObject` nodes."""
+    statements = [
+        "CREATE CONSTRAINT kg_object_id_unique IF NOT EXISTS FOR (n:KGObject) REQUIRE n.entity_instance_id IS UNIQUE",
+        "CREATE INDEX kg_object_scope_idx IF NOT EXISTS FOR (n:KGObject) ON (n.ontology_id, n.entity_definition_id)",
+        "CREATE INDEX kg_object_name_idx IF NOT EXISTS FOR (n:KGObject) ON (n.ontology_id, n.normalized_name)",
+        "CREATE INDEX kg_relates_id_idx IF NOT EXISTS FOR ()-[r:KG_RELATES]-() ON (r.id)",
+    ]
+    for statement in statements:
+        await session.run(statement)
+
+
 async def migrate_scene_perspective_contract(session: AsyncSession) -> int:
     """Collapse legacy perspective fields and invalidate their derived memories."""
     result = await session.run(

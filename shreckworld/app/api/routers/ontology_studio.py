@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.api.deps import require_world_manager, oauth2_scheme, ShrecknetPrincipal
+from app.api.deps import get_current_user, require_world_manager, oauth2_scheme, ShrecknetPrincipal
 from app.db.session import get_db
 from app.integrations.ontologies import resolve_ontology
 from app.models.document import (
@@ -167,6 +167,16 @@ def get_graph(ontology_id: int, token: str = Depends(oauth2_scheme),
               _: ShrecknetPrincipal = Depends(require_world_manager), db: Session = Depends(get_db)):
     auth(ontology_id, token)
     return service.graph(db, ontology_id)
+
+@router.get("/blueprint")
+def read_blueprint(ontology_id: int, retired_ids: list[str] = Query([]),
+                   token: str = Depends(oauth2_scheme),
+                   _: ShrecknetPrincipal = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Member-readable blueprint (no book evidence) for Knowledge Graph object validation."""
+    if len(retired_ids) > service.BLUEPRINT_RETIRED_ID_LIMIT:
+        raise HTTPException(422, "Too many retired_ids")
+    auth(ontology_id, token)
+    return service.blueprint(db, ontology_id, retired_ids)
 
 @router.get("/entities/{entity_id}/instance-template")
 def instance_template(ontology_id: int, entity_id: str,

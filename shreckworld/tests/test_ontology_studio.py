@@ -197,3 +197,34 @@ def test_accepted_definitions_cannot_reference_rejected_entities(db):
         studio.apply_proposals(db, run, {"entity": "reject", "property": "accept"}, 0, "admin")
     assert error.value.status_code == 422
     assert studio.graph(db, 19)["entities"] == []
+
+
+def test_blueprint_read_omits_evidence_and_resolves_retired_names(db):
+    """Knowledge Graph objects keep values keyed by deleted ids; their names stay resolvable."""
+    g = studio.create_entity(db, 7, {"name": "Player Knight"}, 0, "admin")
+    knight = g["entities"][0]["id"]
+    g = studio.create_entity(db, 7, {"name": "Horse"}, 1, "admin")
+    horse = next(e["id"] for e in g["entities"] if e["name"] == "Horse")
+    g = studio.create_property(db, 7, knight, {"name": "Glory", "data_type": "integer"}, 2, "admin")
+    glory = g["properties"][0]["id"]
+    g = studio.create_property(db, 7, horse, {"name": "Speed", "data_type": "integer"}, 3, "admin")
+    speed = next(p["id"] for p in g["properties"] if p["name"] == "Speed")
+    g = studio.create_relationship(db, 7, {"name": "rides", "source_id": knight, "target_id": horse}, 4, "admin")
+    rides = g["relationships"][0]["id"]
+
+    current = studio.blueprint(db, 7)
+    assert current["revision"] == 5 and current["retired"] == {}
+    assert all("evidence" not in row for kind in ("entities", "properties", "relationships")
+               for row in current[kind])
+
+    studio.delete_property(db, 7, glory, 5, "admin")           # hard delete -> snapshot lookup
+    studio.delete_entity(db, 7, horse, 6, "admin")             # soft delete, cascades the relationship
+    result = studio.blueprint(db, 7, [glory, horse, speed, rides, knight, "unknown"])
+    retired = result["retired"]
+    assert retired[glory] == {"kind": "property", "name": "Glory", "entity_id": knight,
+                              "data_type": "integer", "last_seen_revision": 5}
+    assert retired[horse]["kind"] == "entity" and retired[horse]["name"] == "Horse"
+    assert retired[speed]["name"] == "Speed"       # property row survives its soft-deleted entity
+    assert retired[rides]["name"] == "rides" and retired[rides]["last_seen_revision"] == 6
+    assert knight not in retired and "unknown" not in retired
+    assert studio.blueprint(db, 8, [glory])["retired"] == {}  # world isolation

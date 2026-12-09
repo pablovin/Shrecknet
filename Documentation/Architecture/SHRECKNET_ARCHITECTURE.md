@@ -29,6 +29,16 @@ Scenes and milestones are first-class records, not only annotations. New observa
 - and trigger ontology evolution when the schema needs to expand.
 
 This enables long-running campaigns to accumulate memory incrementally without flattening history.
+
+## Knowledge Graph objects
+
+Blueprints built in ShreckWorld's Ontology Studio produce objects (for example
+a Player Knight) that Shrecknet stores as `:KGObject` nodes linked by
+`:KG_RELATES`. They form a logically isolated graph next to `:EntityInstance`
+in the same Neo4j database. Shrecknet reads the blueprint from ShreckWorld on
+every request, with the caller's token, and validates only the values being
+written. It reports blueprint drift when an object is read and never migrates
+stored values. See [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md).
 ## Character identity chronology
 
 CharacterAgent embodiment is a source-boundary projection pipeline. SQL stores

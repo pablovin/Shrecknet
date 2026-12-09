@@ -1,0 +1,102 @@
+"""Knowledge Graph object contracts (`:KGObject` nodes built from Ontology Studio blueprints)."""
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+# Value entries: {"<blueprint property id>": {"<value slot>": value}}
+ObjectValues = dict[str, dict[str, Any]]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class KGObjectCreate(_Strict):
+    entity_id: str = Field(min_length=1, max_length=64, description="Blueprint entity type id (UUID).")
+    alias: str = Field(min_length=1, max_length=200, description="Display name, e.g. 'Sir Percival'.")
+    text: str = Field(default="", max_length=20000, description="Description or background.")
+    node_avatar_url: str | None = Field(default=None, max_length=2000)
+    values: ObjectValues = Field(default_factory=dict)
+
+
+class KGObjectUpdate(_Strict):
+    expected_revision: int = Field(ge=0, description="The object `revision` this edit is based on.")
+    alias: str | None = Field(default=None, min_length=1, max_length=200)
+    text: str | None = Field(default=None, max_length=20000)
+    node_avatar_url: str | None = Field(default=None, max_length=2000)
+    values: ObjectValues = Field(default_factory=dict,
+                                 description="Entries replace the stored entry for that property wholesale.")
+    remove_property_ids: list[str] = Field(default_factory=list, max_length=1000,
+                                           description="Stored entries to delete, current or retired.")
+    drop_retired_values: bool = Field(default=False,
+                                      description="Delete every stored entry the blueprint no longer defines.")
+
+
+class KGLinkCreate(_Strict):
+    relationship_id: str = Field(min_length=1, max_length=64, description="Blueprint relationship id (UUID).")
+    target_object_id: str = Field(min_length=1, max_length=64)
+
+
+class KGDriftWarning(BaseModel):
+    code: Literal["retired_entity_type", "retired_property", "detached_property", "invalid_value",
+                  "missing_required", "retired_relationship", "invalid_link"]
+    message: str
+    name: str | None = None
+    entity_id: str | None = None
+    property_id: str | None = None
+    slot: str | None = None
+    relationship_id: str | None = None
+    link_id: str | None = None
+
+
+class KGLinkRead(BaseModel):
+    id: str
+    relationship_id: str
+    name: str | None = Field(description="Current blueprint name, or the name stored when linked.")
+    direction: Literal["outgoing", "incoming"]
+    object_id: str = Field(description="The object at the other end of the link.")
+    object_alias: str | None = None
+    object_entity_id: str | None = None
+    created_at: str | None = None
+
+
+class KGObjectSummary(BaseModel):
+    id: str
+    ontology_id: int
+    entity_id: str
+    alias: str
+    node_avatar_url: str | None = None
+    owner_id: int | None = None
+    revision: int
+    blueprint_revision: int
+    drift_count: int
+    updated_at: str | None = None
+
+
+class KGObjectPage(BaseModel):
+    items: list[KGObjectSummary]
+    total: int
+    blueprint_revision: int
+
+
+class KGObjectRead(BaseModel):
+    id: str
+    ontology_id: int
+    entity_id: str
+    entity_name: str | None = None
+    alias: str
+    text: str = ""
+    node_avatar_url: str | None = None
+    values: ObjectValues
+    owner_id: int | None = None
+    can_edit: bool
+    revision: int
+    blueprint_revision: int = Field(description="Blueprint revision the object was last saved against.")
+    current_blueprint_revision: int
+    blueprint_stale: bool
+    drift: list[KGDriftWarning]
+    links: list[KGLinkRead]
+    created_at: str | None = None
+    updated_at: str | None = None

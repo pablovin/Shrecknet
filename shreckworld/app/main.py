@@ -15,6 +15,7 @@ from app.api.routers.source_collections import router as source_collections_rout
 from app.api.routers.ontology_migration import router as ontology_migration_router
 from app.api.routers.migration_center import router as migration_center_router
 from app.api.routers.game_engine import router as game_engine_router
+from app.api.routers.game_rules import router as game_rules_router
 from app.api.routers.shrecktables import router as shrecktables_router
 from app.api.routers.shrecktables_google import router as shrecktables_google_router
 from app.api.routers.ontology_studio import router as ontology_studio_router
@@ -129,6 +130,7 @@ app.include_router(source_collections_router)
 app.include_router(ontology_migration_router)
 app.include_router(migration_center_router)
 app.include_router(game_engine_router)
+app.include_router(game_rules_router)
 app.include_router(shrecktables_router)
 app.include_router(shrecktables_google_router)
 app.include_router(ontology_studio_router)

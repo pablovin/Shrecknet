@@ -77,6 +77,20 @@ no extraction. A successful run explicitly reports `extraction_performed=false`
 and zero candidates. See the [Phase 1 API contract](../API/SHRECKWORLD_GAME_ENGINE_API.md)
 for payloads, errors, roles, source revision checks, and compatibility.
 
+## Game Engine rules and execution log
+
+ShreckWorld also executes rules. Administrators and GMs store revisioned
+`shreck-rule/1` JSON documents per world ontology (`game_engine_rules`) and run
+them in a sandbox. The pure interpreter is `app/services/game_rule_engine.py`
+(validation, semantic-type input binding, dice, expressions, outcome table);
+`app/services/game_rules.py` owns authoring, runs and the log. A run reads the
+target Knowledge Graph object from Shrecknet with the caller's token
+(`app/integrations/knowledge_graph.py`), resolves properties against the local
+blueprint, rolls dice on the server and appends one record to
+`game_engine_executions`, which stores a snapshot of the rule it ran. These
+rules are not ruleset definitions yet; publication into ruleset versions is a
+later slice. Design, format and API: [Game Engine rules](GAME_ENGINE_RULES.md).
+
 ## Structured indexing pipeline
 
 Indexing attempts (including retries) force fresh source parsing before structural

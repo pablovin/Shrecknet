@@ -24,7 +24,7 @@ def create_schema() -> None:
         ShreckWorld, ShreckWorldAgentJob, ShreckWorldDocumentChunk,
         ShreckWorldDocumentBookMap, ShreckWorldEmbeddingJob, ShreckWorldLibraryItem,
         ShreckWorldSettings,
-        GameBinding, GameDefinition, GameGenerationRun, GameRuleset, GameRulesetReview,
+        GameBinding, GameDefinition, GameExecution, GameGenerationRun, GameRule, GameRuleset, GameRulesetReview,
         GameRulesetVersion, ShreckTable, ShreckTableParticipant,
         WorldOntology, OntologyEntity, OntologyProperty, OntologyRelationship,
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,

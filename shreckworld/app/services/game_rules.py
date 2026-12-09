@@ -4,7 +4,11 @@ Business rules (Documentation/Architecture/GAME_ENGINE_RULES.md):
 - rules are revisioned `shreck-rule/1` documents scoped to one world ontology;
 - the creator or an admin edits/deletes a rule; every author (admin, gm) reads and runs it;
 - a run reads Knowledge Graph objects through Shrecknet with the caller's token, rolls dice on
-  the server and appends one record to the execution log (never updated or deleted).
+  the server (or uses sandbox-fixed dice) and appends one record to the execution log (never
+  updated or deleted);
+- rules are published by copying a revision into a draft ruleset bound to the world as a
+  `resolution` definition; only the world's active version counts in play;
+- blueprint references the world does not know are reported as warnings, never errors.
 """
 from __future__ import annotations
 
@@ -18,11 +22,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.integrations.knowledge_graph import KnowledgeGraphObject
-from app.models.game_engine import GameExecution, GameRule
+from app.integrations.worlds import WorldScope
+from app.models.game_engine import (
+    GameBinding, GameDefinition, GameExecution, GameRule, GameRuleset, GameRulesetVersion,
+)
+from app.schemas.game_engine import DefinitionCreate
 from app.schemas.game_rules import RuleRead, RuleUpdate, RuleWrite, SandboxRunCreate
+from app.services import game_engine as registry
 from app.services import game_rule_engine as engine
 from app.services import ontology_studio as studio
 from app.services.game_engine import _cursor, _decode_cursor, now
+from app.services.world_rules import read_world_rules
 
 if TYPE_CHECKING:  # the authenticated caller; only user_id and role are used
     from app.api.deps import ShrecknetPrincipal
@@ -41,10 +51,23 @@ def can_edit(rule: GameRule, principal: ShrecknetPrincipal) -> bool:
     return principal.role == "admin" or rule.created_by == principal.user_id
 
 
-def rule_read(rule: GameRule, principal: ShrecknetPrincipal) -> RuleRead:
+def world_blueprint(session: Session, ontology_id: int) -> engine.Blueprint:
+    return engine.Blueprint(studio.blueprint(session, ontology_id))
+
+
+def warnings_for(document: dict[str, Any], blueprint: engine.Blueprint) -> list[dict[str, str]]:
+    try:
+        engine.validate_document(document)
+    except engine.RuleDocumentError:
+        return []  # an invalid stored document is reported when it is run, not as warnings
+    return engine.document_warnings(document, blueprint)
+
+
+def rule_read(rule: GameRule, principal: ShrecknetPrincipal, blueprint: engine.Blueprint) -> RuleRead:
     return RuleRead(id=rule.id, ontology_id=rule.ontology_id, name=rule.name, description=rule.description,
                     document=rule.document, revision=rule.revision, digest=rule.digest,
                     created_by=rule.created_by, updated_by=rule.updated_by, can_edit=can_edit(rule, principal),
+                    warnings=warnings_for(rule.document, blueprint),
                     created_at=rule.created_at, updated_at=rule.updated_at)
 
 
@@ -131,7 +154,7 @@ def input_options(session: Session, ontology_id: int, rule: GameRule, object_id:
     """Choices for every property input when `object_id` fills every object input."""
     document = _runnable_document(rule)
     obj = read_object(ontology_id, object_id, token).model_dump()
-    blueprint = engine.Blueprint(studio.blueprint(session, ontology_id))
+    blueprint = world_blueprint(session, ontology_id)
     objects = {item["key"]: obj for item in document["inputs"] if item["kind"] == "object"}
     options = engine.input_options(document, blueprint, objects)
     return {"object": {"id": obj["id"], "alias": obj["alias"], "entity_id": obj["entity_id"],
@@ -165,9 +188,9 @@ def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: Sandb
             objects[key] = cache[object_id]
         else:
             properties[key] = payload.inputs[key]
-    blueprint = engine.Blueprint(studio.blueprint(session, ontology_id))
+    blueprint = world_blueprint(session, ontology_id)
     try:
-        result = engine.run(document, blueprint, objects, properties, roll)
+        result = engine.run(document, blueprint, objects, properties, roll, fixed=payload.dice)
     except engine.RuleRunError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -204,3 +227,136 @@ def list_executions(session: Session, ontology_id: int, *, rule_id: str | None, 
     more = len(rows) > limit
     rows = rows[:limit]
     return rows, (_cursor(rows[-1].created_at, rows[-1].id) if more and rows else None)
+
+
+# ------------------------------------------------------------------------- publication (slice 2)
+
+def _entry(definition_id: str, payload: Any) -> dict[str, Any] | None:
+    """A resolution definition as a rule entry; None when its payload is not a valid envelope."""
+    try:
+        engine.validate_resolution_payload(payload)
+    except engine.RuleDocumentError:
+        return None
+    return {"definition_id": definition_id, "name": payload["name"],
+            "description": payload.get("description", ""), "digest": engine.digest(payload["document"]),
+            "source": payload.get("source"), "document": payload["document"]}
+
+
+def _public_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    return {key: entry[key] for key in ("definition_id", "name", "digest", "source")}
+
+
+def _blueprint_pins(version: GameRulesetVersion) -> dict[str, int]:
+    return {str(pin["ontology_id"]): pin["revision"] for pin in version.dependency_pins or []
+            if isinstance(pin, dict) and pin.get("kind") == "blueprint"
+            and isinstance(pin.get("ontology_id"), int) and isinstance(pin.get("revision"), int)}
+
+
+def _ruleset_read(session: Session, ruleset: GameRuleset) -> dict[str, Any]:
+    definitions = session.scalars(select(GameDefinition).where(
+        GameDefinition.ruleset_id == ruleset.id, GameDefinition.kind == "resolution",
+    ).order_by(GameDefinition.created_at, GameDefinition.id))
+    entries = [entry for row in definitions if (entry := _entry(row.id, row.payload)) is not None]
+    latest = session.scalar(select(GameRulesetVersion).where(GameRulesetVersion.ruleset_id == ruleset.id)
+                            .order_by(GameRulesetVersion.definition_revision.desc()).limit(1))
+    return {"id": ruleset.id, "name": ruleset.name, "edition": ruleset.edition, "status": ruleset.status,
+            "definition_revision": ruleset.definition_revision,
+            "entries": sorted((_public_entry(e) for e in entries), key=lambda e: e["name"].casefold()),
+            "latest_version": None if latest is None else {
+                "id": latest.id, "definition_revision": latest.definition_revision, "status": latest.status,
+                "published_at": latest.published_at, "blueprint_revisions": _blueprint_pins(latest)}}
+
+
+def world_rulesets(session: Session, ontology_id: int) -> list[dict[str, Any]]:
+    """Rulesets bound to the world, by name, with their rule entries and latest version."""
+    rulesets = session.scalars(select(GameRuleset).join(GameBinding, GameBinding.ruleset_id == GameRuleset.id)
+                               .where(GameBinding.ontology_id == ontology_id)
+                               .order_by(GameRuleset.name, GameRuleset.id))
+    return [_ruleset_read(session, ruleset) for ruleset in rulesets]
+
+
+def _bound_draft(session: Session, ontology_id: int, ruleset_id: str) -> GameRuleset:
+    bound = session.scalar(select(GameBinding.id).where(GameBinding.ruleset_id == ruleset_id,
+                                                        GameBinding.ontology_id == ontology_id))
+    ruleset = session.get(GameRuleset, ruleset_id) if bound else None
+    if ruleset is None:
+        raise HTTPException(404, "Ruleset not found in this world")
+    if ruleset.status != "draft":
+        raise HTTPException(409, "Only a draft ruleset accepts changes. Start a new draft in Game Engine first.")
+    return ruleset
+
+
+def add_rule_entry(session: Session, ontology_id: int, rule_id: str, ruleset_id: str,
+                   expected_revision: int | None) -> dict[str, Any]:
+    """Copy the rule's current revision into a draft ruleset as a `resolution` definition.
+
+    A draft holds at most one entry per source rule: a newer revision replaces the older entry.
+    """
+    rule = get_rule(session, ontology_id, rule_id)
+    if expected_revision is not None and expected_revision != rule.revision:
+        raise HTTPException(409, "The rule changed since you opened it. Reload and try again.")
+    document = _runnable_document(rule)
+    ruleset = _bound_draft(session, ontology_id, ruleset_id)
+    for row in session.scalars(select(GameDefinition).where(GameDefinition.ruleset_id == ruleset_id,
+                                                            GameDefinition.kind == "resolution")):
+        entry = _entry(row.id, row.payload)
+        if entry is None:
+            continue
+        if (entry["source"] or {}).get("rule_id") == rule.id:
+            session.delete(row)
+        elif entry["name"].casefold() == rule.name.casefold():
+            raise HTTPException(409, f"Another rule named {rule.name!r} is already in this ruleset")
+    payload = {"name": rule.name, "description": rule.description,
+               "source": {"rule_id": rule.id, "rule_revision": rule.revision, "rule_digest": rule.digest},
+               "document": document}
+    # The registry owns definition rules (draft only, schema version, revision increment).
+    registry.add_definition(session, ruleset_id, DefinitionCreate(
+        kind="resolution", schema_version=ruleset.schema_version, payload=payload))
+    session.refresh(ruleset)
+    return _ruleset_read(session, ruleset)
+
+
+def remove_rule_entry(session: Session, ontology_id: int, ruleset_id: str, definition_id: str) -> None:
+    ruleset = _bound_draft(session, ontology_id, ruleset_id)
+    row = session.scalar(select(GameDefinition).where(GameDefinition.id == definition_id,
+                                                      GameDefinition.ruleset_id == ruleset_id,
+                                                      GameDefinition.kind == "resolution"))
+    if row is None:
+        raise HTTPException(404, "Rule entry not found in this ruleset")
+    session.delete(row)
+    ruleset.definition_revision += 1
+    session.commit()
+
+
+def active_rules(session: Session, world: WorldScope) -> dict[str, Any]:
+    """The rules that count in a world: the resolution rules of its active ruleset version."""
+    ontology_id = world.active_ontology_id
+    selection = read_world_rules(session, world.id)
+    current = studio.blueprint(session, ontology_id)
+    result: dict[str, Any] = {
+        "world_id": world.id, "ontology_id": ontology_id, "selection_revision": selection.revision,
+        "legacy_conflict": selection.legacy_conflict, "version": None,
+        "blueprint": {"pinned_revision": None, "current_revision": current["revision"], "changed": None},
+        "rules": [], "problems": []}
+    version = session.get(GameRulesetVersion, selection.version_id) if selection.version_id else None
+    if version is None:
+        return result
+    ruleset = session.get(GameRuleset, version.ruleset_id)
+    result["version"] = {"id": version.id, "ruleset_id": version.ruleset_id, "ruleset_name": ruleset.name,
+                         "edition": ruleset.edition, "definition_revision": version.definition_revision,
+                         "status": version.status, "published_at": version.published_at}
+    pinned = _blueprint_pins(version).get(str(ontology_id))
+    result["blueprint"].update(pinned_revision=pinned,
+                               changed=None if pinned is None else pinned != current["revision"])
+    blueprint = engine.Blueprint(current)
+    for item in version.definitions_snapshot or []:
+        if not isinstance(item, dict) or item.get("kind") != "resolution":
+            continue
+        entry = _entry(str(item.get("id")), item.get("payload"))
+        if entry is None:
+            result["problems"].append(f"Definition {item.get('id')} is not a valid shreck-rule/1 rule")
+            continue
+        result["rules"].append({**_public_entry(entry), "description": entry["description"],
+                                "warnings": engine.document_warnings(entry["document"], blueprint)})
+    result["rules"].sort(key=lambda rule: rule["name"].casefold())
+    return result

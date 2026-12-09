@@ -1,4 +1,5 @@
-"""Pure interpreter for `shreck-rule/1` rule documents: validation and execution.
+"""Pure interpreter for `shreck-rule/1` rule documents: validation, blueprint warnings,
+the published `resolution` envelope, and execution (with optional fixed sandbox dice).
 
 No database, HTTP or randomness of its own: callers pass the blueprint, the Knowledge Graph
 objects and a dice function. The contract is documented in
@@ -296,6 +297,13 @@ class Blueprint:
         entity = self.entities.get(entity_id)
         return entity.get("name") if entity else None
 
+    def accepted_properties(self, entity_ids: list[str]) -> list[dict]:
+        """Properties an object can have when its type is one of `entity_ids` or a descendant."""
+        wanted = set(entity_ids)
+        accepted = {eid for eid in self.entities if wanted & set(self.lineage(eid))}
+        lineages = {pid for eid in accepted for pid in self.lineage(eid)}
+        return [p for p in self.properties.values() if p.get("entity_id") in lineages]
+
 
 def _same_semantic(prop: Mapping[str, Any], semantic_type: str) -> bool:
     value = prop.get("semantic_type")
@@ -351,6 +359,99 @@ def _sheet_order(prop: Mapping[str, Any]) -> float:
     return order if _is_number(order) else math.inf
 
 
+# ---------------------------------------------------------------------------------- warnings
+
+def document_warnings(document: Mapping[str, Any], blueprint: Blueprint) -> list[dict[str, str]]:
+    """References of a valid document that the world's blueprint does not know.
+
+    Warnings never block saving or running (Documentation/Architecture/GAME_ENGINE_RULES.md,
+    decision 10): unknown `entity_ids` of object inputs, and `semantic_type`s of property
+    inputs that no property carries (or none of the accepted entity types carries).
+    """
+    warnings: list[dict[str, str]] = []
+    accepted: dict[str, list[str] | None] = {}
+    for i, item in enumerate(document.get("inputs") or []):
+        if item.get("kind") == "object":
+            listed = item.get("entity_ids")
+            for j, entity_id in enumerate(listed or []):
+                if entity_id not in blueprint.entities:
+                    warnings.append({"path": f"inputs[{i}].entity_ids[{j}]",
+                                     "message": f"Entity type id {entity_id!r} is not in the world's blueprint"})
+            accepted[item["key"]] = [e for e in listed if e in blueprint.entities] if listed else None
+        elif item.get("kind") == "property":
+            known = accepted.get(item.get("object"))
+            if known == []:
+                continue  # every accepted entity type is already reported as unknown
+            semantic = item["semantic_type"]
+            candidates = blueprint.accepted_properties(known) if known else list(blueprint.properties.values())
+            if not any(_same_semantic(prop, semantic) for prop in candidates):
+                message = (f"None of the accepted entity types has a property with semantic type {semantic!r}"
+                           if known else f"No property in the blueprint has semantic type {semantic!r}")
+                warnings.append({"path": f"inputs[{i}].semantic_type", "message": message})
+    return warnings
+
+
+# ---------------------------------------------------------------------------------- publication
+
+RESOLUTION_KEYS = {"name", "description", "source", "document"}
+SOURCE_KEYS = {"rule_id", "rule_revision", "rule_digest"}
+
+
+def validate_resolution_payload(payload: Any) -> None:
+    """Check a ruleset `resolution` definition payload (the published form of a rule).
+
+    Envelope: `{name, description?, source?, document}` where `document` is a valid
+    `shreck-rule/1` document and `source` is null or `{rule_id, rule_revision, rule_digest}`.
+    Raises RuleDocumentError with paths such as `document.steps[1].sides`.
+    """
+    v = _Validator()
+    if not isinstance(payload, dict):
+        raise RuleDocumentError([{"path": "$", "message": "The payload must be a JSON object"}])
+    v.keys("$", payload, RESOLUTION_KEYS, {"name", "document"})
+    name = payload.get("name")
+    if "name" in payload and (not isinstance(name, str) or not name.strip() or len(name) > 200):
+        v.error("name", "Must be non-empty text of at most 200 characters")
+    description = payload.get("description", "")
+    if not isinstance(description, str) or len(description) > 4000:
+        v.error("description", "Must be text of at most 4000 characters")
+    source = payload.get("source")
+    if source is not None:
+        if not isinstance(source, dict):
+            v.error("source", "Must be null or an object")
+        else:
+            v.keys("source", source, SOURCE_KEYS, SOURCE_KEYS)
+            if "rule_id" in source and (not isinstance(source["rule_id"], str) or not 1 <= len(source["rule_id"]) <= 36):
+                v.error("source.rule_id", "Must be a rule id")
+            revision = source.get("rule_revision")
+            if "rule_revision" in source and (not isinstance(revision, int) or isinstance(revision, bool) or revision < 1):
+                v.error("source.rule_revision", "Must be a whole number of at least 1")
+            if "rule_digest" in source and (not isinstance(source["rule_digest"], str)
+                                            or not re.fullmatch(r"[0-9a-f]{64}", source["rule_digest"])):
+                v.error("source.rule_digest", "Must be a SHA-256 hex digest")
+    if "document" in payload:
+        try:
+            validate_document(payload["document"])
+        except RuleDocumentError as exc:
+            for error in exc.errors:
+                v.error("document" if error["path"] == "$" else f"document.{error['path']}", error["message"])
+    if v.errors:
+        raise RuleDocumentError(v.errors)
+
+
+def check_fixed_dice(document: Mapping[str, Any], fixed: Mapping[str, Any]) -> None:
+    """Sandbox fixed dice: each key a `roll` step, `count` values from 1 to `sides`."""
+    steps = {step["id"]: step for step in document.get("steps", []) if step["op"] == "roll"}
+    for step_id, values in fixed.items():
+        step = steps.get(step_id)
+        if step is None:
+            raise RuleRunError(f"Fixed dice: {step_id!r} is not a roll step of this rule")
+        count, sides = step["count"], step["sides"]
+        if (not isinstance(values, list) or len(values) != count
+                or any(not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= sides for v in values)):
+            plural = "value" if count == 1 else "values"
+            raise RuleRunError(f"Fixed dice for {step_id!r} must be {count} {plural} from 1 to {sides}")
+
+
 # ---------------------------------------------------------------------------------- execution
 
 def _evaluate(expr: Any, variables: Mapping[str, Any]) -> Any:
@@ -402,14 +503,18 @@ def _safe_evaluate(expr: Any, variables: Mapping[str, Any], where: str) -> Any:
 
 
 def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str, Mapping[str, Any]],
-        properties: Mapping[str, str], roll_die: Callable[[int], int]) -> dict[str, Any]:
+        properties: Mapping[str, str], roll_die: Callable[[int], int],
+        fixed: Mapping[str, list[int]] | None = None) -> dict[str, Any]:
     """Execute a validated document.
 
     `objects` maps every object input key to its Knowledge Graph object payload (`id`,
     `entity_id`, `alias`, `values`, `revision`); `properties` maps every property input key to a
     blueprint property id. `roll_die(sides)` returns one die result from 1 to `sides`.
+    `fixed` (sandbox only) maps roll step ids to the values their dice show instead.
     Returns the execution record body (inputs, values_read, dice, variables, outcome, trace).
     """
+    fixed = fixed or {}
+    check_fixed_dice(document, fixed)
     resolved: dict[str, dict[str, Any]] = {}
     chosen: dict[str, dict] = {}
     for item in document["inputs"]:
@@ -454,7 +559,8 @@ def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str,
             values_read.append({"step": step["id"], "property_id": resolved[step["property"]]["property_id"],
                                 "name": prop["name"], "slot": slot, "value": value})
         elif op == "roll":
-            rolls = [int(roll_die(step["sides"])) for _ in range(step["count"])]
+            forced = step["id"] in fixed
+            rolls = list(fixed[step["id"]]) if forced else [int(roll_die(step["sides"])) for _ in range(step["count"])]
             if any(not 1 <= r <= step["sides"] for r in rolls):
                 raise RuntimeError("Dice function returned an out-of-range value")
             keep = step.get("keep")
@@ -464,8 +570,11 @@ def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str,
             else:
                 kept = list(rolls)
             value = sum(kept)
-            dice.append({"step": step["id"], "count": step["count"], "sides": step["sides"],
-                         "rolls": rolls, "kept": kept, "total": value})
+            entry = {"step": step["id"], "count": step["count"], "sides": step["sides"],
+                     "rolls": rolls, "kept": kept, "total": value}
+            if forced:
+                entry["fixed"] = True
+            dice.append(entry)
         else:
             value = _safe_evaluate(step["expr"], variables, f"Step {step['id']!r}")
         variables[step["id"]] = value

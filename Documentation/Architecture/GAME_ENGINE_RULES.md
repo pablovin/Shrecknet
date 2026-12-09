@@ -1,8 +1,9 @@
 # Game Engine rules: executable rules, sandbox and execution log
 
-Status: **first slice** of roadmap Phase 3 ("Game Engine Definition"). This page is the
-canonical design and API contract. It was written for review: every decision below can be
-changed in review, and the "Open questions" section lists the ones most worth a second opinion.
+Status: **slices 1 and 2** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
+sandbox and execution log (slice 1); publication into ruleset versions, save-time warnings and
+fixed sandbox dice (slice 2). This page is the canonical design and API contract. It was
+written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
 
 Related pages: [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the objects a rule
 reads), [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (the blueprints that type them),
@@ -30,8 +31,22 @@ The first slice is read-only. A rule reads objects and never writes to a sheet. 
 (wounds, experience checks) is a later slice.
 
 Not in the first slice: the visual editor (Unreal Blueprints / n8n style), publication of rules
-into ruleset versions, player-facing rolls from a sheet, ShreckTable sessions, multi-step
-procedures, opposed rolls, and rules that call other rules.
+into ruleset versions (added by slice 2, below), player-facing rolls from a sheet, ShreckTable
+sessions, multi-step procedures, opposed rolls, and rules that call other rules.
+
+## What the second slice adds
+
+1. **Publication.** A rule enters a draft ruleset as a `resolution` definition whose payload
+   carries the same `shreck-rule/1` document. The existing registry then does the rest:
+   an administrator approves and publishes the ruleset, and a manager selects the published
+   version for the world. The world's active version decides which rules count. Each
+   published version pins the blueprint revision it was published against.
+2. **Save-time warnings.** Saving (and reading) a rule reports references that the world's
+   blueprint does not know: semantic types no property carries, and unknown entity ids. They
+   are warnings, not errors: the rule is still saved, because the blueprint may be finished
+   later.
+3. **Fixed dice in the sandbox.** A sandbox run can fix the value of each die, so every
+   outcome (critical, fumble, success, failure) can be checked on purpose instead of by luck.
 
 ## Decisions
 
@@ -76,9 +91,10 @@ Ledger). The existing ruleset registry was not reused for authoring:
   `admin` + `gm` (decided), and widening the registry would also open bindings and the LLM
   entity-discovery runs to GMs.
 
-The intended path to publication: a published ruleset version will snapshot rules as
-`resolution` definitions whose `payload` is this same `shreck-rule/1` document. The format
-carries over unchanged; only the container changes.
+The path to publication (slice 2, decision 8): a published ruleset version snapshots rules
+as `resolution` definitions whose `payload.document` is this same `shreck-rule/1` document.
+The format carries over unchanged; only the container changes. The editable rule stays the
+draft; the snapshot in a published version is what counts in play.
 
 ### 4. Authors are admins and Game Masters
 
@@ -132,6 +148,89 @@ characteristic needs no rule change. At run time:
 - the value must exist and be a number for a numeric read;
 - otherwise the run returns 422 with a message such as "Sir Percival has no value for STR",
   and nothing is logged.
+
+### 8. Publication reuses the ruleset registry
+
+Rules are published through the existing registry (rulesets, bindings, review, immutable
+versions, the world's active version; see the
+[Phase 1 API](../API/SHRECKWORLD_GAME_ENGINE_API.md)). Nothing about approval, publication
+or selection is duplicated for rules.
+
+- **Entry.** "Add to ruleset" copies the rule's current revision into a **draft** ruleset that
+  is bound to the rule's world, as one `resolution` definition (payload below). A draft holds
+  at most one entry per source rule: adding a newer revision replaces the older entry, and an
+  entry can be removed while the ruleset is a draft. Every change increments the ruleset's
+  `definition_revision`, so an administrator's pending approval of an older revision fails
+  with 409, as it does for any other definition change.
+- **Who.** Rule authors (`admin`, `gm`) may add and remove rule entries of drafts bound to a
+  world they can access. Approval and publication stay administrator-only, so a GM can propose
+  a rule but cannot make it count. Selecting the world's active version stays with world
+  managers (`admin`, `world_builder`).
+- **Payload.** A `resolution` definition payload is the envelope
+
+  ```json
+  {"name": "Unopposed Roll", "description": "d20 against a characteristic.",
+   "source": {"rule_id": "<uuid>", "rule_revision": 3, "rule_digest": "<sha256>"},
+   "document": {"format": "shreck-rule/1", "inputs": [], "steps": [], "outcomes": []}}
+  ```
+
+  `name` (1–200 characters) and `document` (a valid `shreck-rule/1` document) are required;
+  `description` (at most 4,000 characters) is optional; `source` is set by "Add to ruleset"
+  and may be `null` or absent when a world manager posts a resolution definition directly
+  through `POST /rulesets/{id}/definitions`. That route now validates `resolution` payloads
+  against this envelope (422 with `detail.errors[]`); other definition kinds are unchanged.
+  Rule names are unique among the resolution entries of one ruleset (409).
+- **Starting a new draft.** Publishing sets a ruleset to `published`, and only drafts accept
+  definitions. A world manager can reopen a published ruleset as a new draft
+  (`POST /rulesets/{id}/reopen`): status returns to `draft`, approval is cleared and
+  `definition_revision` increments. Published versions are immutable snapshots and are not
+  affected. The next publication should name the previous version in
+  `supersedes_version_id`; ShreckOS does this automatically.
+- **What counts.** Only the resolution rules in the snapshot of the world's **active
+  version** count in play. Editing, re-testing or deleting the draft rule changes nothing in
+  play until a new version is published and selected. `GET /worlds/{world_id}/active-rules`
+  is the read contract for this; the later "player rolls from the sheet" slice will accept
+  only rules listed there and log them with `mode: "live"`.
+
+### 9. Each version pins the blueprint revision
+
+On publication, `dependency_pins` records, for every ontology the ruleset is bound to, the
+blueprint revision at that moment:
+
+```json
+[{"kind": "blueprint", "ontology_id": 1, "revision": 42}]
+```
+
+A later blueprint change does not block anything and migrates nothing, following the Ledger's
+drift rule ("flag, never auto-migrate"). `GET /worlds/{world_id}/active-rules` compares the
+pin with the current revision (`blueprint.changed`) and recomputes each rule's warnings
+against the current blueprint, so a renamed semantic type or a deleted entity type shows up
+as a warning on the rule that depends on it. Versions published before slice 2 have no pin
+(`pinned_revision: null`).
+
+### 10. Unknown references are warnings, computed against the current blueprint
+
+`validate_document` (errors, the rule can't be saved) checks the format only. A second,
+blueprint-aware pass produces `warnings[] = {path, message}`:
+
+| Path | Warning |
+| --- | --- |
+| `inputs[i].entity_ids[j]` | The id is not an entity type of the world's blueprint (deleted or mistyped). |
+| `inputs[i].semantic_type` | No property of the blueprint carries this semantic type (case-insensitive), or, when the object input lists `entity_ids`, none of those types (with their parents and descendants) has such a property. |
+
+Warnings are returned on every rule response (create, update, read, list), so they appear on
+save and stay visible until the blueprint or the rule is fixed, and on each rule of the active
+version. They never block saving, running or publication: a run that really can't resolve a
+property still fails with its own 422 (decision 7).
+
+### 11. The sandbox can fix the dice
+
+`POST .../sandbox-runs` accepts an optional `dice` object: for a `roll` step id, the list of
+values its dice show, one value per die (`count` values, each from 1 to `sides`). Steps not
+listed roll on the server as usual. `keep` applies to fixed dice as to rolled ones. Each
+fixed roll is logged with `"fixed": true` in its `dice` entry, so the audit log tells forced
+results from real ones. Fixed dice exist only for `test` runs; live play will never accept
+them.
 
 ## Rule document format `shreck-rule/1`
 
@@ -227,6 +326,14 @@ Request bodies reject unknown fields.
 | GET | `/ontologies/{ontology_id}/rules/{rule_id}/input-options?object_id=` | For one object: what each `property` input may be set to. |
 | POST | `/ontologies/{ontology_id}/rules/{rule_id}/sandbox-runs` | Run in `test` mode and log it (201). |
 | GET | `/ontologies/{ontology_id}/executions?rule_id=&object_id=&mode=&limit=25&cursor=` | Execution log, newest first. |
+| GET | `/ontologies/{ontology_id}/rulesets` | Rulesets bound to the world with their rule entries and latest version (slice 2). |
+| POST | `/ontologies/{ontology_id}/rules/{rule_id}/ruleset-entries` | Add the rule's current revision to a draft ruleset `{ruleset_id, expected_revision?}` (201, slice 2). |
+| DELETE | `/ontologies/{ontology_id}/rulesets/{ruleset_id}/entries/{definition_id}` | Remove a rule entry from a draft ruleset (204, slice 2). |
+| GET | `/worlds/{world_id}/active-rules` | The rules that count in the world: the active version's resolution rules, its blueprint pin and warnings (slice 2). Any signed-in member who can open the world. |
+
+Registry changes (Phase 1 API, world managers): `POST /rulesets/{id}/reopen?expected_revision=`
+starts a new draft from a published ruleset; `POST /rulesets/{id}/publish` records the
+blueprint pins; `POST /rulesets/{id}/definitions` validates `resolution` payloads.
 
 ### Rule response
 
@@ -236,11 +343,14 @@ Request bodies reject unknown fields.
   "description": "d20 against a characteristic.",
   "document": {"format": "shreck-rule/1", "inputs": [], "steps": [], "outcomes": []},
   "revision": 3, "digest": "<sha256>", "created_by": "12", "can_edit": true,
+  "warnings": [{"path": "inputs[1].semantic_type",
+                "message": "No property in the blueprint has semantic type 'Charisma'"}],
   "created_at": "...", "updated_at": "..."
 }
 ```
 
-`PUT` with a stale `expected_revision` returns 409. Names are unique per world (409).
+`PUT` with a stale `expected_revision` returns 409. Names are unique per world (409). `warnings` follows decision 10 and is
+empty when the blueprint knows every reference.
 
 ### Input options
 
@@ -266,11 +376,14 @@ property offered here is accepted by the run.
 ```json
 POST /api/v1/game-engine/ontologies/1/rules/<rule id>/sandbox-runs
 {"inputs": {"character": "<object id>", "characteristic": "<STR property id>"},
- "expected_revision": 3}
+ "expected_revision": 3, "dice": {"roll": [12]}}
 ```
 
 `inputs` has one entry per rule input: an object id for `object` inputs, a blueprint property
-id for `property` inputs. `expected_revision` is optional. When given and stale, the run is
+id for `property` inputs. `dice` is optional (decision 11): `{"roll": [12]}` makes the step
+`roll` show 12, which against STR 12 checks the "critical" outcome. A `dice` key that is not a
+`roll` step, a wrong number of values or a value outside 1–`sides` returns 422 with a message
+naming the step. `expected_revision` is optional. When given and stale, the run is
 refused with 409, so the sandbox never runs a different rule from the one on screen. The
 response is the stored execution record (201):
 
@@ -297,7 +410,8 @@ response is the stored execution record (201):
 }
 ```
 
-Log list items have the same shape. The stored `rule_document` snapshot is kept for audit
+A die fixed through `dice` adds `"fixed": true` to its step's `dice` entry. Log list items
+have the same shape. The stored `rule_document` snapshot is kept for audit
 and is not returned by the API in this slice.
 
 ### Errors
@@ -311,6 +425,50 @@ and is not returned by the API in this slice.
 | 422 | Invalid document (`detail.errors[]`); inputs missing or unknown; property not on the object, wrong semantic type, missing or non-numeric value; division by zero. |
 | 503 | Shrecknet (identity or Knowledge Graph) unavailable. |
 
+### Rulesets of a world (slice 2)
+
+`GET /ontologies/1/rulesets` lists every ruleset bound to the world, by name:
+
+```json
+[{"id": "<uuid>", "name": "Pendragon", "edition": "6e", "status": "draft", "definition_revision": 5,
+  "entries": [{"definition_id": "<uuid>", "name": "Unopposed Roll", "digest": "<sha256 of document>",
+               "source": {"rule_id": "<uuid>", "rule_revision": 3, "rule_digest": "<sha256>"}}],
+  "latest_version": {"id": "<uuid>", "definition_revision": 4, "status": "published",
+                     "published_at": "...", "blueprint_revisions": {"1": 42}}}]
+```
+
+`entries` are the ruleset's current resolution definitions (for a published ruleset, the same
+as its latest version). `latest_version` is `null` before the first publication.
+
+`POST /ontologies/1/rules/<rule id>/ruleset-entries` with `{"ruleset_id": "<uuid>",
+"expected_revision": 3}` returns the updated ruleset (201) in the same shape. 404: the ruleset
+is not bound to this world. 409: the ruleset is not a draft, `expected_revision` is stale, or
+another rule with the same name is already in the ruleset. 422: the saved rule is no longer
+valid.
+
+### Active rules of a world (slice 2)
+
+```json
+GET /api/v1/game-engine/worlds/<world id>/active-rules
+{
+  "world_id": "<world id>", "ontology_id": 1, "selection_revision": 2, "legacy_conflict": false,
+  "version": {"id": "<uuid>", "ruleset_id": "<uuid>", "ruleset_name": "Pendragon", "edition": "6e",
+              "definition_revision": 4, "status": "published", "published_at": "..."},
+  "blueprint": {"pinned_revision": 42, "current_revision": 45, "changed": true},
+  "rules": [{"definition_id": "<uuid>", "name": "Unopposed Roll", "description": "...",
+             "digest": "<sha256 of document>",
+             "source": {"rule_id": "<uuid>", "rule_revision": 3, "rule_digest": "<sha256>"},
+             "warnings": []}],
+  "problems": []
+}
+```
+
+`version` is `null` (and `rules` empty) when the world has no active version. A resolution
+definition published before slice 2 whose payload is not a valid envelope is left out and
+named in `problems`. `blueprint.changed` is `null` when the version has no pin for the world's
+ontology. 409 when the world has no single active ontology; 401/403/404/503 as for the other
+world routes.
+
 ## Frontend (ShreckOS)
 
 A new Apps tool, working label **"Game Rules"**, for `admin` and `gm`, at
@@ -318,7 +476,22 @@ A new Apps tool, working label **"Game Rules"**, for `admin` and `gm`, at
 template", and a sandbox panel. The sandbox picks a Ledger object, offers the matching
 properties with their values, runs the rule and shows the outcome ("5 rolled against 12 —
 Success"), the trace, and the rule's execution history. The existing admin-only "Game
-Engine" tool (rulesets and publication) is unchanged.
+Engine" tool (rulesets and publication) remains where rulesets are created, approved,
+published and selected for a world.
+
+Slice 2 adds to Game Rules:
+
+- **Warnings** under the editor (path and message) after every save and load.
+- **Fix the dice** in the sandbox: one number field per die of every `roll` step, prefilled
+  with a value; the result marks fixed dice.
+- **Publication** panel per rule: for each world that uses this ontology, whether the rule
+  counts in play and at which revision ("In play: revision 2; the draft is at revision 3"),
+  with the blueprint pin warning; and for each ruleset bound to the world, whether it holds
+  this rule and at which revision, with "Add revision N" and "Remove" on drafts.
+- An **In play** badge on rules of the world's active version in the rule list.
+
+And to the admin "Game Engine" tool: "Start a new draft" on published rulesets, the
+blueprint pin on each version, and `supersedes_version_id` sent automatically on publication.
 
 ## Operations
 
@@ -328,18 +501,25 @@ Engine" tool (rulesets and publication) is unchanged.
 - Both tables live in the ShreckWorld database, which is already in the `shreckworlds` backup
   category.
 - Rollback: remove the router and the Apps tile; the tables can stay.
+- Slice 2 adds no table and no column. Pins go into the existing
+  `game_engine_versions.dependency_pins` JSON; fixed dice go into the execution's `dice` JSON.
+  Rolling back slice 2 leaves valid data: resolution definitions are ordinary definitions, and
+  pins are ignored by older code.
 
-## Later slices (roadmap order)
+## Later slices
 
-1. Publication: rules enter ruleset versions as `resolution` definitions; a world's active
-   version decides which rules players can run.
-2. Player rolls from the sheet (Phase 4.2): the sheet asks which published rules accept a
-   property (the input-options logic), runs in `live` mode, and shows "rolls for this
-   character" from the log.
-3. Write-back (experience checks, wounds) through the Knowledge Graph API with
-   `expected_revision`, logged as applied effects.
-4. Visual editor over `shreck-rule/1`; rules calling rules; multi-step procedures that pause
-   for player input (Phase 4.4), with `table_id`/`session_id` set.
+Step 3 (this roadmap phase) continues with:
+
+3. More operations for Pendragon: a number the user enters (modifiers), opposed rolls
+   (two objects), reading connected objects through Knowledge Graph links, and a rule calling
+   another rule. The format grows before the editor is built.
+4. Visual editor, view: a node view rendered from the same JSON.
+5. Visual editor, edit: the editor reads and writes the JSON, which stays canonical.
+
+After step 3 (roadmap Phase 4): player rolls from the sheet (only rules of the world's active
+version, `mode: "live"`, "rolls for this character" from the log); write-back (experience
+checks, wounds) through the Knowledge Graph API with `expected_revision`, logged as applied
+effects; multi-step procedures that pause for player input, with `table_id`/`session_id` set.
 
 ## Open questions for review
 
@@ -349,3 +529,8 @@ Engine" tool (rulesets and publication) is unchanged.
 3. **Separate rules table vs. ruleset definitions**: see decision 3. The format is designed to
    become a `resolution` definition payload unchanged.
 4. **Pendragon targets of 20 or more**: a separate rule, or an extension of the template?
+5. **GMs and ruleset drafts** (slice 2): GMs may add their rules to a draft ruleset; only an
+   administrator approves and publishes. Should adding to a draft also be limited to
+   administrators (and world builders)?
+6. **Blueprint drift after publication** (slice 2): a pin mismatch is a warning only. Should a
+   world manager instead be required to re-publish before a changed blueprint is used in play?

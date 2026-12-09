@@ -1,4 +1,5 @@
-"""Game Engine rules API: authoring, input options, sandbox runs and the execution log.
+"""Game Engine rules API: authoring, input options, sandbox runs, the execution log, rule
+entries of ruleset drafts and the rules that count in a world.
 
 Transport only; business rules live in `app.services.game_rules`. Contract:
 Documentation/Architecture/GAME_ENGINE_RULES.md.
@@ -14,9 +15,10 @@ from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
 from app.db.session import get_db
 from app.integrations import knowledge_graph
 from app.integrations.ontologies import resolve_ontology
+from app.integrations.worlds import resolve_world
 from app.schemas.game_rules import (
-    ExecutionPage, ExecutionRead, InputOptionsRead, RuleRead, RuleTemplate, RuleUpdate, RuleWrite,
-    SandboxRunCreate,
+    ActiveRulesRead, ExecutionPage, ExecutionRead, InputOptionsRead, RuleEntryCreate, RuleRead, RuleTemplate,
+    RuleUpdate, RuleWrite, SandboxRunCreate, WorldRulesetRead,
 )
 from app.services import game_rules as service
 from app.services.game_rule_engine import TEMPLATES
@@ -50,25 +52,29 @@ def rule_templates(_: ShrecknetPrincipal = Depends(require_rule_author)):
 @router.get("/ontologies/{ontology_id}/rules", response_model=list[RuleRead])
 def list_rules(ontology_id: int = Depends(authorized_world),
                principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
-    return [service.rule_read(rule, principal) for rule in service.list_rules(session, ontology_id)]
+    blueprint = service.world_blueprint(session, ontology_id)
+    return [service.rule_read(rule, principal, blueprint) for rule in service.list_rules(session, ontology_id)]
 
 
 @router.post("/ontologies/{ontology_id}/rules", response_model=RuleRead, status_code=status.HTTP_201_CREATED)
 def create_rule(payload: RuleWrite, ontology_id: int = Depends(authorized_world),
                 principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
-    return service.rule_read(service.create_rule(session, ontology_id, payload, principal), principal)
+    rule = service.create_rule(session, ontology_id, payload, principal)
+    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
 
 
 @router.get("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
 def get_rule(rule_id: str, ontology_id: int = Depends(authorized_world),
              principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
-    return service.rule_read(service.get_rule(session, ontology_id, rule_id), principal)
+    rule = service.get_rule(session, ontology_id, rule_id)
+    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
 
 
 @router.put("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
 def update_rule(rule_id: str, payload: RuleUpdate, ontology_id: int = Depends(authorized_world),
                 principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
-    return service.rule_read(service.update_rule(session, ontology_id, rule_id, payload, principal), principal)
+    rule = service.update_rule(session, ontology_id, rule_id, payload, principal)
+    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
 
 
 @router.delete("/ontologies/{ontology_id}/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -104,3 +110,30 @@ def list_executions(ontology_id: int = Depends(authorized_world),
     rows, next_cursor = service.list_executions(session, ontology_id, rule_id=rule_id, object_id=object_id,
                                                 mode=mode, limit=limit, cursor=cursor)
     return {"items": rows, "next_cursor": next_cursor}
+
+
+@router.get("/ontologies/{ontology_id}/rulesets", response_model=list[WorldRulesetRead])
+def world_rulesets(ontology_id: int = Depends(authorized_world), session: Session = Depends(get_db)):
+    return service.world_rulesets(session, ontology_id)
+
+
+@router.post("/ontologies/{ontology_id}/rules/{rule_id}/ruleset-entries", response_model=WorldRulesetRead,
+             status_code=status.HTTP_201_CREATED)
+def add_rule_entry(rule_id: str, payload: RuleEntryCreate, ontology_id: int = Depends(authorized_world),
+                   session: Session = Depends(get_db)):
+    return service.add_rule_entry(session, ontology_id, rule_id, payload.ruleset_id, payload.expected_revision)
+
+
+@router.delete("/ontologies/{ontology_id}/rulesets/{ruleset_id}/entries/{definition_id}",
+               status_code=status.HTTP_204_NO_CONTENT)
+def remove_rule_entry(ruleset_id: str, definition_id: str, ontology_id: int = Depends(authorized_world),
+                      session: Session = Depends(get_db)):
+    service.remove_rule_entry(session, ontology_id, ruleset_id, definition_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/worlds/{world_id}/active-rules", response_model=ActiveRulesRead)
+def active_rules(world_id: str, token: str = Depends(oauth2_scheme),
+                 _: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    """Any signed-in member who can open the world reads which rules count in it."""
+    return service.active_rules(session, resolve_world(world_id, token))

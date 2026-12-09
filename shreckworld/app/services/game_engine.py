@@ -20,6 +20,8 @@ from app.models.document import (
 )
 from app.models.shreckworld import ShreckWorldLibraryItem
 from app.schemas.game_engine import BindingCreate, DefinitionCreate, RulesetCreate, TableUpdate
+from app.services import game_rule_engine
+from app.services.ontology_studio import root as blueprint_root
 
 
 def now() -> datetime:
@@ -84,6 +86,12 @@ def add_definition(session: Session, ruleset_id: str, payload: DefinitionCreate)
         raise HTTPException(409, "Ruleset is not editable")
     if payload.schema_version != ruleset.schema_version:
         raise HTTPException(422, "Definition schema version does not match the ruleset")
+    if payload.kind == "resolution":
+        # A resolution definition is a published Game Engine rule (GAME_ENGINE_RULES.md, decision 8).
+        try:
+            game_rule_engine.validate_resolution_payload(payload.payload)
+        except game_rule_engine.RuleDocumentError as exc:
+            raise HTTPException(422, {"message": "Invalid resolution rule", "errors": exc.errors}) from exc
     row = GameDefinition(ruleset_id=ruleset_id, kind=payload.kind,
                          schema_version=payload.schema_version, payload=payload.payload,
                          provenance=[reference.model_dump(mode="json") for reference in payload.provenance], status="draft")
@@ -159,11 +167,16 @@ def publish_ruleset(session: Session, ruleset_id: str, expected_revision: int, p
         previous.status = "superseded"
     snapshot = [{"id": row.id, "kind": row.kind, "schema_version": row.schema_version,
                  "payload": row.payload, "provenance": row.provenance} for row in definitions]
+    # Pin the blueprint revision of every bound world (GAME_ENGINE_RULES.md, decision 9).
+    bound = session.scalars(select(GameBinding.ontology_id).where(GameBinding.ruleset_id == ruleset_id)
+                            .order_by(GameBinding.ontology_id))
+    pins = [{"kind": "blueprint", "ontology_id": ontology_id, "revision": blueprint_revision(session, ontology_id)}
+            for ontology_id in bound]
     canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     version = GameRulesetVersion(
         ruleset_id=ruleset_id, definition_revision=ruleset.definition_revision,
         schema_version=ruleset.schema_version, definition_digest=hashlib.sha256(canonical).hexdigest(),
-        definitions_snapshot=snapshot, dependency_pins=[], status="published", published_by=publisher_id,
+        definitions_snapshot=snapshot, dependency_pins=pins, status="published", published_by=publisher_id,
         supersedes_version_id=supersedes_version_id,
     )
     ruleset.status = "published"
@@ -171,6 +184,29 @@ def publish_ruleset(session: Session, ruleset_id: str, expected_revision: int, p
     session.commit()
     session.refresh(version)
     return version
+
+
+def blueprint_revision(session: Session, ontology_id: int) -> int:
+    owner = blueprint_root(session, ontology_id)
+    return owner.revision if owner is not None else 0
+
+
+def reopen_ruleset(session: Session, ruleset_id: str, expected_revision: int) -> GameRuleset:
+    """Start a new draft from a published ruleset; its published versions stay immutable."""
+    ruleset = session.get(GameRuleset, ruleset_id)
+    if not ruleset:
+        raise HTTPException(404, "Ruleset not found")
+    if ruleset.status != "published":
+        raise HTTPException(409, "Only a published ruleset can be reopened as a draft")
+    if ruleset.definition_revision != expected_revision:
+        raise HTTPException(409, "Ruleset revision conflict")
+    ruleset.status = "draft"
+    ruleset.approved_by = None
+    ruleset.approved_at = None
+    ruleset.definition_revision += 1
+    session.commit()
+    session.refresh(ruleset)
+    return ruleset
 
 
 def list_versions(session: Session, ruleset_id: str) -> list[GameRulesetVersion]:

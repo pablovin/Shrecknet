@@ -17,7 +17,8 @@ from app.integrations import knowledge_graph
 from app.integrations.ontologies import resolve_ontology
 from app.integrations.worlds import resolve_world
 from app.schemas.game_rules import (
-    ActiveRulesRead, ExecutionPage, ExecutionRead, InputOptionsRead, RuleEntryCreate, RuleRead, RuleTemplate,
+    ActiveRulesRead, ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, RuleEntryCreate, RuleRead,
+    RuleTemplate,
     RuleUpdate, RuleWrite, SandboxRunCreate, WorldRulesetRead,
 )
 from app.services import game_rules as service
@@ -39,6 +40,11 @@ def authorized_world(ontology_id: int, token: str = Depends(oauth2_scheme),
     return ontology_id
 
 
+def _read(session: Session, ontology_id: int, rule, principal: ShrecknetPrincipal) -> RuleRead:
+    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id),
+                             service.rule_loader(session, ontology_id))
+
+
 def _read_object(ontology_id: int, object_id: str, token: str):
     # Looked up at call time so tests can replace the integration.
     return knowledge_graph.read_object(ontology_id, object_id, token)
@@ -53,28 +59,29 @@ def rule_templates(_: ShrecknetPrincipal = Depends(require_rule_author)):
 def list_rules(ontology_id: int = Depends(authorized_world),
                principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
     blueprint = service.world_blueprint(session, ontology_id)
-    return [service.rule_read(rule, principal, blueprint) for rule in service.list_rules(session, ontology_id)]
+    load_rule = service.rule_loader(session, ontology_id)
+    return [service.rule_read(rule, principal, blueprint, load_rule) for rule in service.list_rules(session, ontology_id)]
 
 
 @router.post("/ontologies/{ontology_id}/rules", response_model=RuleRead, status_code=status.HTTP_201_CREATED)
 def create_rule(payload: RuleWrite, ontology_id: int = Depends(authorized_world),
                 principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
     rule = service.create_rule(session, ontology_id, payload, principal)
-    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
+    return _read(session, ontology_id, rule, principal)
 
 
 @router.get("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
 def get_rule(rule_id: str, ontology_id: int = Depends(authorized_world),
              principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
     rule = service.get_rule(session, ontology_id, rule_id)
-    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
+    return _read(session, ontology_id, rule, principal)
 
 
 @router.put("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
 def update_rule(rule_id: str, payload: RuleUpdate, ontology_id: int = Depends(authorized_world),
                 principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
     rule = service.update_rule(session, ontology_id, rule_id, payload, principal)
-    return service.rule_read(rule, principal, service.world_blueprint(session, ontology_id))
+    return _read(session, ontology_id, rule, principal)
 
 
 @router.delete("/ontologies/{ontology_id}/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -88,8 +95,17 @@ def delete_rule(rule_id: str, ontology_id: int = Depends(authorized_world),
 def input_options(rule_id: str, object_id: str = Query(min_length=1, max_length=64),
                   ontology_id: int = Depends(authorized_world), token: str = Depends(oauth2_scheme),
                   session: Session = Depends(get_db)):
+    """Legacy form: `object_id` fills every object input."""
     rule = service.get_rule(session, ontology_id, rule_id)
-    return service.input_options(session, ontology_id, rule, object_id, token, _read_object)
+    return service.input_options_for_object(session, ontology_id, rule, object_id, token, _read_object)
+
+
+@router.post("/ontologies/{ontology_id}/rules/{rule_id}/input-options", response_model=InputOptionsRead)
+def input_options_for(rule_id: str, payload: InputOptionsCreate, ontology_id: int = Depends(authorized_world),
+                      token: str = Depends(oauth2_scheme), session: Session = Depends(get_db)):
+    """The objects chosen so far (object inputs, optionally linked inputs) -> every choice left."""
+    rule = service.get_rule(session, ontology_id, rule_id)
+    return service.input_options(session, ontology_id, rule, payload.inputs, token, _read_object)
 
 
 @router.post("/ontologies/{ontology_id}/rules/{rule_id}/sandbox-runs", response_model=ExecutionRead,

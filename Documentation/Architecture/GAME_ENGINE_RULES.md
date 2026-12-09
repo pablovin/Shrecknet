@@ -1,8 +1,9 @@
 # Game Engine rules: executable rules, sandbox and execution log
 
-Status: **slices 1 and 2** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
+Status: **slices 1 to 3** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
 sandbox and execution log (slice 1); publication into ruleset versions, save-time warnings and
-fixed sandbox dice (slice 2). This page is the canonical design and API contract. It was
+fixed sandbox dice (slice 2); numbers entered at run time, several objects, linked objects and
+rules that call rules (slice 3). This page is the canonical design and API contract. It was
 written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
 
 Related pages: [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the objects a rule
@@ -48,6 +49,27 @@ sessions, multi-step procedures, opposed rolls, and rules that call other rules.
 3. **Fixed dice in the sandbox.** A sandbox run can fix the value of each die, so every
    outcome (critical, fumble, success, failure) can be checked on purpose instead of by luck.
 
+## What the third slice adds
+
+The format grows before the visual editor is built, so the editor can show every operation
+Pendragon needs. Everything is additive: every slice 1 and 2 document stays valid and means the
+same, so the format name stays `shreck-rule/1`.
+
+1. **A number entered at run time** (input kind `number`): a modifier, a bonus, a difficulty.
+   It has an optional default and bounds, and the sandbox shows a number field for it.
+2. **Opposed rolls between two objects.** A rule could already declare two `object` inputs;
+   now the sandbox and `input-options` fill each object input separately, and the new `if`
+   operator lets a rule rank both sides' results. The `d20-opposed` template is the Pendragon
+   opposed roll with a modifier per side.
+3. **Linked objects** (input kind `linked`): an object reached from another one through a
+   Knowledge Graph link, named by the blueprint relationship ("rides" from a knight to a
+   horse). The sandbox offers the object's links; the run checks that the link exists. The
+   `d20-mount-roll` template rolls against a characteristic of the character's horse.
+4. **A rule that calls another rule** (step `call`): the called rule runs with inputs bound
+   from the caller, and the caller's conditions test its outcome (`outcome` operator) or read
+   its values (`{"var": "attack.roll"}`). Calls never form a cycle; that is checked on every
+   save.
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -76,8 +98,9 @@ sheet form sits on top of raw object values. The format is a small typed flow:
 
 Each step and outcome maps one-to-one onto a node of the future visual editor. The roadmap's
 operation categories map as: *data access* → `read`, *dice* → `roll`, *mathematics* and
-*logic* → `compute` expressions and outcome conditions, *output* → outcomes. *User
-interaction*, *state modification* and *flow control* are left for later slices.
+*logic* → `compute` expressions and outcome conditions, *output* → outcomes. Slice 3 adds
+*user interaction* → `number` inputs, *relationships* → `linked` inputs and *flow control* →
+the `if` operator and `call` steps. *State modification* and loops are left for later slices.
 
 ### 3. Rules are editable drafts with a revision, scoped to one world
 
@@ -232,6 +255,59 @@ fixed roll is logged with `"fixed": true` in its `dice` entry, so the audit log 
 results from real ones. Fixed dice exist only for `test` runs; live play will never accept
 them.
 
+### 12. Numbers entered at run time are inputs, not steps
+
+A number the caller types (a modifier) is an input of kind `number`, next to objects and
+properties, because it is supplied before the run like they are. It becomes a variable that
+every step and outcome can use (`{"var": "modifier"}`). `default`, `min`, `max` and `integer`
+(default `true`) are part of the rule, so a run can't pass a value the rule does not expect
+(422). An input with a `default` may be left out of a run. Live play (Phase 4) will ask the
+player for these values in the same way.
+
+### 13. Linked objects are named by the relationship name, like properties by semantic type
+
+A `linked` input names the blueprint relationship by its **name** ("rides") or its **inverse
+name** ("ridden by"), compared case-insensitively, not by its id. The name says which way the
+link is walked: the name walks from the relationship's source type to its target type, the
+inverse name walks back. This keeps rules and templates world-independent, as semantic types
+do for properties. A renamed or deleted relationship turns into a warning on the rule
+(decision 10) and a 422 when it runs, never into a silent wrong read. The caller picks one of
+the object's links; when there is exactly one, the sandbox picks it. The run checks that the
+chosen object really is at the other end of such a link, and checks `entity_ids` when given.
+A rule reads only the objects its inputs name; it does not walk the graph on its own.
+
+### 14. A call runs another saved rule of the same world, never in a cycle
+
+- **What runs.** In the sandbox, a `call` step runs the callee's **current saved revision**.
+  In a published ruleset version (decision 8), a call resolves to the entry of the **same
+  version** whose `source.rule_id` is the callee, so play never mixes versions;
+  `GET /worlds/{world_id}/active-rules` warns about a call whose callee is not in the version.
+- **Bindings.** Each input of the callee is bound by the caller: object and linked inputs to
+  one of the caller's object or linked inputs, property inputs to one of the caller's property
+  inputs, number inputs to a number expression (or left out when the callee has a default).
+  The callee then checks its inputs exactly as a direct run would (entity types, link,
+  semantic type, value), so a call can't read something a direct run of the callee would
+  refuse.
+- **Result.** The step's value is the callee's outcome key. Conditions test it with
+  `{"outcome": ["attack", "critical", "success"]}`; the callee's numbers and booleans are read
+  as `{"var": "attack.roll"}` (one level: a callee's own calls are not reachable from the
+  caller).
+- **No cycles.** Every save checks the call graph through the world's saved rules: a rule may
+  not call itself, directly or indirectly, and calls nest at most 4 levels. A run also stops
+  at 4 levels and at 1,000 executed steps, as a guard. A rule that other rules call can't be
+  deleted (409 naming the callers).
+- **Audit.** The execution record keeps, in the trace entry of each call, the callee's id,
+  name, revision, digest and document snapshot, plus its own trace. The callee's reads, dice
+  and variables appear in the record with ids prefixed by the call step (`attack.roll`), and
+  fixed sandbox dice use the same prefixed ids.
+
+### 15. The sandbox resolves several objects at once
+
+`POST .../input-options` takes the objects chosen so far (one per `object` input, and
+optionally one per `linked` input) and returns each object, the link choices of each `linked`
+input and the property choices of each `property` input. The older `GET ...?object_id=`
+still fills every object input with the one object.
+
 ## Rule document format `shreck-rule/1`
 
 ```json
@@ -257,19 +333,61 @@ them.
 
 This exact document is served as the `d20-roll-under` template (`GET /rule-templates`).
 
+Slice 3 adds two templates that use the new operations:
+
+- `d20-opposed`, **Opposed Roll**: a character and an opponent, a `Skill` of each and a
+  modifier for each side (number inputs, default 0, from -20 to 20). Each side's result is
+  ranked with `if` (critical 3, success 2, failure 1, fumble 0). If both sides fail, nobody
+  wins; otherwise the higher rank wins, and between two successes the higher roll wins. Equal
+  ranks and rolls are a tie. Outcomes: `both_fail`, `character_wins`, `opponent_wins`, `tie`.
+- `d20-mount-roll`, **Horse Roll**: the character's horse (a `linked` input through "rides"),
+  one of its `Characteristic`s and a modifier; the outcomes of the Unopposed Roll.
+
+A call example (a rule built from the Unopposed Roll instead of repeating it):
+
+```json
+{
+  "format": "shreck-rule/1",
+  "inputs": [
+    {"key": "knight", "kind": "object", "label": "Knight"},
+    {"key": "rival", "kind": "object", "label": "Rival"},
+    {"key": "knight_trait", "kind": "property", "label": "Knight's characteristic", "object": "knight", "semantic_type": "Characteristic"},
+    {"key": "rival_trait", "kind": "property", "label": "Rival's characteristic", "object": "rival", "semantic_type": "Characteristic"},
+    {"key": "modifier", "kind": "number", "label": "Modifier", "default": 0, "min": -20, "max": 20}
+  ],
+  "steps": [
+    {"id": "mine", "op": "call", "rule": "<Unopposed Roll id>",
+     "inputs": {"character": "knight", "characteristic": "knight_trait"}},
+    {"id": "theirs", "op": "call", "rule": "<Unopposed Roll id>",
+     "inputs": {"character": "rival", "characteristic": "rival_trait"}},
+    {"id": "margin", "op": "compute", "expr": {"add": [{"sub": [{"var": "mine.roll"}, {"var": "theirs.roll"}]}, {"var": "modifier"}]}}
+  ],
+  "outcomes": [
+    {"key": "win", "label": "Win", "when": {"and": [{"outcome": ["mine", "critical", "success"]},
+                                                     {"outcome": ["theirs", "failure", "fumble"]}]}},
+    {"key": "contest", "label": "Contest", "when": {"gt": [{"var": "margin"}, 0]}},
+    {"key": "lose", "label": "Lose"}
+  ]
+}
+```
+
 ### Inputs
 
 | Field | Rules |
 | --- | --- |
 | `key` | Required, unique among inputs and step ids, `^[a-z][a-z0-9_]{0,39}$`. |
-| `kind` | `object` or `property`. |
+| `kind` | `object`, `property`, `number` or `linked`. |
 | `label` | Required display text, at most 100 characters. |
-| `entity_ids` | `object` only, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
-| `object` | `property` only, required: the key of an `object` input declared before it. |
+| `entity_ids` | `object` and `linked`, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
+| `object` | `property` and `linked`, required: the key of an `object` or `linked` input declared before it. |
 | `semantic_type` | `property` only, required: the blueprint `semantic_type` the property must carry. |
+| `relationship` | `linked` only, required: the name or inverse name of a blueprint relationship, at most 200 characters (decision 13). |
+| `default` | `number` only, optional: the value used when a run leaves the input out. |
+| `min`, `max` | `number` only, optional bounds (inclusive); `min` must not exceed `max`, and `default` must lie between them. |
+| `integer` | `number` only, optional, default `true`: the value (and `default`, `min`, `max`) must be whole. |
 
 At least one `object` input is required. The first `object` input is the run's primary
-object (`object_id` in the log).
+object (`object_id` in the log). A `number` input is a variable from the start of the run.
 
 ### Steps
 
@@ -280,6 +398,13 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 | `read` | `property` (a property input key), `slot` (default `current_value`) | The stored number. Booleans and text are rejected. |
 | `roll` | `count` 1–100, `sides` 2–1000, optional `keep` `{"highest": n}` or `{"lowest": n}` | Sum of the kept dice. |
 | `compute` | `expr` | The expression's value. |
+| `call` | `rule` (a rule id of the same world), `inputs` (`{callee input key: binding}`) | The callee's outcome key; see decision 14. |
+
+A `call` binding is a caller input key (a string) for the callee's `object`, `linked` and
+`property` inputs, and a number expression for its `number` inputs. Every callee input must be
+bound, except `number` inputs with a default. Unknown keys and mismatched kinds are errors
+(`steps[i].inputs.<key>`), as are an unknown callee, a call to the rule itself and a cycle
+(`steps[i].rule`).
 
 ### Expressions and conditions
 
@@ -293,8 +418,12 @@ An expression is a number, a boolean, `{"var": "<step id>"}`, or a one-key opera
 | `eq`, `ne`, `lt`, `lte`, `gt`, `gte` | list of exactly 2 expressions | boolean |
 | `and`, `or` | list of 1–20 conditions | boolean |
 | `not` | one condition | boolean |
+| `if` | `[condition, then, else]`; `then` and `else` have the same type | the type of `then` |
+| `outcome` | `[call step id, outcome key, ...]`, 1–20 keys of the callee's outcomes | boolean: the call ended in one of them |
 
-Expressions nest at most 12 levels. A `{"var": ...}` may only name a step declared earlier.
+Expressions nest at most 12 levels. A `{"var": ...}` may name a `number` input, a step
+declared earlier, or `<call step>.<callee variable>` (a `number` input or step of the callee).
+It may not name a `call` step itself: its value is an outcome key, tested with `outcome`.
 
 ### Outcomes
 
@@ -305,6 +434,7 @@ only the last. So every run ends in exactly one outcome.
 ### Limits
 
 At most 10 inputs, 50 steps, 20 outcomes, and 32,000 characters of serialized document.
+Calls nest at most 4 levels; one run executes at most 1,000 steps across all calls.
 Validation errors return 422 with `detail.errors[] = {path, message}`, where `path` is a JSON
 path such as `steps[1].sides`.
 
@@ -322,8 +452,9 @@ Request bodies reject unknown fields.
 | POST | `/ontologies/{ontology_id}/rules` | Create `{name, description?, document}` (201). |
 | GET | `/ontologies/{ontology_id}/rules/{rule_id}` | One rule. |
 | PUT | `/ontologies/{ontology_id}/rules/{rule_id}` | Replace `{name, description, document, expected_revision}`. |
-| DELETE | `/ontologies/{ontology_id}/rules/{rule_id}` | Delete (204). Log records keep their snapshot. |
-| GET | `/ontologies/{ontology_id}/rules/{rule_id}/input-options?object_id=` | For one object: what each `property` input may be set to. |
+| DELETE | `/ontologies/{ontology_id}/rules/{rule_id}` | Delete (204). Log records keep their snapshot. 409 while other rules call it. |
+| GET | `/ontologies/{ontology_id}/rules/{rule_id}/input-options?object_id=` | For one object filling every object input: what each `linked` and `property` input may be set to. |
+| POST | `/ontologies/{ontology_id}/rules/{rule_id}/input-options` | The same for several objects `{inputs: {key: object id}}` (slice 3). |
 | POST | `/ontologies/{ontology_id}/rules/{rule_id}/sandbox-runs` | Run in `test` mode and log it (201). |
 | GET | `/ontologies/{ontology_id}/executions?rule_id=&object_id=&mode=&limit=25&cursor=` | Execution log, newest first. |
 | GET | `/ontologies/{ontology_id}/rulesets` | Rulesets bound to the world with their rule entries and latest version (slice 2). |
@@ -371,6 +502,34 @@ with their current values:
 object input's `entity_ids`). The options are computed by the same code the run uses, so a
 property offered here is accepted by the run.
 
+Slice 3 adds `POST .../input-options` for rules with several object inputs or linked inputs.
+The body names the objects chosen so far; `linked` keys are optional:
+
+```json
+POST .../rules/<rule id>/input-options
+{"inputs": {"character": "<Sir Percival>", "horse": "<Bucephalus>"}}
+```
+
+```json
+{
+  "object": {"id": "<uuid>", "alias": "Sir Percival", "entity_id": "<uuid>", "entity_name": "Player Knight"},
+  "objects": {"character": {"id": "<uuid>", "alias": "Sir Percival", "entity_id": "<uuid>", "entity_name": "Player Knight"},
+              "horse": {"id": "<uuid>", "alias": "Bucephalus", "entity_id": "<uuid>", "entity_name": "Horse"}},
+  "linked": [{"key": "horse", "label": "Horse", "object": "character", "relationship": "rides",
+              "options": [{"object_id": "<uuid>", "alias": "Bucephalus", "entity_id": "<uuid>"}],
+              "selected": "<uuid>"}],
+  "inputs": [{"key": "characteristic", "label": "Characteristic", "object": "horse", "semantic_type": "Characteristic",
+              "options": [{"property_id": "<uuid>", "name": "SIZ", "value": 28}]}],
+  "problems": []
+}
+```
+
+`object` is the primary object (or `null` until it is chosen) and `objects` every object
+resolved so far. A `linked` input's `selected` is the requested object when it is one of the
+options, else the only option, else `null`; its properties are offered once it is selected.
+Keys that are not `object` or `linked` inputs return 422. Both forms return this shape; the
+`GET` form fills every object input with `object_id`.
+
 ### Sandbox run
 
 ```json
@@ -379,8 +538,9 @@ POST /api/v1/game-engine/ontologies/1/rules/<rule id>/sandbox-runs
  "expected_revision": 3, "dice": {"roll": [12]}}
 ```
 
-`inputs` has one entry per rule input: an object id for `object` inputs, a blueprint property
-id for `property` inputs. `dice` is optional (decision 11): `{"roll": [12]}` makes the step
+`inputs` has one entry per rule input: an object id for `object` and `linked` inputs, a
+blueprint property id for `property` inputs, a number for `number` inputs (which may be left out
+when the input has a default). `dice` is optional (decision 11): `{"roll": [12]}` makes the step
 `roll` show 12, which against STR 12 checks the "critical" outcome. A `dice` key that is not a
 `roll` step, a wrong number of values or a value outside 1–`sides` returns 422 with a message
 naming the step. `expected_revision` is optional. When given and stale, the run is
@@ -410,7 +570,19 @@ response is the stored execution record (201):
 }
 ```
 
-A die fixed through `dice` adds `"fixed": true` to its step's `dice` entry. Log list items
+A die fixed through `dice` adds `"fixed": true` to its step's `dice` entry. Slice 3 adds
+these shapes to the record:
+
+- `inputs`: `{"kind": "number", "value": 2}` and `{"kind": "linked", "object_id", "alias",
+  "entity_id", "object_revision", "relationship": "rides", "link_id"}`.
+- `trace`: a call is one entry `{"type": "call", "id": "mine", "rule_id", "rule_name",
+  "rule_revision", "rule_digest", "document", "outcome": {"key", "label"}, "trace": [...]}`,
+  where `document` is the callee snapshot and `trace` the callee's own trace.
+- `values_read`, `dice` and `variables` include the callee's entries with ids prefixed by the
+  call step (`"mine.roll"`); `variables["mine"]` is the callee's outcome key. Fixed dice for
+  a callee's roll step use the prefixed id: `"dice": {"mine.roll": [3]}`.
+
+Log list items
 have the same shape. The stored `rule_document` snapshot is kept for audit
 and is not returned by the API in this slice.
 
@@ -421,8 +593,8 @@ and is not returned by the API in this slice.
 | 401 | Missing or invalid token. |
 | 403 | Role is not `admin`/`gm`; editing someone else's rule as a GM; no access to the world. |
 | 404 | Unknown rule (in this world), or the object is not in this world. |
-| 409 | Stale `expected_revision`; duplicate rule name. |
-| 422 | Invalid document (`detail.errors[]`); inputs missing or unknown; property not on the object, wrong semantic type, missing or non-numeric value; division by zero. |
+| 409 | Stale `expected_revision`; duplicate rule name; deleting a rule that other rules call. |
+| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing or non-numeric value; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
 | 503 | Shrecknet (identity or Knowledge Graph) unavailable. |
 
 ### Rulesets of a world (slice 2)
@@ -493,6 +665,19 @@ Slice 2 adds to Game Rules:
 And to the admin "Game Engine" tool: "Start a new draft" on published rulesets, the
 blueprint pin on each version, and `supersedes_version_id` sent automatically on publication.
 
+Slice 3 adds to the sandbox:
+
+- one object picker per `object` input, labelled with the input's label (an opposed roll
+  shows "Character" and "Opponent");
+- one picker per `linked` input with the object's matching links (preselected when there is
+  only one);
+- one number field per `number` input, prefilled with its default and limited to its bounds;
+- "Fix the dice" lists the roll steps of called rules too (`mine.roll`), and the trace shows
+  each call with the called rule's name, revision, outcome and own steps.
+
+The admin "Game Engine" tool's ruleset line now labels the definition revision "Revision"
+instead of reusing the revision-conflict message.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -505,21 +690,24 @@ blueprint pin on each version, and `supersedes_version_id` sent automatically on
   `game_engine_versions.dependency_pins` JSON; fixed dice go into the execution's `dice` JSON.
   Rolling back slice 2 leaves valid data: resolution definitions are ordinary definitions, and
   pins are ignored by older code.
+- Slice 3 adds no table and no column. Number and linked inputs, calls and their snapshots go
+  into the execution's existing `inputs`, `trace`, `values_read`, `dice` and `variables` JSON.
+  Rolling back slice 3 leaves the data readable, but rules that use the new operations then
+  fail validation and must be edited or deleted; records of their runs stay readable.
 
 ## Later slices
 
 Step 3 (this roadmap phase) continues with:
 
-3. More operations for Pendragon: a number the user enters (modifiers), opposed rolls
-   (two objects), reading connected objects through Knowledge Graph links, and a rule calling
-   another rule. The format grows before the editor is built.
 4. Visual editor, view: a node view rendered from the same JSON.
 5. Visual editor, edit: the editor reads and writes the JSON, which stays canonical.
 
 After step 3 (roadmap Phase 4): player rolls from the sheet (only rules of the world's active
 version, `mode: "live"`, "rolls for this character" from the log); write-back (experience
 checks, wounds) through the Knowledge Graph API with `expected_revision`, logged as applied
-effects; multi-step procedures that pause for player input, with `table_id`/`session_id` set.
+effects; multi-step procedures that pause for player input, with `table_id`/`session_id` set;
+loops and state changes (the roadmap's remaining *flow control* and *state modification*
+operations).
 
 ## Open questions for review
 
@@ -534,3 +722,9 @@ effects; multi-step procedures that pause for player input, with `table_id`/`ses
    administrators (and world builders)?
 6. **Blueprint drift after publication** (slice 2): a pin mismatch is a warning only. Should a
    world manager instead be required to re-publish before a changed blueprint is used in play?
+7. **Relationships by name** (slice 3, decision 13): a `linked` input names the relationship
+   ("rides") rather than its id, so templates work in every world, at the cost of a warning
+   when a relationship is renamed. Should rules pin relationship ids instead?
+8. **Calls in published versions** (slice 3, decision 14): a call resolves to the callee's
+   entry in the same version, and a missing callee is only a warning. Should adding a rule to
+   a draft also add (or require) the rules it calls?

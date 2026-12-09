@@ -24,6 +24,8 @@ class KnowledgeGraphObject(BaseModel):
     alias: str
     values: dict[str, dict]
     revision: int
+    # `KGLinkRead` items: id, relationship_id, direction, object_id, object_alias, object_entity_id
+    links: list[dict] = []
 
 
 def read_object(ontology_id: int, object_id: str, token: str) -> KnowledgeGraphObject:

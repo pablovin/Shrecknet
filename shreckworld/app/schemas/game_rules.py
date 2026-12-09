@@ -5,10 +5,11 @@ The rule `document` itself is validated by `app.services.game_rule_engine.valida
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, field_validator
 
 
 class Strict(BaseModel):
@@ -62,24 +63,43 @@ class RuleTemplate(Strict):
 
 
 class SandboxRunCreate(Strict):
-    # Object input key -> Knowledge Graph object id; property input key -> blueprint property id.
-    inputs: dict[str, str] = Field(max_length=10)
+    # Object and linked input key -> Knowledge Graph object id; property input key -> blueprint
+    # property id; number input key -> the number (optional when the input has a default).
+    inputs: dict[str, StrictStr | StrictInt | StrictFloat] = Field(max_length=10)
     expected_revision: int | None = Field(default=None, ge=1)
-    # Sandbox only: roll step id -> the value of each die (checked against the rule at run time).
+    # Sandbox only: roll step id (`call.roll` inside a called rule) -> the value of each die
+    # (checked against the rule at run time).
     dice: dict[str, list[int]] | None = Field(default=None, max_length=50)
+
+    @field_validator("inputs")
+    @classmethod
+    def bounded_ids(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key, item in value.items():
+            if len(key) > 40:
+                raise ValueError("Input keys have at most 40 characters")
+            if isinstance(item, str) and not 1 <= len(item) <= 64:
+                raise ValueError("Input ids must be 1 to 64 characters")
+            if not isinstance(item, str) and (not math.isfinite(item) or abs(item) > 1e12):
+                raise ValueError("Input numbers must be finite")
+        return value
+
+    @field_validator("dice")
+    @classmethod
+    def bounded_dice(cls, value: dict[str, list[int]] | None) -> dict[str, list[int]] | None:
+        if value and any(len(key) > 200 or len(rolls) > 100 for key, rolls in value.items()):
+            raise ValueError("Fixed dice: at most 100 values per step")
+        return value
+
+
+class InputOptionsCreate(Strict):
+    # Object input key (and optionally linked input key) -> Knowledge Graph object id.
+    inputs: dict[str, str] = Field(max_length=10)
 
     @field_validator("inputs")
     @classmethod
     def bounded_ids(cls, value: dict[str, str]) -> dict[str, str]:
         if any(not item or len(item) > 64 or len(key) > 40 for key, item in value.items()):
             raise ValueError("Input ids must be 1 to 64 characters")
-        return value
-
-    @field_validator("dice")
-    @classmethod
-    def bounded_dice(cls, value: dict[str, list[int]] | None) -> dict[str, list[int]] | None:
-        if value and any(len(key) > 40 or len(rolls) > 100 for key, rolls in value.items()):
-            raise ValueError("Fixed dice: at most 100 values per step")
         return value
 
 
@@ -104,8 +124,27 @@ class PropertyInputOptions(Strict):
     options: list[PropertyOption]
 
 
+class LinkedOption(Strict):
+    object_id: str
+    alias: str
+    entity_id: str | None
+
+
+class LinkedInputOptions(Strict):
+    key: str
+    label: str
+    object: str
+    relationship: str
+    options: list[LinkedOption]
+    # The requested object when it is an option, else the only option, else null.
+    selected: str | None
+
+
 class InputOptionsRead(Strict):
-    object: InputOptionObject
+    # The primary (first) object input, null until it is chosen.
+    object: InputOptionObject | None
+    objects: dict[str, InputOptionObject]
+    linked: list[LinkedInputOptions]
     inputs: list[PropertyInputOptions]
     problems: list[str]
 

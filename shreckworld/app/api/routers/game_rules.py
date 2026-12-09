@@ -1,0 +1,106 @@
+"""Game Engine rules API: authoring, input options, sandbox runs and the execution log.
+
+Transport only; business rules live in `app.services.game_rules`. Contract:
+Documentation/Architecture/GAME_ENGINE_RULES.md.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
+from app.db.session import get_db
+from app.integrations import knowledge_graph
+from app.integrations.ontologies import resolve_ontology
+from app.schemas.game_rules import (
+    ExecutionPage, ExecutionRead, InputOptionsRead, RuleRead, RuleTemplate, RuleUpdate, RuleWrite,
+    SandboxRunCreate,
+)
+from app.services import game_rules as service
+from app.services.game_rule_engine import TEMPLATES
+
+router = APIRouter(prefix="/api/v1/game-engine", tags=["ShreckWorld game engine rules"])
+
+
+def require_rule_author(principal: ShrecknetPrincipal = Depends(get_current_user)) -> ShrecknetPrincipal:
+    if principal.role not in service.AUTHOR_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator or Game Master privileges required")
+    return principal
+
+
+def authorized_world(ontology_id: int, token: str = Depends(oauth2_scheme),
+                     _: ShrecknetPrincipal = Depends(require_rule_author)) -> int:
+    """Resolve the world through Shrecknet with the caller's token (role checked first)."""
+    resolve_ontology(ontology_id, token)
+    return ontology_id
+
+
+def _read_object(ontology_id: int, object_id: str, token: str):
+    # Looked up at call time so tests can replace the integration.
+    return knowledge_graph.read_object(ontology_id, object_id, token)
+
+
+@router.get("/rule-templates", response_model=list[RuleTemplate])
+def rule_templates(_: ShrecknetPrincipal = Depends(require_rule_author)):
+    return TEMPLATES
+
+
+@router.get("/ontologies/{ontology_id}/rules", response_model=list[RuleRead])
+def list_rules(ontology_id: int = Depends(authorized_world),
+               principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
+    return [service.rule_read(rule, principal) for rule in service.list_rules(session, ontology_id)]
+
+
+@router.post("/ontologies/{ontology_id}/rules", response_model=RuleRead, status_code=status.HTTP_201_CREATED)
+def create_rule(payload: RuleWrite, ontology_id: int = Depends(authorized_world),
+                principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
+    return service.rule_read(service.create_rule(session, ontology_id, payload, principal), principal)
+
+
+@router.get("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
+def get_rule(rule_id: str, ontology_id: int = Depends(authorized_world),
+             principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
+    return service.rule_read(service.get_rule(session, ontology_id, rule_id), principal)
+
+
+@router.put("/ontologies/{ontology_id}/rules/{rule_id}", response_model=RuleRead)
+def update_rule(rule_id: str, payload: RuleUpdate, ontology_id: int = Depends(authorized_world),
+                principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
+    return service.rule_read(service.update_rule(session, ontology_id, rule_id, payload, principal), principal)
+
+
+@router.delete("/ontologies/{ontology_id}/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_rule(rule_id: str, ontology_id: int = Depends(authorized_world),
+                principal: ShrecknetPrincipal = Depends(require_rule_author), session: Session = Depends(get_db)):
+    service.delete_rule(session, ontology_id, rule_id, principal)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/ontologies/{ontology_id}/rules/{rule_id}/input-options", response_model=InputOptionsRead)
+def input_options(rule_id: str, object_id: str = Query(min_length=1, max_length=64),
+                  ontology_id: int = Depends(authorized_world), token: str = Depends(oauth2_scheme),
+                  session: Session = Depends(get_db)):
+    rule = service.get_rule(session, ontology_id, rule_id)
+    return service.input_options(session, ontology_id, rule, object_id, token, _read_object)
+
+
+@router.post("/ontologies/{ontology_id}/rules/{rule_id}/sandbox-runs", response_model=ExecutionRead,
+             status_code=status.HTTP_201_CREATED)
+def sandbox_run(rule_id: str, payload: SandboxRunCreate, ontology_id: int = Depends(authorized_world),
+                token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(require_rule_author),
+                session: Session = Depends(get_db)):
+    return service.sandbox_run(session, ontology_id, rule_id, payload, principal, token, _read_object)
+
+
+@router.get("/ontologies/{ontology_id}/executions", response_model=ExecutionPage)
+def list_executions(ontology_id: int = Depends(authorized_world),
+                    rule_id: str | None = Query(default=None, max_length=36),
+                    object_id: str | None = Query(default=None, max_length=64),
+                    mode: Literal["test", "live"] | None = None,
+                    limit: int = Query(default=25, ge=1, le=100), cursor: str | None = Query(default=None, max_length=200),
+                    session: Session = Depends(get_db)):
+    rows, next_cursor = service.list_executions(session, ontology_id, rule_id=rule_id, object_id=object_id,
+                                                mode=mode, limit=limit, cursor=cursor)
+    return {"items": rows, "next_cursor": next_cursor}

@@ -147,3 +147,57 @@ class WorldRuleset(Base):
     )
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class GameRule(Base):
+    """An executable rule (`shreck-rule/1` JSON document), editable per world ontology.
+
+    See Documentation/Architecture/GAME_ENGINE_RULES.md. Not a ruleset definition: rules are
+    revisioned drafts here and enter ruleset versions only when publication is added.
+    """
+
+    __tablename__ = "game_engine_rules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    __table_args__ = (UniqueConstraint("ontology_id", "name", name="uq_game_engine_rule_name"),)
+
+
+class GameExecution(Base):
+    """Append-only execution log of rule runs (sandbox `test` now, `live` play later).
+
+    `rule_id` is deliberately not a foreign key: a record outlives its rule and keeps the
+    `rule_document` snapshot that ran.
+    """
+
+    __tablename__ = "game_engine_executions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    rule_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    rule_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    rule_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    rule_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    rule_document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    table_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    session_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    object_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    object_alias: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    inputs: Mapped[dict] = mapped_column(JSON, nullable=False)
+    values_read: Mapped[list] = mapped_column(JSON, nullable=False)
+    dice: Mapped[list] = mapped_column(JSON, nullable=False)
+    variables: Mapped[dict] = mapped_column(JSON, nullable=False)
+    outcome: Mapped[dict] = mapped_column(JSON, nullable=False)
+    trace: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

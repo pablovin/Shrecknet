@@ -119,6 +119,13 @@ def create_schema() -> None:
                     connection.execute(text(f"ALTER TABLE game_engine_executions ADD COLUMN {name} {definition}"))
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_game_engine_executions_world_id "
                                     "ON game_engine_executions (world_id)"))
+            # Write-back (slice 2): effects and the live run's idempotency key.
+            if "effects" not in columns:
+                connection.execute(text("ALTER TABLE game_engine_executions ADD COLUMN effects JSON NOT NULL DEFAULT '[]'"))
+            if "idempotency_key" not in columns:
+                connection.execute(text("ALTER TABLE game_engine_executions ADD COLUMN idempotency_key VARCHAR(128)"))
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_game_engine_execution_idempotency "
+                                    "ON game_engine_executions (actor_id, idempotency_key)"))
         if "shreckworlds" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworlds")}
             if "shrecknet_world_id" not in columns:

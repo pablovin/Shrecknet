@@ -10,17 +10,24 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
   object's owner (Shrecknet's `can_edit`, which includes administrators) or a Game Master may
   roll for it;
 - live dice are always rolled on the server (never fixed); calls resolve to entries of the same
-  version; every run appends one `live` record with the world, version and definition; nothing
-  is written to the sheet.
+  version; every run appends one `live` record with the world, version and definition;
+- write-back (slice 2, decisions 7-12): the matched outcomes' effects are absolute values; a rule
+  that writes is rolled only by someone who may edit every object it can write to; the record is
+  stored first (the roll is final), then the effects are written through the Knowledge Graph
+  with the caller's token and the revision the run read, one write per object, and each effect's
+  result is stored; a repeated `idempotency_key` returns the stored record without rolling again.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.integrations.knowledge_graph import ObjectWriteError, ObjectWriter, write_values
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameExecution, GameRulesetVersion
 from app.schemas.game_rules import LiveRunCreate
@@ -59,19 +66,24 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     blueprint = rules.world_blueprint(session, ontology_id)
     version, entries, _ = rules.active_version(session, world)
     published = {data["id"] for data in map(rules.entry_rule_data, entries)}
+    loader = rules.version_loader(entries)
+    allowed = can_roll(principal, obj)
     found = []
     for entry in _runnable(entries):
         inputs = engine.sheet_inputs(entry["document"], blueprint, obj)
         if inputs:
+            writes = engine.effect_targets(entry["document"], loader)
             found.append({"definition_id": entry["definition_id"], "name": entry["name"],
                           "description": entry["description"], "sheet_inputs": inputs,
-                          "rule_inputs": entry["document"]["inputs"],
+                          "rule_inputs": entry["document"]["inputs"], "writes": writes,
+                          "can_roll": allowed and (rules.primary_key(entry["document"]) not in writes
+                                                   or bool(obj.get("can_edit"))),
                           "warnings": engine.document_warnings(entry["document"], blueprint)
                           + engine.call_warnings(entry["document"], published)})
     found.sort(key=lambda rule: rule["name"].casefold())
     return {"world_id": world.id, "ontology_id": ontology_id,
             "version": rules.version_read(session, version) if version else None,
-            "object": rules.object_summary(obj, blueprint), "can_roll": can_roll(principal, obj), "rules": found}
+            "object": rules.object_summary(obj, blueprint), "can_roll": allowed, "rules": found}
 
 
 def _in_play(session: Session, world: WorldScope, definition_id: str,
@@ -98,21 +110,108 @@ def live_input_options(session: Session, world: WorldScope, definition_id: str, 
     return rules.input_options(session, world.active_ontology_id, entry["document"], chosen, token, read_object)
 
 
+def _replayed(session: Session, world: WorldScope, definition_id: str, principal: ShrecknetPrincipal,
+              key: str | None) -> GameExecution | None:
+    """The record this user already stored with `key` (decision 11); 409 when it was another rule."""
+    if not key:
+        return None
+    existing = session.scalar(select(GameExecution).where(GameExecution.actor_id == principal.user_id,
+                                                          GameExecution.idempotency_key == key))
+    if existing is not None and (existing.world_id, existing.definition_id) != (world.id, definition_id):
+        raise HTTPException(409, "This idempotency key was already used for another roll")
+    return existing
+
+
 def live_run(session: Session, world: WorldScope, definition_id: str, payload: LiveRunCreate,
              principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
-             roll: Callable[[int], int] = rules.roll_die) -> GameExecution:
+             roll: Callable[[int], int] = rules.roll_die,
+             write_object: ObjectWriter = write_values) -> tuple[GameExecution, bool]:
+    """Roll a rule in play and write its effects. Returns the record and whether it is new."""
+    existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
+    if existing is not None:
+        return existing, False
     version, entry, entries = _in_play(session, world, definition_id, payload.version_id)
     ontology_id = world.active_ontology_id
     data = rules.entry_rule_data(entry)
-    called = rules.call_tree(rules.version_loader(entries), data)
+    loader = rules.version_loader(entries)
+    called = rules.call_tree(loader, data)
     resolved = rules.read_run_inputs(ontology_id, entry["document"], payload.inputs, token, read_object)
     if not can_roll(principal, resolved.primary):
         raise HTTPException(403, f"Only the owner of {resolved.primary['alias']}, a Game Master or an "
                                  "administrator can roll for it")
-    return rules.run_and_log(session, ontology_id, entry["document"], resolved, called, roll, None,
-                             rule_id=data["id"], rule_name=data["name"], rule_revision=data["revision"],
-                             rule_digest=data["digest"], actor_id=principal.user_id, mode="live",
-                             world_id=world.id, version_id=version.id, definition_id=entry["definition_id"])
+    for key in engine.effect_targets(entry["document"], loader):
+        target = resolved.objects[key]
+        if not target.get("can_edit"):
+            raise HTTPException(403, f"This rule can change the sheet of {target['alias']}: only its owner "
+                                     "or an administrator can roll it")
+    try:
+        execution = rules.run_and_log(
+            session, ontology_id, entry["document"], resolved, called, roll, None,
+            rule_id=data["id"], rule_name=data["name"], rule_revision=data["revision"], rule_digest=data["digest"],
+            actor_id=principal.user_id, mode="live", world_id=world.id, version_id=version.id,
+            definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key)
+    except IntegrityError:  # the same key arrived twice at once: the first one rolled
+        session.rollback()
+        existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
+        if existing is None:
+            raise
+        return existing, False
+    write_effects(session, execution, resolved.objects.values(), ontology_id, token, write_object)
+    return execution, True
+
+
+def _same(left: Any, right: Any) -> bool:
+    """Equal values of the same kind (True is not 1 here)."""
+    return isinstance(left, bool) == isinstance(right, bool) and left == right
+
+
+def write_effects(session: Session, execution: GameExecution, objects: Iterable[dict[str, Any]],
+                  ontology_id: int, token: str, write_object: ObjectWriter) -> None:
+    """Write a stored live record's `pending` effects, one Knowledge Graph write per object (decision 8).
+
+    Each write sends the changed property entries (stored entry with the effects' slots replaced)
+    at the revision the run read. A slot that already holds the value is `unchanged` and needs no
+    write; a 409 marks the object's effects `conflict`, any other refusal `failed`.
+    """
+    effects = [dict(effect) for effect in execution.effects or []]
+    by_id = {str(obj["id"]): obj for obj in objects}
+    pending: dict[str, list[int]] = {}
+    for index, effect in enumerate(effects):
+        if effect.get("status") == "pending":
+            pending.setdefault(effect["object_id"], []).append(index)
+    if not pending:
+        return
+    for object_id, indexes in pending.items():
+        obj = by_id[object_id]
+        stored = obj.get("values") or {}
+        entries: dict[str, dict[str, Any]] = {}
+        changed: list[int] = []
+        for index in indexes:
+            effect = effects[index]
+            pid, slot = effect["property_id"], effect["slot"]
+            entry = entries.get(pid) or dict(stored.get(pid) or {})
+            if _same(entry.get(slot), effect["value"]):
+                effect["status"] = "unchanged"
+                continue
+            entry[slot] = effect["value"]
+            entries[pid] = entry
+            changed.append(index)
+        if not entries:
+            continue
+        try:
+            updated = write_object(ontology_id, object_id, token, obj["revision"], entries)
+        except ObjectWriteError as exc:
+            status = "conflict" if exc.conflict else "failed"
+            message = (f"{obj['alias']} changed after the roll read it: nothing was written" if exc.conflict
+                       else str(exc))
+            for index in changed:
+                effects[index].update(status=status, message=message)
+        else:
+            for index in changed:
+                effects[index].update(status="applied", object_revision=updated.revision)
+    execution.effects = effects
+    session.commit()
+    session.refresh(execution)
 
 
 def object_rolls(session: Session, world: WorldScope, object_id: str, token: str, read_object: ObjectReader,

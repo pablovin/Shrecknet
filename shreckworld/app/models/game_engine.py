@@ -173,7 +173,7 @@ class GameRule(Base):
 
 
 class GameExecution(Base):
-    """Append-only execution log of rule runs (sandbox `test` now, `live` play later).
+    """Append-only execution log of rule runs (sandbox `test` and `live` play).
 
     `rule_id` is deliberately not a foreign key: a record outlives its rule and keeps the
     `rule_document` snapshot that ran.
@@ -205,4 +205,10 @@ class GameExecution(Base):
     variables: Mapped[dict] = mapped_column(JSON, nullable=False)
     outcome: Mapped[dict] = mapped_column(JSON, nullable=False)
     trace: Mapped[list] = mapped_column(JSON, nullable=False)
+    # Write-back (GAME_ENGINE_PLAY.md, decisions 7-12): the matched outcomes' effects and each
+    # one's result. The only field updated after insert, once, when a live run's writes finish.
+    effects: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # A live run's client key: the same user repeating it gets this record back (decision 11).
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    __table_args__ = (UniqueConstraint("actor_id", "idempotency_key", name="uq_game_engine_execution_idempotency"),)

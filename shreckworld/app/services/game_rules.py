@@ -309,13 +309,19 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
     """Run a document and append its execution record; a failed run (422) is not logged.
 
     `record` holds the rule identity and play context (rule_id, rule_name, rule_revision,
-    rule_digest, actor_id, mode, and for live play world_id, version_id, definition_id).
+    rule_digest, actor_id, mode, and for live play world_id, version_id, definition_id,
+    idempotency_key). Effects are stored `pending` for live runs (the caller writes them next) and
+    `simulated` for sandbox runs, which never write (GAME_ENGINE_PLAY.md, decision 12).
     """
     try:
         result = engine.run(document, world_blueprint(session, ontology_id), resolved.objects, resolved.properties,
                             roll, fixed=fixed, numbers=resolved.numbers, rules=called)
     except engine.RuleRunError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if record["mode"] == "test":
+        for effect in result["effects"]:
+            if effect["status"] == "pending":
+                effect["status"] = "simulated"
     execution = GameExecution(
         ontology_id=ontology_id, rule_document=document, table_id=None, session_id=None,
         object_id=resolved.primary["id"], object_alias=resolved.primary["alias"], created_at=now(),

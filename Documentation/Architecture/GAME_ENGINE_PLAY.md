@@ -1,7 +1,8 @@
 # Game Engine play: rolling published rules from a sheet
 
-Status: **slice 1** of roadmap Phase 4 ("Game Engine Execution"), roadmap milestone 5: execute a
-published rule from Sir Percival's character sheet. This page is the canonical design and API
+Status: **slices 1 and 2** of roadmap Phase 4 ("Game Engine Execution"): roadmap milestone 5,
+execute a published rule from Sir Percival's character sheet, and milestone 6, experience checks
+and other persistent property updates (write-back). This page is the canonical design and API
 contract for live play. It builds on [Game Engine rules](GAME_ENGINE_RULES.md) (the
 `shreck-rule/1` format, the interpreter, the execution log and publication), which stays the
 contract for authoring. Every decision below can be changed in review; see "Open questions".
@@ -18,12 +19,37 @@ several apply, fills in what the rule still needs (a modifier, an opponent, the 
 The server rolls the dice, the sheet shows the outcome and the trace, and the roll is added to
 "Rolls for Sir Percival", which every member of the world can read.
 
-The slice is read-only: a roll never changes the sheet. Experience checks and other write-back
-are slice 2 (milestone 6).
+The first slice is read-only: a roll never changes the sheet. The second slice (below) adds
+write-back.
 
-Not in this slice: write-back, rolls inside a ShreckTable session (`table_id`/`session_id` stay
+Not in slice 1: write-back, rolls inside a ShreckTable session (`table_id`/`session_id` stay
 null), multi-step procedures that wait for other players (milestone 7), AI agents rolling, and
 opening a player's sheet from the ShreckTable roster.
+
+## What the second slice adds
+
+A rule can now change the sheet it rolled for. The *Skill Roll with experience check* template
+rolls 1d20 against a skill and, on a success or a critical, ticks the skill's experience check
+(`improvement_mark`). The player clicks the dice next to Sword, rolls 12 against 15, and the
+sheet reloads with Sword's check marked; "Rolls for Sir Percival" lists the roll with
+"Sword: experience check → marked".
+
+- **Effects belong to outcomes.** An outcome may list `effects`, such as
+  `{"op": "set", "property": "skill", "slot": "improvement_mark", "value": true}`. The run applies
+  the effects of the outcome that matched, and those of the outcomes that matched in the rules it
+  called. `set` is the only operation for now.
+- **Writes go through the Knowledge Graph** with the caller's token and the object revision the
+  run read, so Shrecknet's validation and "owner and administrators edit" rule apply unchanged,
+  and a sheet changed during the roll is never overwritten.
+- **The roll is logged before anything is written**, and each effect's result (applied,
+  unchanged, conflict, failed) is stored in the execution record. A failed write never re-rolls.
+- **A repeated request does nothing twice.** A live run may carry an `idempotency_key`. Sending the
+  same request again returns the stored record without rolling or writing again.
+- **The sandbox shows the effects without writing them** (`simulated`).
+
+Not in slice 2: increments as stored operations (a rule computes the new value and sets it),
+creating objects, changing links, applying a failed effect again, and GMs writing to sheets they
+can't edit (open question 4).
 
 ## Decisions
 
@@ -89,6 +115,93 @@ Sandbox runs never appear there.
 The log is per ontology, so an object shared by two worlds lists the rolls made in both; each
 record names its world.
 
+### 7. Effects are absolute values attached to outcomes
+
+An outcome's `effects` (at most 10) are applied when that outcome matches. Each effect is
+`{"op": "set", "property": <property input key>, "slot": <value slot>, "value": <expression>}`:
+
+- `property` names a `property` input; the effect writes to that property of the input's object
+  (an `object` or a `linked` input, so a rule can also mark the horse's sheet);
+- `slot` is a value slot of the property (`^[a-z][a-z0-9_]{0,59}$`, default `current_value`),
+  such as `improvement_mark`; a property and slot appear at most once per outcome;
+- `value` is a number or condition expression over the rule's variables (`true`,
+  `{"sub": [{"var": "hit_points"}, {"var": "damage"}]}`).
+
+The value is computed during the run and recorded as an absolute value, never as "add 1". Applying
+the same effect twice therefore gives the same sheet, which is what makes a retried request safe.
+A rule that wants "minus damage" reads the current value, computes the new one and sets it.
+
+A called rule's effects count too: when the Unopposed Roll with a check is called by a bigger
+rule, its matched outcome's effects are applied with the caller's objects. Effects are listed in
+the order they were reached (callees first, at their call step, then the rule's own outcome).
+
+Before rolling, every effect of the rule (any outcome, called rules included) is checked against
+the blueprint of the chosen properties: the slot must exist in the property's `value_schema`
+(`current_value` always does) and hold an `integer`, `number` or `boolean`. Otherwise the run
+returns 422 and nothing is rolled or logged. A computed value that does not fit its slot (a
+condition for a number slot, 2.5 for an integer slot) fails only that effect, after the roll.
+
+### 8. Writes use the caller's token and the revision the run read
+
+ShreckWorld applies the effects through Shrecknet's
+`PATCH /knowledge-graph/ontologies/{ontology_id}/objects/{object_id}`, one request per object,
+with the caller's own token, `expected_revision` = the revision the run read, and for each
+changed property its stored entry with the effect's slots replaced (the API replaces entries
+wholesale). So:
+
+- Shrecknet validates the written values against the current blueprint, as for a sheet save;
+- a sheet saved by someone else between the read and the write gives 409: the effect is recorded
+  as `conflict` and nothing is written (a value computed from an old sheet never overwrites a
+  newer one);
+- an effect whose slot already holds the value is `unchanged` and causes no write, so an
+  object whose effects are all unchanged keeps its revision.
+
+Effects on different objects are separate writes: one can succeed while another conflicts. The
+record says which.
+
+### 9. A rule that writes can only be rolled by someone who may edit what it writes
+
+The slice 1 rule still holds (owner, Game Master or administrator of the primary object). In
+addition, a rule with effects can only be rolled when the caller may edit (Shrecknet's
+`can_edit`: the owner or an administrator) **every object its effects can write to**, whatever
+the outcome turns out to be. This is checked before rolling (403, nothing logged). A rule that
+may mark the opponent's skill can't be rolled against someone else's knight; a Game Master can
+roll a rule that writes only on sheets they can edit (open question 4).
+
+The playable rules response tells the sheet in advance: `writes` lists the input keys whose
+objects the rule can write to, and `can_roll` is false when the primary object is among them and
+the caller may not edit it.
+
+### 10. Rolled once, logged first, written after
+
+A live run with effects goes:
+
+1. read the inputs, check permissions and effect slots (errors: nothing rolled, nothing logged);
+2. roll and evaluate; store the execution record with every effect `pending` and commit, so the
+   roll is final;
+3. write the effects object by object and store each one's result:
+   `applied` (with the object's new `object_revision`), `unchanged`, `conflict` or `failed` (with
+   a `message`).
+
+A conflict or a failure never rolls again: the dice stand and the record says what was not
+written. Records stay append-only except for this one step: the `effects` of a record are
+updated once, right after it is stored. An effect left `pending` means the service stopped
+between the two steps.
+
+### 11. `idempotency_key` makes a roll idempotent
+
+A live run may carry `idempotency_key` (1 to 128 characters, a UUID in ShreckOS, which makes a new one
+per click on *Roll*). A request with an `idempotency_key` the same user already used for this rule
+returns the stored record (200 instead of 201) without rolling or writing again, so a retried
+request after a lost response or a double click has no second effect. The same `idempotency_key` for a
+different rule is refused with 409. Requests without `idempotency_key` behave as in slice 1.
+
+### 12. The sandbox simulates effects
+
+Sandbox runs (`mode: test`) evaluate effects exactly like live runs and list them in the record
+with status `simulated` and the value they would set; they never write. So an author sees "would
+mark Sword's experience check" while testing the rule.
+
 ## API
 
 ShreckWorld, prefix `/api/v1/game-engine/worlds/{world_id}`. Every route needs a Shrecknet
@@ -99,7 +212,7 @@ bearer token of a member who can open the world (Shrecknet resolves it with the 
 | --- | --- | --- |
 | GET | `/objects/{object_id}/playable-rules` | The active version's rules a sheet can start for this object, and whether the caller may roll. |
 | POST | `/rules/{definition_id}/input-options` | Choices left for a rule in play, given the objects chosen so far (same body and response as the sandbox's `POST .../input-options`). |
-| POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id}`. |
+| POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id, idempotency_key?}`; applies its effects (slice 2). |
 | GET | `/objects/{object_id}/executions?limit=25&cursor=` | Live rolls whose primary object is this object, newest first. |
 
 ### Playable rules
@@ -126,7 +239,10 @@ GET /api/v1/game-engine/worlds/<world id>/objects/<Sir Percival>/playable-rules
 per property input of the primary input, the object's properties with that semantic type in
 sheet order. `rule_inputs` are the published document's inputs, so the panel knows what else to
 collect (players can't read rule documents through the authoring API). `warnings` are the
-blueprint and call warnings of the rules page (decision 10 there). Rules whose document is not a
+blueprint and call warnings of the rules page (decision 10 there). `writes` (slice 2) lists the
+object and linked input keys whose objects the rule's effects can write to, called rules
+included; `can_roll` (per rule) is the object's `can_roll`, and false when `writes` contains the
+primary input and the caller may not edit the object (decision 9). Rules whose document is not a
 valid `shreck-rule/1` document are left out. 404 when the object is not in the world's ontology.
 
 ### Live run
@@ -141,18 +257,41 @@ property input, a number per number input that has no default). The response is 
 record of the rules page with `mode: "live"` and
 
 ```json
-{"world_id": "<world id>", "version_id": "<uuid>", "definition_id": "<uuid>", "table_id": null, "session_id": null}
+{"world_id": "<world id>", "version_id": "<uuid>", "definition_id": "<uuid>", "table_id": null, "session_id": null,
+ "idempotency_key": "<uuid or null>", "effects": []}
 ```
+
+`effects` (slice 2) lists what the run changed or tried to change, in order:
+
+```json
+"effects": [{"outcome": "success", "input": "skill", "object_id": "<Sir Percival>", "object_alias": "Sir Percival",
+             "property_id": "<Sword>", "name": "Sword", "slot": "improvement_mark",
+             "previous": false, "value": true, "status": "applied", "object_revision": 7}]
+```
+
+`outcome` and `input` are prefixed with the call step inside called rules (`"mine.success"`,
+`"mine.skill"`). `status` is `applied` (written; `object_revision` is the object's new revision),
+`unchanged` (it already held `value`), `conflict` (the sheet changed after the run read it;
+nothing written), `failed` (refused by the Knowledge Graph or not a fit for the slot; `message`
+says why), `simulated` (sandbox) or `pending` (not yet written; see decision 10). Records of runs
+without effects, and records stored before slice 2, have `"effects": []`.
+
+`idempotency_key` (optional, 1 to 128 characters, named as in the registry's generation runs) makes the request idempotent
+(decision 11): the same user sending the same `idempotency_key` for the same rule gets the stored
+record back with 200.
 
 ### Errors
 
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token. |
-| 403 | The caller is not the primary object's owner, a Game Master or an administrator; no access to the world. |
+| 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object the caller may not edit (slice 2); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
-| 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology. |
-| 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching. |
+| 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
+| 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot. |
+
+A write that fails after the roll is not an HTTP error: the run answers 201 and the effect's
+`status` says what happened.
 | 503 | Shrecknet unavailable. |
 
 ## Frontend (ShreckOS)
@@ -171,6 +310,23 @@ In the Ledger sheet (Apps and the world hub, so players too):
 Sheet inputs are now locked one by one instead of by a disabled `fieldset`, so a Game Master can
 roll on a sheet they can't edit. New copy in English, Italian and Portuguese.
 
+Slice 2:
+
+- a rule whose `can_roll` is false (it writes to this sheet and the viewer may not edit it) gets
+  no dice button;
+- a rule that writes says so in the roll panel ("This roll can change the sheet of: Character.");
+  with unsaved edits on the sheet its *Roll* stays disabled until the sheet is saved, because the
+  roll changes the saved sheet;
+- each *Roll* click sends a new `idempotency_key`;
+- the outcome lists the effects with their status ("Sir Percival · Sword (improvement_mark):
+  false → true — saved", "not saved: the sheet changed during the roll"); every sheet an effect
+  was applied to reloads on its new revision, and the panel keeps showing the outcome;
+- "Rolls for <object>" and the sandbox's history show each run's effects; the sandbox result shows
+  simulated effects ("would be saved (test run)");
+- the rule flow lists an outcome's effects on its row ("sets skill · improvement_mark = true") and
+  draws a *sets* edge from the property input; renaming a property input or a step updates the
+  effects that name it, and deleting one lists them among the fields that read it.
+
 ## Operations
 
 - Three nullable columns on `game_engine_executions` (`world_id`, `version_id`,
@@ -178,14 +334,19 @@ roll on a sheet they can't edit. New copy in English, Italian and Portuguese.
   path (`ALTER TABLE ... ADD COLUMN` when missing). Existing records keep `null`.
 - Rollback: remove the `game_play` router and the sheet's dice; the columns can stay and older
   code ignores them. Live records stay readable in the authoring log (`mode=live`).
+- Slice 2 adds two columns to `game_engine_executions`: `effects` (JSON, `'[]'` for existing
+  rows) and `idempotency_key` (nullable), with a unique index on `(actor_id, idempotency_key)`
+  (SQLite allows many nulls). Both are added by `create_schema` when missing.
+- Slice 2 writes to the Knowledge Graph only through Shrecknet's public object API with the
+  caller's token: no new credential, no Shrecknet change. A write made by a roll is recorded on the
+  `:KGObject` node like a sheet save by the user who rolled (`updated_by`, `updated_at`).
+- Rollback of slice 2: rules with `effects` then fail validation in older code (unknown field
+  `outcomes[i].effects`) and must be edited; sheet values already written stay; records keep
+  their `effects` (older code does not return them).
 
 ## Later slices
 
-- **Slice 2 (milestone 6):** experience checks and persistent property updates: a state-change
-  operation in `shreck-rule/1` (for example marking `improvement_mark`), written to the
-  Knowledge Graph with the user's token and the object's `expected_revision`, idempotent, with the
-  applied effects in the execution record.
-- Then: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
+- Next: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
   procedures that pause for input (milestone 7), opening a sheet from the ShreckTable roster, and
   AI companions rolling under the same permissions.
 
@@ -197,3 +358,9 @@ roll on a sheet they can't edit. New copy in English, Italian and Portuguese.
    able to name the input a sheet starts from?
 3. **Several worlds per ontology**: the sheet asks which world's rules to use. Should an object
    instead belong to one world?
+4. **Game Masters and write-back** (slice 2, decision 9): effects are written with the caller's
+   token, so a Game Master can't roll a rule that writes to a player's sheet. Should the
+   Knowledge Graph let a Game Master edit the sheets of their world (or only through rules)?
+5. **Effects that were not written** (slice 2, decision 10): a conflict or a failure is shown and
+   kept in the record, but there is no "apply again". Is that needed, or does the player mark the
+   check by hand?

@@ -137,7 +137,8 @@ outcomes onto one decision-table node. The roadmap's operation categories map as
 access* → `read`, *dice* → `roll`, *mathematics* and *logic* → `compute` expressions and
 outcome conditions, *output* → outcomes. Slice 3 adds *user interaction* → `number` inputs,
 *relationships* → `linked` inputs and *flow control* → the `if` operator and `call` steps.
-*State modification* and loops are left for later slices.
+Roadmap Phase 4 adds *state modification* → outcome `effects` (see
+[Game Engine play](GAME_ENGINE_PLAY.md), decisions 7-12). Loops are left for later slices.
 
 ### 3. Rules are editable drafts with a revision, scoped to one world
 
@@ -435,6 +436,10 @@ Slice 3 adds two templates that use the new operations:
 - `d20-mount-roll`, **Horse Roll**: the character's horse (a `linked` input through "rides"),
   one of its `Characteristic`s and a modifier; the outcomes of the Unopposed Roll.
 
+Phase 4 slice 2 adds `d20-skill-check`, **Skill Roll with experience check**: a character, one of
+its `Skill`s and a modifier, the outcomes of the Unopposed Roll, and on `critical` and `success`
+the effect `{"op": "set", "property": "skill", "slot": "improvement_mark", "value": true}`.
+
 A call example (a rule built from the Unopposed Roll instead of repeating it):
 
 ```json
@@ -519,13 +524,22 @@ It may not name a `call` step itself: its value is an outcome key, tested with `
 
 ### Outcomes
 
-An ordered list of 1–20 entries `{key, label, when?}`. `key` follows the input key pattern and
-is unique. `when` is a condition. The **last** outcome must have no `when` (the default), and
-only the last. So every run ends in exactly one outcome.
+An ordered list of 1–20 entries `{key, label, when?, effects?}`. `key` follows the input key
+pattern and is unique. `when` is a condition. The **last** outcome must have no `when` (the
+default), and only the last. So every run ends in exactly one outcome.
+
+`effects` (Phase 4, [Game Engine play](GAME_ENGINE_PLAY.md) decision 7) is a list of at most 10
+`{"op": "set", "property": <property input key>, "slot"?: <value slot, default current_value>,
+"value": <number or condition expression>}` applied when the outcome matches. A property and slot
+appear at most once per outcome. Validation paths are `outcomes[i].effects[j].<field>`. Before a
+run rolls anything, each effect's slot must exist on the chosen property and hold an `integer`,
+`number` or `boolean` (422 otherwise). The run records the evaluated values in the execution's
+`effects`; sandbox runs mark them `simulated` and never write them.
 
 ### Limits
 
-At most 10 inputs, 50 steps, 20 outcomes, and 32,000 characters of serialized document.
+At most 10 inputs, 50 steps, 20 outcomes, 10 effects per outcome, and 32,000 characters of
+serialized document.
 Calls nest at most 4 levels; one run executes at most 1,000 steps across all calls.
 Validation errors return 422 with `detail.errors[] = {path, message}`, where `path` is a JSON
 path such as `steps[1].sides`.
@@ -673,6 +687,11 @@ these shapes to the record:
 - `values_read`, `dice` and `variables` include the callee's entries with ids prefixed by the
   call step (`"mine.roll"`); `variables["mine"]` is the callee's outcome key. Fixed dice for
   a callee's roll step use the prefixed id: `"dice": {"mine.roll": [3]}`.
+
+Phase 4 slice 2 adds `effects` to every record (`[]` when the rule has none): the matched
+outcomes' effects with the value each would set and `"status": "simulated"` (a value that does
+not fit its slot is `failed` with a `message`). The shape is the live one, see
+[Game Engine play](GAME_ENGINE_PLAY.md#live-run); a sandbox run never writes to the sheet.
 
 Log list items
 have the same shape. The stored `rule_document` snapshot is kept for audit
@@ -832,11 +851,11 @@ Step 3 (this roadmap phase) is complete with slice 5.
 Roadmap Phase 4 has its own page, [Game Engine play](GAME_ENGINE_PLAY.md). Its first slice adds
 player rolls from the sheet: only rules of the world's active version, `mode: "live"`, never
 fixed dice, "rolls for this character" from the log, and three nullable log columns
-(`world_id`, `version_id`, `definition_id`). Still to come: write-back (experience
-checks, wounds) through the Knowledge Graph API with `expected_revision`, logged as applied
-effects; multi-step procedures that pause for player input, with `table_id`/`session_id` set;
-loops and state changes (the roadmap's remaining *flow control* and *state modification*
-operations).
+(`world_id`, `version_id`, `definition_id`). Its second slice adds write-back: outcome
+`effects` written through the Knowledge Graph API with the roller's token and the revision the
+run read, idempotency keys, and each effect's status in the record. Still to come: multi-step
+procedures that pause for player input, with `table_id`/`session_id` set; loops, and state
+changes beyond setting value slots (creating objects, changing links).
 
 ## Open questions for review
 

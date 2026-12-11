@@ -84,6 +84,9 @@ class LiveRunCreate(RunInputsCreate):
     """A roll in play (GAME_ENGINE_PLAY.md). There is no `dice` field: live dice are never fixed."""
     # The world's active version the caller saw; 409 when another version is active now.
     version_id: str = Field(min_length=1, max_length=36)
+    # Optional client key (a new UUID per click): the same user repeating it for the same rule gets
+    # the stored record back without a new roll or new writes (GAME_ENGINE_PLAY.md, decision 11).
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class SandboxRunCreate(RunInputsCreate):
@@ -181,9 +184,18 @@ class ExecutionRead(Strict):
     variables: dict[str, Any]
     outcome: dict[str, Any]
     trace: list[dict[str, Any]]
+    # Write-back: what the run changed or tried to change, with each effect's status (applied,
+    # unchanged, conflict, failed, simulated, pending). `[]` for runs without effects.
+    effects: list[dict[str, Any]] = []
+    idempotency_key: str | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    @field_validator("effects", mode="before")
+    @classmethod
+    def no_effects(cls, value: Any) -> Any:
+        return [] if value is None else value
 
 
 class ExecutionPage(Strict):
@@ -286,6 +298,11 @@ class PlayableRule(Strict):
     sheet_inputs: list[PlayableInput]
     # The rule's declared `shreck-rule/1` inputs, as published: what a roll must collect.
     rule_inputs: list[dict[str, Any]]
+    # Object and linked input keys whose objects the rule's effects can write to (calls included).
+    writes: list[str]
+    # The object's `can_roll`, and false when the rule writes to the object and the caller may
+    # not edit it (decision 9).
+    can_roll: bool
     warnings: list[RuleWarning]
 
 

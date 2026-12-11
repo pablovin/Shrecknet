@@ -1490,5 +1490,5 @@ def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_va
                      ("rival", 8, {"p-sword": {"improvement_mark": True}})]
     assert [(e["status"], e.get("object_revision")) for e in execution.effects] == [
         ("unchanged", None), ("applied", 4), ("conflict", None), ("failed", None)]
-    assert execution.effects[2]["message"] == "rival changed after the roll read it: nothing was written"
+    assert execution.effects[2]["message"] == "Rival changed after the roll read it: nothing was written"
 

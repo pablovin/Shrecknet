@@ -1124,7 +1124,7 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
     assert body["version"]["id"] == version_id and body["object"]["alias"] == "Sir Percival"
     # The horse roll reads a property of the linked horse, not of the sheet's object.
     assert body["rules"] == [{"definition_id": definitions["Unopposed Roll"], "name": "Unopposed Roll",
-                              "description": "d20", "warnings": [], "inputs": [{
+                              "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"], "sheet_inputs": [{
                                   "key": "characteristic", "label": "Characteristic",
                                   "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
     # Someone else's sheet: visible, not rollable.
@@ -1134,7 +1134,7 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
     assert client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()["can_roll"] is True
     # The template accepts any entity type: the horse's own SIZ rolls from its sheet.
     horse = client.get(f"{PLAY}/objects/obj-horse/playable-rules", headers=headers).json()["rules"]
-    assert [(r["name"], r["inputs"][0]["property_ids"]) for r in horse] == [("Unopposed Roll", [ids["horse SIZ"]])]
+    assert [(r["name"], r["sheet_inputs"][0]["property_ids"]) for r in horse] == [("Unopposed Roll", [ids["horse SIZ"]])]
     assert client.get(f"{PLAY}/objects/nobody/playable-rules", headers=headers).status_code == 404
 
 
@@ -1196,7 +1196,7 @@ def test_live_calls_resolve_inside_the_same_version(world):
     version_id, definitions = _publish(client, headers, caller)  # the callee is not in this version
     _as("player", "3")
     playable = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers).json()["rules"]
-    assert [(r["name"], [i["key"] for i in r["inputs"]]) for r in playable] == [("Contest", ["knight_trait"])]
+    assert [(r["name"], [i["key"] for i in r["sheet_inputs"]]) for r in playable] == [("Contest", ["knight_trait"])]
     assert playable[0]["warnings"][0]["path"] == "steps[0].rule"
     missing = client.post(f"{PLAY}/rules/{definitions['Contest']}/runs", headers=headers,
                           json={"inputs": inputs, "version_id": version_id})

@@ -64,7 +64,8 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
         inputs = engine.sheet_inputs(entry["document"], blueprint, obj)
         if inputs:
             found.append({"definition_id": entry["definition_id"], "name": entry["name"],
-                          "description": entry["description"], "inputs": inputs,
+                          "description": entry["description"], "sheet_inputs": inputs,
+                          "rule_inputs": entry["document"]["inputs"],
                           "warnings": engine.document_warnings(entry["document"], blueprint)
                           + engine.call_warnings(entry["document"], published)})
     found.sort(key=lambda rule: rule["name"].casefold())

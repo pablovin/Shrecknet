@@ -282,7 +282,10 @@ class PlayableRule(Strict):
     definition_id: str
     name: str
     description: str
-    inputs: list[PlayableInput]
+    # Where the sheet starts the rule (property inputs of the primary object input).
+    sheet_inputs: list[PlayableInput]
+    # The rule's declared `shreck-rule/1` inputs, as published: what a roll must collect.
+    rule_inputs: list[dict[str, Any]]
     warnings: list[RuleWarning]
 
 

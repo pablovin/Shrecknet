@@ -7,16 +7,23 @@ Documentation/Architecture/GAME_ENGINE_PLAY.md.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
 from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
+from app.integrations import knowledge_graph
 from app.integrations.worlds import WorldScope, resolve_world
 from app.schemas.game_rules import ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, LiveRunCreate, \
     PlayableRulesRead
 from app.services import game_play as service
+
+def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
+                    values: dict[str, dict]) -> knowledge_graph.KnowledgeGraphObject:
+    # Looked up at call time so tests can replace the integration.
+    return knowledge_graph.write_values(ontology_id, object_id, token, expected_revision, values)
+
 
 router = APIRouter(prefix="/api/v1/game-engine/worlds/{world_id}", tags=["ShreckWorld game engine play"])
 
@@ -38,11 +45,16 @@ def input_options(definition_id: str, payload: InputOptionsCreate, world: WorldS
     return service.live_input_options(session, world, definition_id, payload.inputs, token, read_kg_object)
 
 
-@router.post("/rules/{definition_id}/runs", response_model=ExecutionRead, status_code=status.HTTP_201_CREATED)
-def live_run(definition_id: str, payload: LiveRunCreate, world: WorldScope = Depends(member_world),
+@router.post("/rules/{definition_id}/runs", response_model=ExecutionRead, status_code=status.HTTP_201_CREATED,
+             responses={200: {"description": "The stored record of an earlier request with the same idempotency_key"}})
+def live_run(definition_id: str, payload: LiveRunCreate, response: Response, world: WorldScope = Depends(member_world),
              token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(get_current_user),
              session: Session = Depends(get_db)):
-    return service.live_run(session, world, definition_id, payload, principal, token, read_kg_object)
+    execution, created = service.live_run(session, world, definition_id, payload, principal, token, read_kg_object,
+                                          write_object=write_kg_values)
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return execution
 
 
 @router.get("/objects/{object_id}/executions", response_model=ExecutionPage)

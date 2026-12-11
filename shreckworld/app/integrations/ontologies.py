@@ -12,11 +12,14 @@ from app.schemas.ontology_sources import OntologyIdentity
 from pydantic import ValidationError
 
 
-def shrecknet_read(path: str, token: str) -> object:
+def shrecknet_url(path: str) -> str:
     # JWKS already defines the trusted Shrecknet origin and optional API prefix.
-    base = get_settings().shrecknet_jwks_url.rsplit("/auth/", 1)[0]
+    return get_settings().shrecknet_jwks_url.rsplit("/auth/", 1)[0] + path
+
+
+def shrecknet_read(path: str, token: str) -> object:
     try:
-        with urlopen(Request(base + path, headers={"Authorization": f"Bearer {token}"}), timeout=5) as response:
+        with urlopen(Request(shrecknet_url(path), headers={"Authorization": f"Bearer {token}"}), timeout=5) as response:
             return json.loads(response.read())
     except HTTPError as exc:
         code = exc.code if exc.code in {401, 403, 404} else 503

@@ -308,7 +308,7 @@ def _skill_blueprint() -> engine.Blueprint:
 
 def test_new_templates_are_valid():
     keys = [t["key"] for t in engine.TEMPLATES]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll"]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check"]
     for template in engine.TEMPLATES:
         engine.validate_document(template["document"])
 
@@ -594,6 +594,117 @@ def test_run_step_budget():
 
 # ------------------------------------------------------------------------------ API
 
+# ------------------------------------------------------------------------------ write-back (Phase 4 slice 2)
+
+SKILL_CHECK = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-skill-check")
+MARK = {"improvement_mark": {"type": "boolean", "required": False}}
+
+
+def _check_blueprint(**sword) -> engine.Blueprint:
+    data = {"entities": list(blueprint().entities.values()),
+            "properties": [*blueprint().properties.values(),
+                           {"id": "p-sword", "entity_id": CHARACTER, "name": "Sword", "semantic_type": "Skill",
+                            "data_type": "integer", "value_schema": MARK, **sword}],
+            "relationships": list(blueprint().relationships.values())}
+    return engine.Blueprint(data)
+
+
+def _check_run(rolls, document=SKILL_CHECK, bp=None, **values):
+    obj = knight(**{"p-sword": {"current_value": 15, "improvement_mark": False}, **values})
+    return engine.run(document, bp or _check_blueprint(), {"character": obj}, {"skill": "p-sword"}, dice(*rolls))
+
+
+@pytest.mark.parametrize(("roll", "outcome", "marked"), [
+    (15, "critical", True), (7, "success", True), (16, "failure", False), (20, "fumble", False)])
+def test_skill_check_template_marks_the_experience_check_on_success(roll, outcome, marked):
+    record = _check_run([roll])
+    assert record["outcome"]["key"] == outcome
+    expected = [{"outcome": outcome, "input": "skill", "object_id": "obj-percival", "object_alias": "Sir Percival",
+                 "property_id": "p-sword", "name": "Sword", "slot": "improvement_mark", "previous": False,
+                 "value": True, "status": "pending"}]
+    assert record["effects"] == (expected if marked else [])
+
+
+def test_effect_values_are_absolute_and_must_fit_their_slot():
+    damage = copy.deepcopy(TEMPLATE)
+    damage["inputs"].append({"key": "damage", "kind": "number", "label": "Damage", "default": 3})
+    damage["outcomes"][-1]["effects"] = [{"op": "set", "property": "characteristic",
+                                          "value": {"sub": [{"var": "target"}, {"var": "damage"}]}}]
+    record = engine.run(damage, engine.Blueprint({**_props(STR, data_type="integer")}), {"character": knight()},
+                        {"characteristic": STR}, dice(15), numbers={"damage": 4})
+    assert [(e["slot"], e["previous"], e["value"], e["status"]) for e in record["effects"]] == [
+        ("current_value", 12, 8, "pending")]
+    # A condition can't go into a number slot; the roll stands and only that effect fails.
+    damage["outcomes"][-1]["effects"][0]["value"] = True
+    record = engine.run(damage, engine.Blueprint({**_props(STR, data_type="integer")}), {"character": knight()},
+                        {"characteristic": STR}, dice(15))
+    assert record["effects"][0]["status"] == "failed" and record["effects"][0]["message"] == "STR (current_value) needs a number"
+    damage["outcomes"][-1]["effects"][0]["value"] = {"div": [{"var": "target"}, 5]}
+    record = engine.run(damage, engine.Blueprint({**_props(STR, data_type="integer")}), {"character": knight()},
+                        {"characteristic": STR}, dice(15))
+    assert record["effects"][0]["message"] == "STR (current_value) needs a whole number"
+
+
+def _props(pid, **changes) -> dict:
+    data = {"entities": list(blueprint().entities.values()),
+            "properties": [{**p, **changes} if p["id"] == pid else p for p in blueprint().properties.values()],
+            "relationships": list(blueprint().relationships.values())}
+    return data
+
+
+@pytest.mark.parametrize(("sword", "message"), [
+    ({"value_schema": {}}, "Sword has no value slot 'improvement_mark' (set by the outcome 'critical')"),
+    ({"value_schema": {"improvement_mark": {"type": "text"}}},
+     "A rule can't set Sword (improvement_mark): it holds text values, not numbers or true/false"),
+])
+def test_effect_slots_are_checked_before_rolling(sword, message):
+    rolled = []
+
+    def die(sides):
+        rolled.append(sides)
+        return 1
+
+    with pytest.raises(engine.RuleRunError, match=message.replace("(", r"\(").replace(")", r"\)")):
+        engine.run(SKILL_CHECK, _check_blueprint(**sword), {"character": knight()}, {"skill": "p-sword"}, die)
+    assert rolled == []
+
+
+def test_effect_validation():
+    document = copy.deepcopy(SKILL_CHECK)
+    document["outcomes"][0]["effects"] = [
+        {"op": "add", "property": "character", "slot": "Bad Slot", "value": {"var": "nope"}, "extra": 1},
+        {"op": "set", "property": "skill", "value": True},
+        {"op": "set", "property": "skill", "slot": "current_value", "value": 1},
+    ]
+    document["outcomes"][1]["effects"] = "mark"
+    errors = _errors(document)
+    assert errors["outcomes[0].effects[0].extra"] == "Unknown field"
+    assert errors["outcomes[0].effects[0].op"] == "Must be 'set'"
+    assert errors["outcomes[0].effects[0].property"] == "Must name a property input"
+    assert errors["outcomes[0].effects[0].slot"] == "Must match ^[a-z][a-z0-9_]{0,59}$"
+    assert errors["outcomes[0].effects[0].value.var"] == "Must name a number input or a step declared earlier"
+    assert errors["outcomes[0].effects[2]"] == "skill.current_value is already set by this outcome"
+    assert errors["outcomes[1].effects"] == "Must be a list of at most 10 effects"
+
+
+def test_called_rules_effects_apply_with_the_callers_objects():
+    callee = {"id": "rule-check", "name": "Skill check", "revision": 2, "digest": engine.digest(SKILL_CHECK),
+              "document": SKILL_CHECK}
+    caller = {"format": "shreck-rule/1",
+              "inputs": [{"key": "knight", "kind": "object", "label": "Knight"},
+                         {"key": "rival", "kind": "object", "label": "Rival"},
+                         {"key": "weapon", "kind": "property", "label": "Weapon", "object": "knight", "semantic_type": "Skill"}],
+              "steps": [{"id": "mine", "op": "call", "rule": "rule-check", "inputs": {"character": "knight", "skill": "weapon"}}],
+              "outcomes": [{"key": "done", "label": "Done"}]}
+    engine.validate_document(caller, loader(callee))
+    assert engine.effect_targets(caller, loader(callee)) == ["knight"]
+    assert engine.effect_targets(SKILL_CHECK, loader()) == ["character"]
+    assert engine.effect_targets(TEMPLATE, loader()) == []
+    record = engine.run(caller, _check_blueprint(), {"knight": knight(), "rival": knight()}, {"weapon": "p-sword"},
+                        dice(3), rules={"rule-check": callee})
+    assert [(e["outcome"], e["input"], e["value"]) for e in record["effects"]] == [("mine.success", "mine.skill", True)]
+
+
 def _seed_blueprint(ontology_id=7) -> dict[str, str]:
     from app.db.session import session_factory
     from app.services import ontology_studio as studio
@@ -622,29 +733,47 @@ def _seed_blueprint(ontology_id=7) -> dict[str, str]:
         g = studio.create_relationship(db, ontology_id, {"source_id": knight_id, "target_id": ids["horse"],
                                                          "name": "rides", "inverse_name": "ridden by"}, revision + 2, "1")
         ids["rides"] = g["relationships"][0]["id"]
+        g = studio.create_property(db, ontology_id, character, {
+            "name": "Sword", "data_type": "integer", "semantic_type": "Skill",
+            "value_schema": {**value_schema, "improvement_mark": {"type": "boolean", "required": False}}},
+            revision + 3, "1")
+        ids["Sword"] = next(p["id"] for p in g["properties"] if p["name"] == "Sword")
         db.commit()
     return ids
 
 
 @pytest.fixture
-def world(api, monkeypatch):  # noqa: F811
-    client, headers, _ = api
-    ids = _seed_blueprint()
-    objects = {"obj-percival": {
+def seeded(api):  # noqa: F811
+    return _seed_blueprint()
+
+
+@pytest.fixture
+def kg_objects(seeded) -> dict[str, dict]:
+    """The fake Knowledge Graph objects `world` serves (tests may change them)."""
+    ids = seeded
+    return {"obj-percival": {
         "id": "obj-percival", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
-        "alias": "Sir Percival", "values": {ids["STR"]: {"current_value": 12}, ids["DEX"]: {"current_value": 10}},
+        "alias": "Sir Percival", "values": {ids["STR"]: {"current_value": 12}, ids["DEX"]: {"current_value": 10},
+                                            ids["Sword"]: {"current_value": 15, "improvement_mark": False}},
         "revision": 4, "can_edit": True,
         "links": [{"id": "link-1", "relationship_id": ids["rides"], "direction": "outgoing",
                    "object_id": "obj-horse", "object_alias": "Bucephalus", "object_entity_id": ids["horse"]}]},
         "obj-gawain": {
         "id": "obj-gawain", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
-        "alias": "Sir Gawain", "values": {ids["STR"]: {"current_value": 15}, ids["DEX"]: {"current_value": 11}},
+        "alias": "Sir Gawain", "values": {ids["STR"]: {"current_value": 15}, ids["DEX"]: {"current_value": 11},
+                                          ids["Sword"]: {"current_value": 14}},
         "revision": 2, "can_edit": False, "links": []},  # someone else's sheet (live play)
         "obj-horse": {
         "id": "obj-horse", "ontology_id": 7, "entity_id": ids["horse"], "entity_name": "Horse",
         "alias": "Bucephalus", "values": {ids["horse SIZ"]: {"current_value": 18}}, "revision": 1, "can_edit": True,
         "links": [{"id": "link-1", "relationship_id": ids["rides"], "direction": "incoming",
                    "object_id": "obj-percival", "object_alias": "Sir Percival", "object_entity_id": ids["knight"]}]}}
+
+
+@pytest.fixture
+def world(api, monkeypatch, seeded, kg_objects):  # noqa: F811
+    client, headers, _ = api
+    ids, objects = seeded, kg_objects
 
     def read(path, _token):
         if path == "/contracts/worlds/world-7":
@@ -1076,10 +1205,10 @@ def test_rules_call_rules_without_cycles(world):
     assert client.delete(f"{BASE}/rules/{callee['id']}", headers=headers).status_code == 204
 
 
-def test_templates_endpoint_lists_the_slice_3_templates(world):
+def test_templates_endpoint_lists_the_templates(world):
     client, headers, _, _ = world
     keys = [t["key"] for t in client.get("/api/v1/game-engine/rule-templates", headers=headers).json()]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll"]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check"]
 
 
 # ------------------------------------------------------------------------------ API, live play (Phase 4)
@@ -1124,7 +1253,8 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
     assert body["version"]["id"] == version_id and body["object"]["alias"] == "Sir Percival"
     # The horse roll reads a property of the linked horse, not of the sheet's object.
     assert body["rules"] == [{"definition_id": definitions["Unopposed Roll"], "name": "Unopposed Roll",
-                              "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"], "sheet_inputs": [{
+                              "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"],
+                              "writes": [], "can_roll": True, "sheet_inputs": [{
                                   "key": "characteristic", "label": "Characteristic",
                                   "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
     # Someone else's sheet: visible, not rollable.
@@ -1213,3 +1343,118 @@ def test_live_calls_resolve_inside_the_same_version(world):
     record = run.json()
     assert record["outcome"]["key"] == "win" and record["trace"][0]["rule_id"] == callee["id"]
     assert record["trace"][0]["rule_revision"] == 1
+
+
+# ------------------------------------------------------------------------------ API, write-back (Phase 4 slice 2)
+
+@pytest.fixture
+def kg_writes(monkeypatch, kg_objects):
+    """A fake Knowledge Graph write: checks the revision like Shrecknet, stores, bumps the revision.
+
+    `failures` holds errors to raise on the next writes instead.
+    """
+    from app.integrations.knowledge_graph import KnowledgeGraphObject
+    calls: list[tuple[str, int, dict]] = []
+    failures: list[Exception] = []
+
+    def write(ontology_id, object_id, _token, expected_revision, values):
+        assert ontology_id == 7
+        calls.append((object_id, expected_revision, copy.deepcopy(values)))
+        if failures:
+            raise failures.pop(0)
+        obj = kg_objects[object_id]
+        if obj["revision"] != expected_revision:
+            from app.integrations.knowledge_graph import ObjectWriteError
+            raise ObjectWriteError("Object revision conflict; reload before editing", conflict=True)
+        obj["values"] = {**obj["values"], **values}
+        obj["revision"] += 1
+        return KnowledgeGraphObject.model_validate(obj)
+
+    monkeypatch.setattr("app.integrations.knowledge_graph.write_values", write)
+    return calls, failures
+
+
+def test_live_rolls_write_their_effects_once_through_the_knowledge_graph(world, kg_objects, kg_writes):
+    from app.integrations.knowledge_graph import ObjectWriteError
+    client, headers, ids, rolls = world
+    calls, failures = kg_writes
+    check = _create(client, headers, "Skill check", SKILL_CHECK)
+    unopposed = _create(client, headers)
+
+    # The sandbox shows what a roll would write and never writes.
+    rolls.append(3)
+    sandbox = client.post(f"{BASE}/rules/{check['id']}/sandbox-runs", headers=headers,
+                          json={"inputs": {"character": "obj-percival", "skill": ids["Sword"]}})
+    assert sandbox.status_code == 201, sandbox.text
+    assert [(e["status"], e["value"]) for e in sandbox.json()["effects"]] == [("simulated", True)] and calls == []
+
+    version_id, definitions = _publish(client, headers, check, unopposed)
+    _as("player", "3")
+    playable = {r["name"]: r for r in client.get(f"{PLAY}/objects/obj-percival/playable-rules",
+                                                 headers=headers).json()["rules"]}
+    assert (playable["Skill check"]["writes"], playable["Skill check"]["can_roll"]) == (["character"], True)
+    assert (playable["Unopposed Roll"]["writes"], playable["Unopposed Roll"]["can_roll"]) == ([], True)
+    url = f"{PLAY}/rules/{definitions['Skill check']}/runs"
+    body = {"inputs": {"character": "obj-percival", "skill": ids["Sword"]}, "version_id": version_id,
+            "idempotency_key": "click-1"}
+
+    rolls.append(7)
+    run = client.post(url, headers=headers, json=body)
+    assert run.status_code == 201, run.text
+    record = run.json()
+    assert record["outcome"]["key"] == "success" and record["idempotency_key"] == "click-1"
+    assert record["effects"] == [{
+        "outcome": "success", "input": "skill", "object_id": "obj-percival", "object_alias": "Sir Percival",
+        "property_id": ids["Sword"], "name": "Sword", "slot": "improvement_mark", "previous": False, "value": True,
+        "status": "applied", "object_revision": 5}]
+    # One write at the revision the run read; the rest of the entry is kept.
+    assert calls == [("obj-percival", 4, {ids["Sword"]: {"current_value": 15, "improvement_mark": True}})]
+
+    # The same request again: the stored record, no new roll, no new write.
+    again = client.post(url, headers=headers, json=body)
+    assert again.status_code == 200 and again.json()["id"] == record["id"] and len(calls) == 1
+    reused = client.post(f"{PLAY}/rules/{definitions['Unopposed Roll']}/runs", headers=headers,
+                         json={"inputs": {"character": "obj-percival", "characteristic": ids["STR"]},
+                               "version_id": version_id, "idempotency_key": "click-1"})
+    assert reused.status_code == 409
+
+    # Already marked: unchanged, nothing written.
+    rolls.append(2)
+    unchanged = client.post(url, headers=headers, json={**body, "idempotency_key": "click-2"}).json()
+    assert unchanged["effects"][0]["status"] == "unchanged" and len(calls) == 1
+
+    # A sheet saved during the roll: the roll stands, nothing is written.
+    kg_objects["obj-percival"]["values"][ids["Sword"]]["improvement_mark"] = False
+    failures.append(ObjectWriteError("Object revision conflict; reload before editing", conflict=True))
+    rolls.append(1)
+    conflict = client.post(url, headers=headers, json={**body, "idempotency_key": "click-3"})
+    assert conflict.status_code == 201
+    effect = conflict.json()["effects"][0]
+    assert effect["status"] == "conflict" and effect["message"] == (
+        "Sir Percival changed after the roll read it: nothing was written")
+    failures.append(ObjectWriteError("Invalid object values: Expected a boolean value"))
+    rolls.append(1)
+    failed = client.post(url, headers=headers, json={**body, "idempotency_key": "click-4"}).json()["effects"][0]
+    assert (failed["status"], failed["message"]) == ("failed", "Invalid object values: Expected a boolean value")
+    assert kg_objects["obj-percival"]["values"][ids["Sword"]]["improvement_mark"] is False
+
+    # A failure (fumble) has no effects; every roll is in the sheet's log with its effects.
+    rolls.append(20)
+    assert client.post(url, headers=headers, json={**body, "idempotency_key": "click-5"}).json()["effects"] == []
+    log = client.get(f"{PLAY}/objects/obj-percival/executions", headers=headers).json()["items"]
+    assert [[e["status"] for e in item["effects"]] for item in log] == [
+        [], ["failed"], ["conflict"], ["unchanged"], ["applied"]]
+    assert rolls == []
+
+    # A rule that writes can't be rolled on a sheet the caller may not edit, even by a Game Master.
+    _as("gm", "2")
+    gawain = client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()
+    assert gawain["can_roll"] is True
+    assert {r["name"]: r["can_roll"] for r in gawain["rules"]} == {"Skill check": False, "Unopposed Roll": True}
+    denied = client.post(url, headers=headers, json={"inputs": {"character": "obj-gawain", "skill": ids["Sword"]},
+                                                     "version_id": version_id})
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == ("This rule can change the sheet of Sir Gawain: only its owner or an "
+                                       "administrator can roll it")
+    assert len(client.get(f"{PLAY}/objects/obj-gawain/executions", headers=headers).json()["items"]) == 0
+

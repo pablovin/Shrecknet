@@ -2,7 +2,9 @@
 the published `resolution` envelope, and execution (with optional fixed sandbox dice).
 
 Inputs are objects, properties chosen by semantic type, numbers entered at run time and objects
-linked through a Knowledge Graph relationship; steps read, roll, compute or call another rule.
+linked through a Knowledge Graph relationship; steps read, roll, compute or call another rule;
+outcomes may carry `effects` that set value slots of the chosen properties (write-back, applied
+by the caller: Documentation/Architecture/GAME_ENGINE_PLAY.md, decisions 7-12).
 
 No database, HTTP or randomness of its own: callers pass the blueprint, the Knowledge Graph
 objects, the called rules and a dice function. The contract is documented in
@@ -23,6 +25,11 @@ MAX_INPUTS, MAX_STEPS, MAX_OUTCOMES = 10, 50, 20
 MAX_DICE, MIN_SIDES, MAX_SIDES = 100, 2, 1000
 MAX_EXPRESSION_DEPTH, MAX_OPERANDS = 12, 20
 MAX_CALL_DEPTH, MAX_RUN_STEPS = 4, 1000
+MAX_EFFECTS = 10
+CURRENT_VALUE = "current_value"
+# Value slot types an effect can set (the property's `data_type` for `current_value`, else the
+# slot's `value_schema` type).
+SETTABLE_TYPES = {"integer", "number", "boolean"}
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLOT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -213,6 +220,34 @@ class _Validator:
             self.error(f"{path}.max", "Must not be less than min")
         elif "default" in bounds and not bounds.get("min", -math.inf) <= bounds["default"] <= bounds.get("max", math.inf):
             self.error(f"{path}.default", "Must lie between min and max")
+
+    def effects(self, path: str, effects: Any, input_kinds: Mapping[str, str],
+                variables: Mapping[str, str | None]) -> None:
+        """An outcome's `effects`: `{"op": "set", "property", "slot"?, "value"}` entries."""
+        if not isinstance(effects, list) or len(effects) > MAX_EFFECTS:
+            self.error(path, f"Must be a list of at most {MAX_EFFECTS} effects")
+            return
+        targets: set[tuple[str, str]] = set()
+        for j, effect in enumerate(effects):
+            where = f"{path}[{j}]"
+            if not isinstance(effect, dict):
+                self.error(where, "Must be an object")
+                continue
+            self.keys(where, effect, {"op", "property", "slot", "value"}, {"op", "property", "value"})
+            if "op" in effect and effect["op"] != "set":
+                self.error(f"{where}.op", "Must be 'set'")
+            prop = effect.get("property")
+            if "property" in effect and input_kinds.get(prop) != "property":
+                self.error(f"{where}.property", "Must name a property input")
+            slot = effect.get("slot", CURRENT_VALUE)
+            if not isinstance(slot, str) or not SLOT_PATTERN.match(slot):
+                self.error(f"{where}.slot", "Must match ^[a-z][a-z0-9_]{0,59}$")
+            elif isinstance(prop, str):
+                if (prop, slot) in targets:
+                    self.error(where, f"{prop}.{slot} is already set by this outcome")
+                targets.add((prop, slot))
+            if "value" in effect:
+                self.expression(f"{where}.value", effect["value"], variables)  # a number or a condition
 
     def entity_ids(self, path: str, item: Mapping[str, Any]) -> None:
         ids = item.get("entity_ids")
@@ -480,7 +515,7 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
             v.error(path, "Must be an object")
             continue
         last = i == len(outcomes) - 1
-        v.keys(path, outcome, {"key", "label", "when"}, {"key", "label"})
+        v.keys(path, outcome, {"key", "label", "when", "effects"}, {"key", "label"})
         key = outcome.get("key")
         if not isinstance(key, str) or not KEY_PATTERN.match(key):
             v.error(f"{path}.key", "Must match ^[a-z][a-z0-9_]{0,39}$")
@@ -498,6 +533,8 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
             kind = v.expression(f"{path}.when", outcome["when"], variables)
             if kind is not None and kind != BOOLEAN:
                 v.error(f"{path}.when", "Must be a condition (true/false)")
+        if "effects" in outcome:
+            v.effects(f"{path}.effects", outcome["effects"], input_kinds, variables)
     return variables
 
 
@@ -719,6 +756,37 @@ def call_warnings(document: Mapping[str, Any], available: set[str]) -> list[dict
             for i, step in call_steps(document) if step["rule"] not in available]
 
 
+def outcome_effects(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every effect of a document's outcomes (called rules not included)."""
+    return [effect for outcome in document.get("outcomes") or [] if isinstance(outcome, Mapping)
+            for effect in outcome.get("effects") or [] if isinstance(effect, Mapping)]
+
+
+def effect_targets(document: Mapping[str, Any], load_rule: RuleLoader, depth: int = 0) -> list[str]:
+    """Object and linked input keys whose objects the rule can write to, whatever the outcome.
+
+    Includes effects of called rules, mapped through the call's bindings to this rule's inputs
+    (decision 9 of GAME_ENGINE_PLAY.md). Callees that can't be loaded are skipped: such a rule
+    is refused when it runs. Keys come in input order.
+    """
+    inputs = {item.get("key"): item for item in document.get("inputs") or [] if isinstance(item, Mapping)}
+    found: set[str] = set()
+    for effect in outcome_effects(document):
+        item = inputs.get(effect.get("property"))
+        if item is not None and isinstance(item.get("object"), str):
+            found.add(item["object"])
+    if depth < MAX_CALL_DEPTH:
+        for _, step in call_steps(document):
+            callee = load_rule(step["rule"])
+            bindings = step.get("inputs") if isinstance(step.get("inputs"), Mapping) else {}
+            if callee is None:
+                continue
+            for key in effect_targets(callee.get("document") or {}, load_rule, depth + 1):
+                if isinstance(bindings.get(key), str):
+                    found.add(bindings[key])
+    return [key for key in inputs if key in found]
+
+
 # ---------------------------------------------------------------------------------- publication
 
 RESOLUTION_KEYS = {"name", "description", "source", "document"}
@@ -851,6 +919,29 @@ def _safe_evaluate(expr: Any, variables: Mapping[str, Any], where: str) -> Any:
     return value
 
 
+_MISSING = object()
+
+
+def _slot_type(prop: Mapping[str, Any], slot: str) -> Any:
+    """The type of a property's value slot, or `_MISSING` when the property has no such slot."""
+    if slot == CURRENT_VALUE:
+        return prop.get("data_type")
+    spec = prop.get("value_schema")
+    item = spec.get(slot) if isinstance(spec, Mapping) else None
+    return item.get("type") if isinstance(item, Mapping) else _MISSING
+
+
+def _slot_fit(kind: Any, value: Any) -> str | None:
+    """Why `value` can't be stored in a slot of type `kind` (None when it fits)."""
+    if kind == "boolean":
+        return None if isinstance(value, bool) else "needs true or false"
+    if not _is_number(value):
+        return "needs a number"
+    if kind == "integer" and not _is_whole(value):
+        return "needs a whole number"
+    return None
+
+
 def _number_value(item: Mapping[str, Any], numbers: Mapping[str, Any]) -> int | float:
     label = item["label"]
     if item["key"] in numbers:
@@ -881,6 +972,7 @@ class _Runner:
         self.blueprint, self.roll_die, self.fixed, self.rules = blueprint, roll_die, fixed, rules
         self.values_read: list[dict[str, Any]] = []
         self.dice: list[dict[str, Any]] = []
+        self.effects: list[dict[str, Any]] = []
         self.steps_run = 0
 
     def resolve(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
@@ -924,10 +1016,49 @@ class _Runner:
                              "semantic_type": prop.get("semantic_type")}
         return resolved, chosen, variables
 
+    def check_effect_slots(self, document: Mapping[str, Any], chosen: Mapping[str, dict]) -> None:
+        """Every effect of every outcome must target a settable slot of its chosen property.
+
+        Checked before anything is rolled, so a rule that can't write is refused up front.
+        """
+        for outcome in document["outcomes"]:
+            for effect in outcome.get("effects") or []:
+                prop = chosen[effect["property"]]
+                slot = effect.get("slot", CURRENT_VALUE)
+                kind = _slot_type(prop, slot)
+                if kind is _MISSING:
+                    raise RuleRunError(f"{prop['name']} has no value slot {slot!r} "
+                                       f"(set by the outcome {outcome['key']!r})")
+                if kind not in SETTABLE_TYPES or (slot == CURRENT_VALUE and prop.get("cardinality") == "many"):
+                    raise RuleRunError(f"A rule can't set {prop['name']} ({slot}): it holds "
+                                       f"{kind or 'untyped'} values, not numbers or true/false")
+
+    def apply_effects(self, outcome: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
+                      by_key: Mapping[str, Mapping[str, Any]], resolved: Mapping[str, dict],
+                      chosen: Mapping[str, dict], variables: Mapping[str, Any], prefix: str) -> None:
+        """Evaluate the matched outcome's effects into absolute values (decision 7); never writes."""
+        for effect in outcome.get("effects") or []:
+            key = effect["property"]
+            obj, prop = objects[by_key[key]["object"]], chosen[key]
+            pid, slot = resolved[key]["property_id"], effect.get("slot", CURRENT_VALUE)
+            entry = (obj.get("values") or {}).get(pid)
+            value = _safe_evaluate(effect["value"], variables, f"An effect of outcome {prefix + outcome['key']!r}")
+            record = {"outcome": prefix + outcome["key"], "input": prefix + key, "object_id": str(obj["id"]),
+                      "object_alias": obj["alias"], "property_id": pid, "name": prop["name"], "slot": slot,
+                      "previous": entry.get(slot) if isinstance(entry, Mapping) else None, "value": value,
+                      "status": "pending"}
+            problem = _slot_fit(_slot_type(prop, slot), value)
+            if problem:
+                record.update(status="failed", message=f"{prop['name']} ({slot}) {problem}")
+            elif _slot_type(prop, slot) == "integer":
+                record["value"] = int(value)
+            self.effects.append(record)
+
     def execute(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
                 properties: Mapping[str, str], numbers: Mapping[str, Any], prefix: str = "",
                 depth: int = 0) -> dict[str, Any]:
         resolved, chosen, variables = self.resolve(document, objects, properties, numbers)
+        self.check_effect_slots(document, chosen)
         by_key = {item["key"]: item for item in document["inputs"]}
         trace: list[dict[str, Any]] = []
         for step in document.get("steps", []):
@@ -969,6 +1100,7 @@ class _Runner:
                 _safe_evaluate(outcome["when"], variables, f"Outcome {prefix + outcome['key']!r}"))
             trace.append({"type": "outcome", "key": outcome["key"], "matched": matched})
             if matched:
+                self.apply_effects(outcome, objects, by_key, resolved, chosen, variables, prefix)
                 return {"inputs": resolved, "variables": variables,
                         "outcome": {"key": outcome["key"], "label": outcome["label"]}, "trace": trace}
         raise RuntimeError("Validated rule ended without an outcome")  # the default outcome always matches
@@ -1040,14 +1172,17 @@ def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str,
     `{id, name, revision, digest, document}` (validated by the caller). `roll_die(sides)` returns
     one die result from 1 to `sides`. `fixed` (sandbox only) maps roll step ids (prefixed by call
     step ids inside called rules, e.g. `mine.roll`) to the values their dice show instead.
-    Returns the execution record body (inputs, values_read, dice, variables, outcome, trace).
+    Returns the execution record body (inputs, values_read, dice, variables, outcome, trace,
+    effects). `effects` holds the matched outcomes' effects as absolute values with status
+    `pending` (or `failed` when the value does not fit its slot); nothing is written here.
     """
     fixed, rules = fixed or {}, rules or {}
     check_fixed_dice(document, fixed, rules)
     runner = _Runner(blueprint, roll_die, fixed, rules)
     result = runner.execute(document, objects, properties, numbers or {})
     return {"inputs": result["inputs"], "values_read": runner.values_read, "dice": runner.dice,
-            "variables": result["variables"], "outcome": result["outcome"], "trace": result["trace"]}
+            "variables": result["variables"], "outcome": result["outcome"], "trace": result["trace"],
+            "effects": runner.effects}
 
 
 # ---------------------------------------------------------------------------------- templates
@@ -1154,5 +1289,29 @@ TEMPLATES: list[dict[str, Any]] = [{
             {"id": "roll", "op": "roll", "count": 1, "sides": 20},
         ],
         "outcomes": _D20_OUTCOMES,
+    },
+}, {
+    "key": "d20-skill-check",
+    "name": "Skill Roll with experience check",
+    "description": "Roll 1d20 against a skill plus a modifier, with the outcomes of the Unopposed Roll. "
+                   "A success or a critical marks the skill's experience check (the 'improvement_mark' "
+                   "slot) on the sheet. Targets 1 to 19.",
+    "document": {
+        "format": RULE_FORMAT,
+        "inputs": [
+            {"key": "character", "kind": "object", "label": "Character"},
+            {"key": "skill", "kind": "property", "label": "Skill", "object": "character", "semantic_type": "Skill"},
+            _modifier("modifier", "Modifier"),
+        ],
+        "steps": [
+            {"id": "value", "op": "read", "property": "skill"},
+            {"id": "target", "op": "compute", "expr": {"add": [{"var": "value"}, {"var": "modifier"}]}},
+            {"id": "roll", "op": "roll", "count": 1, "sides": 20},
+        ],
+        "outcomes": [
+            {**outcome, "effects": [{"op": "set", "property": "skill", "slot": "improvement_mark", "value": True}]}
+            if outcome["key"] in {"critical", "success"} else outcome
+            for outcome in _D20_OUTCOMES
+        ],
     },
 }]

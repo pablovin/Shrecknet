@@ -1127,12 +1127,14 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
                               "description": "d20", "warnings": [], "inputs": [{
                                   "key": "characteristic", "label": "Characteristic",
                                   "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
-    # Someone else's sheet: visible, not rollable. A horse is no character: nothing applies.
+    # Someone else's sheet: visible, not rollable.
     other = client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()
     assert other["can_roll"] is False and [r["name"] for r in other["rules"]] == ["Unopposed Roll"]
     _as("gm", "2")
     assert client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()["can_roll"] is True
-    assert client.get(f"{PLAY}/objects/obj-horse/playable-rules", headers=headers).json()["rules"] == []
+    # The template accepts any entity type: the horse's own SIZ rolls from its sheet.
+    horse = client.get(f"{PLAY}/objects/obj-horse/playable-rules", headers=headers).json()["rules"]
+    assert [(r["name"], r["inputs"][0]["property_ids"]) for r in horse] == [("Unopposed Roll", [ids["horse SIZ"]])]
     assert client.get(f"{PLAY}/objects/nobody/playable-rules", headers=headers).status_code == 404
 
 

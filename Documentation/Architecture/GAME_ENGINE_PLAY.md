@@ -312,17 +312,20 @@ roll on a sheet they can't edit. New copy in English, Italian and Portuguese.
 
 Slice 2:
 
-- a rule that writes says so in the roll panel ("This roll can change: Character"); with unsaved
-  edits on the sheet its *Roll* stays disabled until the sheet is saved, because the roll changes
-  the saved sheet;
+- a rule whose `can_roll` is false (it writes to this sheet and the viewer may not edit it) gets
+  no dice button;
+- a rule that writes says so in the roll panel ("This roll can change the sheet of: Character.");
+  with unsaved edits on the sheet its *Roll* stays disabled until the sheet is saved, because the
+  roll changes the saved sheet;
 - each *Roll* click sends a new `idempotency_key`;
-- the outcome lists the effects with their status ("Sword: experience check → marked", "not
-  written: the sheet changed during the roll"); when an effect was applied to the open sheet, the
-  sheet reloads;
-- "Rolls for <object>" shows each roll's effects; the sandbox shows simulated effects ("would
-  set");
-- the rule flow draws an edge from a property input to the outcomes node when an outcome writes
-  to it; renaming or deleting a property input updates or reports the effects that name it.
+- the outcome lists the effects with their status ("Sir Percival · Sword (improvement_mark):
+  false → true — saved", "not saved: the sheet changed during the roll"); every sheet an effect
+  was applied to reloads on its new revision, and the panel keeps showing the outcome;
+- "Rolls for <object>" and the sandbox's history show each run's effects; the sandbox result shows
+  simulated effects ("would be saved (test run)");
+- the rule flow lists an outcome's effects on its row ("sets skill · improvement_mark = true") and
+  draws a *sets* edge from the property input; renaming a property input or a step updates the
+  effects that name it, and deleting one lists them among the fields that read it.
 
 ## Operations
 
@@ -335,8 +338,8 @@ Slice 2:
   rows) and `idempotency_key` (nullable), with a unique index on `(actor_id, idempotency_key)`
   (SQLite allows many nulls). Both are added by `create_schema` when missing.
 - Slice 2 writes to the Knowledge Graph only through Shrecknet's public object API with the
-  caller's token: no new credential, no Shrecknet change. Object revisions bumped by a roll show
-  `updated_by` = the player who rolled.
+  caller's token: no new credential, no Shrecknet change. A write made by a roll is recorded on the
+  `:KGObject` node like a sheet save by the user who rolled (`updated_by`, `updated_at`).
 - Rollback of slice 2: rules with `effects` then fail validation in older code (unknown field
   `outcomes[i].effects`) and must be edited; sheet values already written stay; records keep
   their `effects` (older code does not return them).

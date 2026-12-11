@@ -17,6 +17,11 @@ Owners:
   forwards the caller's own access token (`app/integrations/shreckworld_blueprints.py`).
   ShreckWorld verifies that token against Shrecknet JWKS and checks world
   access itself, so no service credential is involved.
+- **ShreckWorld's Game Engine** reads objects to run rules and, for rules whose outcomes have
+  effects (such as marking an experience check), writes them back through `PATCH
+  /objects/{object_id}` below with the rolling user's own token and the revision the roll read.
+  These writes follow the same validation and "owner or administrator edits" rule as a sheet
+  save; see [Game Engine play](../Architecture/GAME_ENGINE_PLAY.md), decisions 7-12.
 
 ## Graph model
 

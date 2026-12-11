@@ -45,7 +45,7 @@ def _read(session: Session, ontology_id: int, rule, principal: ShrecknetPrincipa
                              service.rule_loader(session, ontology_id))
 
 
-def _read_object(ontology_id: int, object_id: str, token: str):
+def read_kg_object(ontology_id: int, object_id: str, token: str):
     # Looked up at call time so tests can replace the integration.
     return knowledge_graph.read_object(ontology_id, object_id, token)
 
@@ -97,7 +97,7 @@ def input_options(rule_id: str, object_id: str = Query(min_length=1, max_length=
                   session: Session = Depends(get_db)):
     """Legacy form: `object_id` fills every object input."""
     rule = service.get_rule(session, ontology_id, rule_id)
-    return service.input_options_for_object(session, ontology_id, rule, object_id, token, _read_object)
+    return service.input_options_for_object(session, ontology_id, rule, object_id, token, read_kg_object)
 
 
 @router.post("/ontologies/{ontology_id}/rules/{rule_id}/input-options", response_model=InputOptionsRead)
@@ -105,7 +105,8 @@ def input_options_for(rule_id: str, payload: InputOptionsCreate, ontology_id: in
                       token: str = Depends(oauth2_scheme), session: Session = Depends(get_db)):
     """The objects chosen so far (object inputs, optionally linked inputs) -> every choice left."""
     rule = service.get_rule(session, ontology_id, rule_id)
-    return service.input_options(session, ontology_id, rule, payload.inputs, token, _read_object)
+    return service.input_options(session, ontology_id, service.runnable_document(rule), payload.inputs, token,
+                                 read_kg_object)
 
 
 @router.post("/ontologies/{ontology_id}/rules/{rule_id}/sandbox-runs", response_model=ExecutionRead,
@@ -113,7 +114,7 @@ def input_options_for(rule_id: str, payload: InputOptionsCreate, ontology_id: in
 def sandbox_run(rule_id: str, payload: SandboxRunCreate, ontology_id: int = Depends(authorized_world),
                 token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(require_rule_author),
                 session: Session = Depends(get_db)):
-    return service.sandbox_run(session, ontology_id, rule_id, payload, principal, token, _read_object)
+    return service.sandbox_run(session, ontology_id, rule_id, payload, principal, token, read_kg_object)
 
 
 @router.get("/ontologies/{ontology_id}/executions", response_model=ExecutionPage)

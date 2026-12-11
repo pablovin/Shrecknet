@@ -109,6 +109,16 @@ def create_schema() -> None:
                     "ALTER TABLE shreckworld_ontology_learn_windows "
                     "ADD COLUMN validation_diagnostics JSON NOT NULL DEFAULT '[]'"
                 ))
+        if "game_engine_executions" in inspector.get_table_names():
+            # Live play (Documentation/Architecture/GAME_ENGINE_PLAY.md): which world, version
+            # and definition supplied the rule. Null for sandbox runs and older records.
+            columns = {column["name"] for column in inspector.get_columns("game_engine_executions")}
+            for name, definition in {"world_id": "VARCHAR(64)", "version_id": "VARCHAR(36)",
+                                     "definition_id": "VARCHAR(36)"}.items():
+                if name not in columns:
+                    connection.execute(text(f"ALTER TABLE game_engine_executions ADD COLUMN {name} {definition}"))
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_game_engine_executions_world_id "
+                                    "ON game_engine_executions (world_id)"))
         if "shreckworlds" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworlds")}
             if "shrecknet_world_id" not in columns:

@@ -24,6 +24,9 @@ class KnowledgeGraphObject(BaseModel):
     alias: str
     values: dict[str, dict]
     revision: int
+    # Shrecknet's answer for the caller: the object's owner or an admin. Live play lets these
+    # users (and Game Masters) roll for the object.
+    can_edit: bool = False
     # `KGLinkRead` items: id, relationship_id, direction, object_id, object_alias, object_entity_id
     links: list[dict] = []
 

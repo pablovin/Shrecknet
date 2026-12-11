@@ -175,7 +175,7 @@ def delete_rule(session: Session, ontology_id: int, rule_id: str, principal: Shr
     session.commit()
 
 
-def _runnable_document(rule: GameRule) -> dict[str, Any]:
+def runnable_document(rule: GameRule) -> dict[str, Any]:
     try:
         engine.validate_document(rule.document)
     except engine.RuleDocumentError as exc:
@@ -183,22 +183,23 @@ def _runnable_document(rule: GameRule) -> dict[str, Any]:
     return rule.document
 
 
-def _call_tree(session: Session, ontology_id: int, rule: GameRule) -> dict[str, dict[str, Any]]:
+def call_tree(load_rule: engine.RuleLoader, root: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Every rule reachable through `call` steps, each re-checked against the rules it calls now.
 
-    A callee edited after its caller was saved may no longer accept the caller's bindings; the
-    run is refused (422) instead of running a mismatched call.
+    `root` and the loaded rules are `{id, name, revision, digest, document}`: saved rules for the
+    sandbox, the entries of one published version for live play. A callee changed after its
+    caller may no longer accept the caller's bindings; the run is refused (422) instead of
+    running a mismatched call.
     """
-    load_rule = rule_loader(session, ontology_id)
     tree: dict[str, dict[str, Any]] = {}
-    pending = [_rule_data(rule)]
+    pending = [root]
     while pending:
         current = pending.pop()
         try:
             engine.validate_document(current["document"], load_rule, current["id"])
         except engine.RuleDocumentError as exc:
             first = exc.errors[0]
-            where = "This rule" if current["id"] == rule.id else f"The called rule {current['name']!r}"
+            where = "This rule" if current["id"] == root["id"] else f"The called rule {current['name']!r}"
             raise HTTPException(422, f"{where} can't run: {first['path']}: {first['message']}") from exc
         for _, step in engine.call_steps(current["document"]):
             if step["rule"] not in tree:
@@ -207,19 +208,19 @@ def _call_tree(session: Session, ontology_id: int, rule: GameRule) -> dict[str, 
     return tree
 
 
-def _summary(obj: dict[str, Any], blueprint: engine.Blueprint) -> dict[str, Any]:
+def object_summary(obj: dict[str, Any], blueprint: engine.Blueprint) -> dict[str, Any]:
     return {"id": obj["id"], "alias": obj["alias"], "entity_id": obj["entity_id"],
             "entity_name": blueprint.entity_name(obj["entity_id"]) or obj.get("entity_name")}
 
 
-def input_options(session: Session, ontology_id: int, rule: GameRule, chosen: dict[str, str], token: str,
+def input_options(session: Session, ontology_id: int, document: dict[str, Any], chosen: dict[str, str], token: str,
                   read_object: ObjectReader) -> dict[str, Any]:
-    """Choices for every linked and property input, given the objects chosen so far.
+    """Choices for every linked and property input of a runnable document, given the objects chosen so far.
 
     `chosen` maps object input keys (and optionally linked input keys) to object ids. A linked
-    input without a valid choice takes its only option, if it has exactly one.
+    input without a valid choice takes its only option, if it has exactly one. Used by the
+    sandbox (saved rules) and live play (rules of the world's active version).
     """
-    document = _runnable_document(rule)
     kinds = {item["key"]: item["kind"] for item in document["inputs"]}
     unknown = sorted(key for key in chosen if kinds.get(key) not in engine.OBJECT_KINDS)
     if unknown:
@@ -243,32 +244,40 @@ def input_options(session: Session, ontology_id: int, rule: GameRule, chosen: di
             if selected:
                 objects[key] = read(selected)
     options = engine.input_options(document, blueprint, objects, chosen)
-    primary = next(item["key"] for item in document["inputs"] if item["kind"] == "object")
-    return {"object": _summary(objects[primary], blueprint) if primary in objects else None,
-            "objects": {key: _summary(obj, blueprint) for key, obj in objects.items()}, **options}
+    primary = primary_key(document)
+    return {"object": object_summary(objects[primary], blueprint) if primary in objects else None,
+            "objects": {key: object_summary(obj, blueprint) for key, obj in objects.items()}, **options}
 
 
 def input_options_for_object(session: Session, ontology_id: int, rule: GameRule, object_id: str, token: str,
                              read_object: ObjectReader) -> dict[str, Any]:
     """The `GET` form of input options: one object fills every object input."""
-    document = _runnable_document(rule)
+    document = runnable_document(rule)
     chosen = {item["key"]: object_id for item in document["inputs"] if item["kind"] == "object"}
-    return input_options(session, ontology_id, rule, chosen, token, read_object)
+    return input_options(session, ontology_id, document, chosen, token, read_object)
 
 
-def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: SandboxRunCreate,
-                principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
-                roll: Callable[[int], int] = roll_die) -> GameExecution:
-    rule = get_rule(session, ontology_id, rule_id)
-    if payload.expected_revision is not None and payload.expected_revision != rule.revision:
-        raise HTTPException(409, "The rule changed since you opened it. Reload and run again.")
-    document = _runnable_document(rule)
-    called = _call_tree(session, ontology_id, rule)
+def primary_key(document: dict[str, Any]) -> str:
+    """The key of the run's primary object: the first `object` input (a valid document has one)."""
+    return next(item["key"] for item in document["inputs"] if item["kind"] == "object")
+
+
+class RunInputs:
+    """A run request resolved against its document: objects read from the Knowledge Graph."""
+
+    def __init__(self, objects: dict[str, dict[str, Any]], properties: dict[str, str], numbers: dict[str, Any],
+                 primary: dict[str, Any]):
+        self.objects, self.properties, self.numbers, self.primary = objects, properties, numbers, primary
+
+
+def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str, Any], token: str,
+                    read_object: ObjectReader) -> RunInputs:
+    """Check a run's inputs against the document (422) and read its objects (with the caller's token)."""
     inputs = {item["key"]: item for item in document["inputs"]}
     optional = {key for key, item in inputs.items() if item["kind"] == "number" and "default" in item}
-    missing = sorted(set(inputs) - set(payload.inputs) - optional)
-    unknown = sorted(set(payload.inputs) - set(inputs))
-    wrong = sorted(key for key, value in payload.inputs.items() if key in inputs
+    missing = sorted(set(inputs) - set(given) - optional)
+    unknown = sorted(set(given) - set(inputs))
+    wrong = sorted(key for key, value in given.items() if key in inputs
                    and isinstance(value, str) != (inputs[key]["kind"] != "number"))
     if missing or unknown or wrong:
         parts = ([f"missing inputs: {', '.join(missing)}"] if missing else []) + \
@@ -282,33 +291,54 @@ def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: Sandb
     numbers: dict[str, Any] = {}
     for key, item in inputs.items():
         if item["kind"] in engine.OBJECT_KINDS:
-            object_id = payload.inputs[key]
+            object_id = given[key]
             if object_id not in cache:
                 cache[object_id] = read_object(ontology_id, object_id, token).model_dump()
             objects[key] = cache[object_id]
         elif item["kind"] == "number":
-            if key in payload.inputs:
-                numbers[key] = payload.inputs[key]
+            if key in given:
+                numbers[key] = given[key]
         else:
-            properties[key] = payload.inputs[key]
-    blueprint = world_blueprint(session, ontology_id)
+            properties[key] = given[key]
+    return RunInputs(objects, properties, numbers, objects[primary_key(document)])
+
+
+def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], resolved: RunInputs,
+                called: dict[str, dict[str, Any]], roll: Callable[[int], int], fixed: dict[str, list[int]] | None,
+                **record: Any) -> GameExecution:
+    """Run a document and append its execution record; a failed run (422) is not logged.
+
+    `record` holds the rule identity and play context (rule_id, rule_name, rule_revision,
+    rule_digest, actor_id, mode, and for live play world_id, version_id, definition_id).
+    """
     try:
-        result = engine.run(document, blueprint, objects, properties, roll, fixed=payload.dice,
-                            numbers=numbers, rules=called)
+        result = engine.run(document, world_blueprint(session, ontology_id), resolved.objects, resolved.properties,
+                            roll, fixed=fixed, numbers=resolved.numbers, rules=called)
     except engine.RuleRunError as exc:
         raise HTTPException(422, str(exc)) from exc
-
-    primary = next(item["key"] for item in document["inputs"] if item["kind"] == "object")
-    record = GameExecution(
-        ontology_id=ontology_id, rule_id=rule.id, rule_name=rule.name, rule_revision=rule.revision,
-        rule_digest=rule.digest, rule_document=document, actor_id=principal.user_id, mode="test",
-        table_id=None, session_id=None, object_id=objects[primary]["id"], object_alias=objects[primary]["alias"],
-        created_at=now(), **result,
+    execution = GameExecution(
+        ontology_id=ontology_id, rule_document=document, table_id=None, session_id=None,
+        object_id=resolved.primary["id"], object_alias=resolved.primary["alias"], created_at=now(),
+        **record, **result,
     )
-    session.add(record)
+    session.add(execution)
     session.commit()
-    session.refresh(record)
-    return record
+    session.refresh(execution)
+    return execution
+
+
+def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: SandboxRunCreate,
+                principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
+                roll: Callable[[int], int] = roll_die) -> GameExecution:
+    rule = get_rule(session, ontology_id, rule_id)
+    if payload.expected_revision is not None and payload.expected_revision != rule.revision:
+        raise HTTPException(409, "The rule changed since you opened it. Reload and run again.")
+    document = runnable_document(rule)
+    called = call_tree(rule_loader(session, ontology_id), _rule_data(rule))
+    resolved = read_run_inputs(ontology_id, document, payload.inputs, token, read_object)
+    return run_and_log(session, ontology_id, document, resolved, called, roll, payload.dice,
+                       rule_id=rule.id, rule_name=rule.name, rule_revision=rule.revision, rule_digest=rule.digest,
+                       actor_id=principal.user_id, mode="test")
 
 
 def list_executions(session: Session, ontology_id: int, *, rule_id: str | None, object_id: str | None,
@@ -335,7 +365,7 @@ def list_executions(session: Session, ontology_id: int, *, rule_id: str | None, 
 
 # ------------------------------------------------------------------------- publication (slice 2)
 
-def _entry(definition_id: str, payload: Any) -> dict[str, Any] | None:
+def resolution_entry(definition_id: str, payload: Any) -> dict[str, Any] | None:
     """A resolution definition as a rule entry; None when its payload is not a valid envelope."""
     try:
         engine.validate_resolution_payload(payload)
@@ -346,11 +376,11 @@ def _entry(definition_id: str, payload: Any) -> dict[str, Any] | None:
             "source": payload.get("source"), "document": payload["document"]}
 
 
-def _public_entry(entry: dict[str, Any]) -> dict[str, Any]:
+def public_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return {key: entry[key] for key in ("definition_id", "name", "digest", "source")}
 
 
-def _blueprint_pins(version: GameRulesetVersion) -> dict[str, int]:
+def blueprint_pins(version: GameRulesetVersion) -> dict[str, int]:
     return {str(pin["ontology_id"]): pin["revision"] for pin in version.dependency_pins or []
             if isinstance(pin, dict) and pin.get("kind") == "blueprint"
             and isinstance(pin.get("ontology_id"), int) and isinstance(pin.get("revision"), int)}
@@ -360,15 +390,15 @@ def _ruleset_read(session: Session, ruleset: GameRuleset) -> dict[str, Any]:
     definitions = session.scalars(select(GameDefinition).where(
         GameDefinition.ruleset_id == ruleset.id, GameDefinition.kind == "resolution",
     ).order_by(GameDefinition.created_at, GameDefinition.id))
-    entries = [entry for row in definitions if (entry := _entry(row.id, row.payload)) is not None]
+    entries = [entry for row in definitions if (entry := resolution_entry(row.id, row.payload)) is not None]
     latest = session.scalar(select(GameRulesetVersion).where(GameRulesetVersion.ruleset_id == ruleset.id)
                             .order_by(GameRulesetVersion.definition_revision.desc()).limit(1))
     return {"id": ruleset.id, "name": ruleset.name, "edition": ruleset.edition, "status": ruleset.status,
             "definition_revision": ruleset.definition_revision,
-            "entries": sorted((_public_entry(e) for e in entries), key=lambda e: e["name"].casefold()),
+            "entries": sorted((public_entry(e) for e in entries), key=lambda e: e["name"].casefold()),
             "latest_version": None if latest is None else {
                 "id": latest.id, "definition_revision": latest.definition_revision, "status": latest.status,
-                "published_at": latest.published_at, "blueprint_revisions": _blueprint_pins(latest)}}
+                "published_at": latest.published_at, "blueprint_revisions": blueprint_pins(latest)}}
 
 
 def world_rulesets(session: Session, ontology_id: int) -> list[dict[str, Any]]:
@@ -399,11 +429,11 @@ def add_rule_entry(session: Session, ontology_id: int, rule_id: str, ruleset_id:
     rule = get_rule(session, ontology_id, rule_id)
     if expected_revision is not None and expected_revision != rule.revision:
         raise HTTPException(409, "The rule changed since you opened it. Reload and try again.")
-    document = _runnable_document(rule)
+    document = runnable_document(rule)
     ruleset = _bound_draft(session, ontology_id, ruleset_id)
     for row in session.scalars(select(GameDefinition).where(GameDefinition.ruleset_id == ruleset_id,
                                                             GameDefinition.kind == "resolution")):
-        entry = _entry(row.id, row.payload)
+        entry = resolution_entry(row.id, row.payload)
         if entry is None:
             continue
         if (entry["source"] or {}).get("rule_id") == rule.id:
@@ -432,6 +462,53 @@ def remove_rule_entry(session: Session, ontology_id: int, ruleset_id: str, defin
     session.commit()
 
 
+def active_version(session: Session, world: WorldScope) -> tuple[GameRulesetVersion | None, list[dict[str, Any]], list[str]]:
+    """The world's active ruleset version, its rule entries (`resolution_entry`) and problems.
+
+    A resolution definition whose payload is not a valid envelope is left out and named in the
+    problems. The version is None (and the lists empty) when the world selected none.
+    """
+    selection = read_world_rules(session, world.id)
+    version = session.get(GameRulesetVersion, selection.version_id) if selection.version_id else None
+    if version is None:
+        return None, [], []
+    entries: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for item in version.definitions_snapshot or []:
+        if not isinstance(item, dict) or item.get("kind") != "resolution":
+            continue
+        entry = resolution_entry(str(item.get("id")), item.get("payload"))
+        if entry is None:
+            problems.append(f"Definition {item.get('id')} is not a valid shreck-rule/1 rule")
+        else:
+            entries.append(entry)
+    return version, entries, problems
+
+
+def entry_rule_data(entry: dict[str, Any]) -> dict[str, Any]:
+    """A published entry as a rule (`{id, name, revision, digest, document}`) for calls and the log.
+
+    Its id is the source rule id, which is what `call` steps name; an entry posted directly
+    without a source has no editable rule: its id is the definition id and its revision 0.
+    """
+    source = entry.get("source") or {}
+    return {"id": source.get("rule_id") or entry["definition_id"], "name": entry["name"],
+            "revision": source.get("rule_revision") or 0, "digest": entry["digest"], "document": entry["document"]}
+
+
+def version_loader(entries: list[dict[str, Any]]) -> engine.RuleLoader:
+    """Callees of a published version: a call resolves to the entry of the same version (decision 14)."""
+    rules = {data["id"]: data for data in map(entry_rule_data, entries)}
+    return rules.get
+
+
+def version_read(session: Session, version: GameRulesetVersion) -> dict[str, Any]:
+    ruleset = session.get(GameRuleset, version.ruleset_id)
+    return {"id": version.id, "ruleset_id": version.ruleset_id, "ruleset_name": ruleset.name,
+            "edition": ruleset.edition, "definition_revision": version.definition_revision,
+            "status": version.status, "published_at": version.published_at}
+
+
 def active_rules(session: Session, world: WorldScope) -> dict[str, Any]:
     """The rules that count in a world: the resolution rules of its active ruleset version."""
     ontology_id = world.active_ontology_id
@@ -442,14 +519,12 @@ def active_rules(session: Session, world: WorldScope) -> dict[str, Any]:
         "legacy_conflict": selection.legacy_conflict, "version": None,
         "blueprint": {"pinned_revision": None, "current_revision": current["revision"], "changed": None},
         "rules": [], "problems": []}
-    version = session.get(GameRulesetVersion, selection.version_id) if selection.version_id else None
+    version, entries, problems = active_version(session, world)
     if version is None:
         return result
-    ruleset = session.get(GameRuleset, version.ruleset_id)
-    result["version"] = {"id": version.id, "ruleset_id": version.ruleset_id, "ruleset_name": ruleset.name,
-                         "edition": ruleset.edition, "definition_revision": version.definition_revision,
-                         "status": version.status, "published_at": version.published_at}
-    pinned = _blueprint_pins(version).get(str(ontology_id))
+    result["version"] = version_read(session, version)
+    result["problems"] = problems
+    pinned = blueprint_pins(version).get(str(ontology_id))
     result["blueprint"].update(pinned_revision=pinned,
                                changed=None if pinned is None else pinned != current["revision"])
     blueprint = engine.Blueprint(current)
@@ -457,14 +532,8 @@ def active_rules(session: Session, world: WorldScope) -> dict[str, Any]:
     published = {item["payload"]["source"].get("rule_id") for item in version.definitions_snapshot or []
                  if isinstance(item, dict) and isinstance(item.get("payload"), dict)
                  and isinstance(item["payload"].get("source"), dict)}
-    for item in version.definitions_snapshot or []:
-        if not isinstance(item, dict) or item.get("kind") != "resolution":
-            continue
-        entry = _entry(str(item.get("id")), item.get("payload"))
-        if entry is None:
-            result["problems"].append(f"Definition {item.get('id')} is not a valid shreck-rule/1 rule")
-            continue
-        result["rules"].append({**_public_entry(entry), "description": entry["description"],
+    for entry in entries:
+        result["rules"].append({**public_entry(entry), "description": entry["description"],
                                 "warnings": engine.document_warnings(entry["document"], blueprint)
                                 + engine.call_warnings(entry["document"], published)})
     result["rules"].sort(key=lambda rule: rule["name"].casefold())

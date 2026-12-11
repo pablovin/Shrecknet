@@ -700,7 +700,8 @@ def test_called_rules_effects_apply_with_the_callers_objects():
     assert engine.effect_targets(caller, loader(callee)) == ["knight"]
     assert engine.effect_targets(SKILL_CHECK, loader()) == ["character"]
     assert engine.effect_targets(TEMPLATE, loader()) == []
-    record = engine.run(caller, _check_blueprint(), {"knight": knight(), "rival": knight()}, {"weapon": "p-sword"},
+    armed = knight(**{"p-sword": {"current_value": 15}})
+    record = engine.run(caller, _check_blueprint(), {"knight": armed, "rival": knight()}, {"weapon": "p-sword"},
                         dice(3), rules={"rule-check": callee})
     assert [(e["outcome"], e["input"], e["value"]) for e in record["effects"]] == [("mine.success", "mine.skill", True)]
 

@@ -190,7 +190,7 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
             effect = effects[index]
             pid, slot = effect["property_id"], effect["slot"]
             entry = entries.get(pid) or dict(stored.get(pid) or {})
-            if pid not in entries and _same(entry.get(slot), effect["value"]):
+            if _same(entry.get(slot), effect["value"]):
                 effect["status"] = "unchanged"
                 continue
             entry[slot] = effect["value"]

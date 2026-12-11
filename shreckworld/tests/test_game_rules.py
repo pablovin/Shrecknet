@@ -1459,3 +1459,36 @@ def test_live_rolls_write_their_effects_once_through_the_knowledge_graph(world, 
                                        "administrator can roll it")
     assert len(client.get(f"{PLAY}/objects/obj-gawain/executions", headers=headers).json()["items"]) == 0
 
+
+def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_value():
+    from types import SimpleNamespace
+
+    from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectWriteError
+    from app.services.game_play import write_effects
+
+    def effect(object_id, slot, value, status="pending"):
+        return {"object_id": object_id, "object_alias": object_id, "property_id": "p-sword", "name": "Sword",
+                "slot": slot, "value": value, "status": status}
+
+    objects = [{"id": "me", "alias": "Me", "revision": 3, "values": {"p-sword": {"current_value": 15, "improvement_mark": 1}}},
+               {"id": "rival", "alias": "Rival", "revision": 8, "values": {}}]
+    execution = SimpleNamespace(effects=[effect("me", "current_value", 15), effect("me", "improvement_mark", True),
+                                         effect("rival", "improvement_mark", True), effect("me", "glory", 2, "failed")])
+    calls = []
+
+    def write(ontology_id, object_id, _token, expected_revision, values):
+        calls.append((object_id, expected_revision, values))
+        if object_id == "rival":
+            raise ObjectWriteError("Object revision conflict; reload before editing", conflict=True)
+        return KnowledgeGraphObject(id=object_id, ontology_id=ontology_id, entity_id="e", alias="Me", values={},
+                                    revision=expected_revision + 1)
+
+    session = SimpleNamespace(commit=lambda: None, refresh=lambda _: None)
+    write_effects(session, execution, objects, 7, "token", write)
+    # One write per object; a stored 1 is not true; the failed effect is left alone.
+    assert calls == [("me", 3, {"p-sword": {"current_value": 15, "improvement_mark": True}}),
+                     ("rival", 8, {"p-sword": {"improvement_mark": True}})]
+    assert [(e["status"], e.get("object_revision")) for e in execution.effects] == [
+        ("unchanged", None), ("applied", 4), ("conflict", None), ("failed", None)]
+    assert execution.effects[2]["message"] == "rival changed after the roll read it: nothing was written"
+

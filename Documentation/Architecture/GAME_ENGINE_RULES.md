@@ -1,9 +1,10 @@
 # Game Engine rules: executable rules, sandbox and execution log
 
-Status: **slices 1 to 4** of roadmap Phase 3 ("Game Engine Definition"): executable rules,
-sandbox and execution log (slice 1); publication into ruleset versions, save-time warnings and
-fixed sandbox dice (slice 2); numbers entered at run time, several objects, linked objects and
-rules that call rules (slice 3); a read-only visual view of the rule (slice 4). This page is the
+Status: **slices 1 to 5** of roadmap Phase 3 ("Game Engine Definition"), which completes the
+phase: executable rules, sandbox and execution log (slice 1); publication into ruleset versions,
+save-time warnings and fixed sandbox dice (slice 2); numbers entered at run time, several objects,
+linked objects and rules that call rules (slice 3); a read-only visual view of the rule (slice 4);
+editing the rule in that view (slice 5). This page is the
 canonical design and API contract. It was written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
 
 Related pages: [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the objects a rule
@@ -84,6 +85,26 @@ slice 5. There is no backend or format change.
    (`steps[1].sides` marks step 1).
 4. After a sandbox run, the nodes show the run's values and the table marks the outcome that
    matched.
+
+## What the fifth slice adds
+
+The visual editor's second half: an editable rule can be built in the flow view, which writes
+the same `shreck-rule/1` JSON (decision 17). The JSON stays the only thing that is saved; the
+server validates it as before. There is no backend or format change.
+
+1. **Add** any input (object, property, linked object, number), step (read, roll, compute, call)
+   or outcome, with defaults that read naturally (a property of the last object, a `1d20` roll,
+   a new outcome before the default row).
+2. A **form per node**: names, labels, entity types and semantic types (suggested from the
+   world's blueprint), relationships, number bounds, dice and keep, the read property and slot,
+   the called rule and its bindings, and the outcome table.
+3. **Formulas**: compute steps, outcome conditions and number bindings are typed as readable
+   formulas (`max(roll + modifier, target) - 1`, `mine is critical or success`) and parsed back
+   into expression JSON.
+4. **Rename** rewrites every reference in the rule; **remove** names the nodes that still read
+   the removed one; **connect** by dragging an object onto a property (sets its `object`) or a
+   property onto a read step (sets its `property`); **move** reorders a list; **undo** steps
+   back through the last 50 edits.
 
 ## Decisions
 
@@ -338,9 +359,45 @@ columns follow the data (inputs first; each input right of the object it belongs
 right of what it reads; the outcomes last), and nodes within a column are ordered to keep edges
 short. Moving a node is a reading aid that is forgotten on reload. Keeping layout out of the
 document means `shreck-rule/1`, its digest and published snapshots are unchanged by looking at a
-rule. Slice 5 edits the document through this view; if authors then want to keep their own
-arrangement, positions would go in a separate, optional part of the rule, not in the
-executable document.
+rule. Slice 5 edits the document through this view and still stores no positions (decision 17);
+if authors want to keep their own arrangement later, positions would go in a separate, optional
+part of the rule, not in the executable document.
+
+### 17. The flow editor writes the JSON through pure operations and does not re-validate
+
+Editing in the flow (slice 5) never keeps a second model of the rule. Each edit is a pure
+function in ShreckOS (`ruleEdit.ts`: add, update, rename, remove, move, connect) that takes the
+document and returns a new one, addressed by the same JSON paths as decision 16; the editor
+writes the result back as the JSON text. So the *JSON* view, the digest, saving with
+`expected_revision`, publication and the server's validation are unchanged, and a rule edited in
+the flow is indistinguishable from one typed as JSON.
+
+- **No client copy of the server's rules.** The editor only checks what it needs to perform an
+  edit (a new name matches `^[a-z][a-z0-9_]{0,39}$` and is free; a formula parses). Everything
+  else, such as an empty semantic type, a step reading a removed input, or a bad binding, is
+  allowed while editing and reported by the server on save, pinned to its node. One validator
+  stays authoritative.
+- **References follow renames.** Renaming an input key or step id rewrites every reference in
+  the rule: a property's or linked input's `object`, a read's `property`, `var` names in
+  expressions (`mine.roll` follows the call step `mine`), `outcome` operands and call bindings.
+  Renaming an outcome key changes only that key; rules that call this one are checked by the
+  server on their next save or run (decision 14).
+- **Removing leaves references.** A removed node's references are not deleted with it; the editor
+  names them before removing, and saving reports them. Silently rewriting other nodes would hide
+  a change the author did not see.
+- **Formulas are a view of expressions.** `parseFormula` is the inverse of the flow view's
+  `expressionText`: a printed formula parses back to the same JSON. The syntax, loosest binding
+  first: `if c then a else b`; `or`, `and`, `not`; `=`, `≠`, `<`, `≤`, `>`, `≥` (also `==`,
+  `!=`, `<>`, `<=`, `>=`) and `step is k1 or k2` (the `outcome` operator); `+`, `−`/`-`; `×`/`*`,
+  `÷`/`/`; a leading minus; numbers, `true`/`false`, names, `min`, `max`, `floor`, `ceil`,
+  `round`, `abs` and parentheses. Keywords are accepted in English and in the language the flow
+  is shown in, and only where an operator can stand, so a step named `e` is still a name in
+  Italian. A formula is written to the document on Enter or when its field is left; text that
+  does not parse leaves the document unchanged.
+- **Undo is the editor's, not the server's.** Up to 50 earlier JSON texts, with typing in one field
+  merged into one step; typing in the *JSON* view clears it. Saved revisions are the durable
+  history.
+- **Positions are still not stored** (decision 16).
 
 ## Rule document format `shreck-rule/1`
 
@@ -728,6 +785,24 @@ is edited):
 - the canvas fits itself when its window changes size; zoom buttons; the mouse wheel scrolls the
   page.
 
+Slice 5 makes the flow editable when the rule is (`can_edit`; other rules keep the read-only
+flow). Flow becomes a place to edit the rule, next to JSON:
+
+- an **Add** menu (inputs, steps, outcome) and an **Undo** button above the canvas;
+- the selected node's panel becomes its form (decision 17), with *Move up*, *Move down* and
+  *Remove* (asked twice; it names the fields that still read the node), and the JSON fragment
+  folded below;
+- object and linked inputs list the blueprint's entity types as checkboxes (none checked means
+  any type); semantic types and relationship names are suggested from the blueprint
+  (`GET /api/v1/ontology-studio/worlds/{id}/blueprint`, already used by the Ledger);
+- a call step picks another rule of the world and pre-fills one binding per input of the
+  called rule; number bindings are formulas and may be left empty when the called input has a
+  default;
+- dragging from an object or linked input's handle onto a later property or linked input sets
+  its `object`; from a property onto a read step sets its `property`;
+- formulas show their error under the field (for example "The formula ends too early.");
+- new copy in English, Italian and Portuguese.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -746,12 +821,12 @@ is edited):
   fail validation and must be edited or deleted; records of their runs stay readable.
 - Slice 4 is frontend-only (ShreckOS). It changes no API, table or document; rolling it back
   removes the flow view and leaves the JSON editor as before.
+- Slice 5 is frontend-only (ShreckOS). It changes no API, table or document; rules edited in the
+  flow are ordinary `shreck-rule/1` documents. Rolling it back returns the flow to read-only.
 
 ## Later slices
 
-Step 3 (this roadmap phase) ends with:
-
-5. Visual editor, edit: the flow view reads and writes the JSON, which stays canonical.
+Step 3 (this roadmap phase) is complete with slice 5.
 
 After step 3 (roadmap Phase 4): player rolls from the sheet (only rules of the world's active
 version, `mode: "live"`, "rolls for this character" from the log); write-back (experience

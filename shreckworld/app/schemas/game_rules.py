@@ -62,14 +62,10 @@ class RuleTemplate(Strict):
     document: dict[str, Any]
 
 
-class SandboxRunCreate(Strict):
+class RunInputsCreate(Strict):
     # Object and linked input key -> Knowledge Graph object id; property input key -> blueprint
     # property id; number input key -> the number (optional when the input has a default).
     inputs: dict[str, StrictStr | StrictInt | StrictFloat] = Field(max_length=10)
-    expected_revision: int | None = Field(default=None, ge=1)
-    # Sandbox only: roll step id (`call.roll` inside a called rule) -> the value of each die
-    # (checked against the rule at run time).
-    dice: dict[str, list[int]] | None = Field(default=None, max_length=50)
 
     @field_validator("inputs")
     @classmethod
@@ -82,6 +78,19 @@ class SandboxRunCreate(Strict):
             if not isinstance(item, str) and (not math.isfinite(item) or abs(item) > 1e12):
                 raise ValueError("Input numbers must be finite")
         return value
+
+
+class LiveRunCreate(RunInputsCreate):
+    """A roll in play (GAME_ENGINE_PLAY.md). There is no `dice` field: live dice are never fixed."""
+    # The world's active version the caller saw; 409 when another version is active now.
+    version_id: str = Field(min_length=1, max_length=36)
+
+
+class SandboxRunCreate(RunInputsCreate):
+    expected_revision: int | None = Field(default=None, ge=1)
+    # Sandbox only: roll step id (`call.roll` inside a called rule) -> the value of each die
+    # (checked against the rule at run time).
+    dice: dict[str, list[int]] | None = Field(default=None, max_length=50)
 
     @field_validator("dice")
     @classmethod
@@ -162,6 +171,10 @@ class ExecutionRead(Strict):
     session_id: str | None
     object_id: str | None
     object_alias: str | None
+    # Live play only: the world, its active version and the rule's definition in it.
+    world_id: str | None = None
+    version_id: str | None = None
+    definition_id: str | None = None
     inputs: dict[str, Any]
     values_read: list[dict[str, Any]]
     dice: list[dict[str, Any]]
@@ -252,3 +265,35 @@ class ActiveRulesRead(Strict):
     blueprint: BlueprintPin
     rules: list[ActiveRule]
     problems: list[str]
+
+
+# ------------------------------------------------------------------------- live play (Phase 4)
+
+class PlayableInput(Strict):
+    """A property input of a rule that a sheet's property rows can start."""
+    key: str
+    label: str
+    semantic_type: str
+    # The object's properties with this semantic type, in sheet order.
+    property_ids: list[str]
+
+
+class PlayableRule(Strict):
+    definition_id: str
+    name: str
+    description: str
+    # Where the sheet starts the rule (property inputs of the primary object input).
+    sheet_inputs: list[PlayableInput]
+    # The rule's declared `shreck-rule/1` inputs, as published: what a roll must collect.
+    rule_inputs: list[dict[str, Any]]
+    warnings: list[RuleWarning]
+
+
+class PlayableRulesRead(Strict):
+    world_id: str
+    ontology_id: int
+    version: ActiveVersion | None
+    object: InputOptionObject
+    # The object's owner, a Game Master or an administrator; others only read the sheet.
+    can_roll: bool
+    rules: list[PlayableRule]

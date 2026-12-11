@@ -639,7 +639,7 @@ def world(api, monkeypatch):  # noqa: F811
         "obj-gawain": {
         "id": "obj-gawain", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
         "alias": "Sir Gawain", "values": {ids["STR"]: {"current_value": 15}, ids["DEX"]: {"current_value": 11}},
-        "revision": 2, "can_edit": True, "links": []},
+        "revision": 2, "can_edit": False, "links": []},  # someone else's sheet (live play)
         "obj-horse": {
         "id": "obj-horse", "ontology_id": 7, "entity_id": ids["horse"], "entity_name": "Horse",
         "alias": "Bucephalus", "values": {ids["horse SIZ"]: {"current_value": 18}}, "revision": 1, "can_edit": True,
@@ -1080,3 +1080,136 @@ def test_templates_endpoint_lists_the_slice_3_templates(world):
     client, headers, _, _ = world
     keys = [t["key"] for t in client.get("/api/v1/game-engine/rule-templates", headers=headers).json()]
     assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll"]
+
+
+# ------------------------------------------------------------------------------ API, live play (Phase 4)
+
+GE = "/api/v1/game-engine"
+PLAY = f"{GE}/worlds/world-7"
+
+
+def _publish(client, headers, *rules, name="Pendragon"):
+    """Put the rules in a new published version and make it the world's active version."""
+    ruleset_id = _ruleset(client, headers, name)
+    for rule in rules:
+        added = client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers, json={"ruleset_id": ruleset_id})
+        assert added.status_code == 201, added.text
+    revision = next(r for r in client.get(f"{BASE}/rulesets", headers=headers).json()
+                    if r["id"] == ruleset_id)["definition_revision"]
+    assert client.post(f"{GE}/rulesets/{ruleset_id}/approve?expected_revision={revision}", headers=headers).status_code == 200
+    version = client.post(f"{GE}/rulesets/{ruleset_id}/publish", headers=headers, json={"expected_revision": revision})
+    assert version.status_code == 201, version.text
+    current = client.get(f"{PLAY}/active-rules", headers=headers).json()["selection_revision"]
+    selected = client.put(f"{GE}/worlds/world-7/rules", headers=headers,
+                          json={"version_id": version.json()["id"], "expected_revision": current})
+    assert selected.status_code == 200, selected.text
+    return version.json()["id"], {e["name"]: e["definition_id"] for e in client.get(
+        f"{PLAY}/active-rules", headers=headers).json()["rules"]}
+
+
+def test_playable_rules_offer_the_active_version_by_semantic_type(world):
+    client, headers, ids, _ = world
+    unopposed = _create(client, headers)
+    mount = _create(client, headers, "Horse Roll", MOUNT)
+    _as("player", "3")
+    nothing = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers)
+    assert nothing.status_code == 200, nothing.text
+    # Drafts never count: nothing is in play before a version is selected.
+    assert nothing.json()["version"] is None and nothing.json()["rules"] == [] and nothing.json()["can_roll"] is True
+
+    _as("admin", "1")
+    version_id, definitions = _publish(client, headers, unopposed, mount)
+    _as("player", "3")
+    body = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers).json()
+    assert body["version"]["id"] == version_id and body["object"]["alias"] == "Sir Percival"
+    # The horse roll reads a property of the linked horse, not of the sheet's object.
+    assert body["rules"] == [{"definition_id": definitions["Unopposed Roll"], "name": "Unopposed Roll",
+                              "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"], "sheet_inputs": [{
+                                  "key": "characteristic", "label": "Characteristic",
+                                  "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
+    # Someone else's sheet: visible, not rollable.
+    other = client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()
+    assert other["can_roll"] is False and [r["name"] for r in other["rules"]] == ["Unopposed Roll"]
+    _as("gm", "2")
+    assert client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()["can_roll"] is True
+    # The template accepts any entity type: the horse's own SIZ rolls from its sheet.
+    horse = client.get(f"{PLAY}/objects/obj-horse/playable-rules", headers=headers).json()["rules"]
+    assert [(r["name"], r["sheet_inputs"][0]["property_ids"]) for r in horse] == [("Unopposed Roll", [ids["horse SIZ"]])]
+    assert client.get(f"{PLAY}/objects/nobody/playable-rules", headers=headers).status_code == 404
+
+
+def test_live_runs_roll_on_the_server_and_are_logged_for_the_object(world):
+    client, headers, ids, rolls = world
+    rule = _create(client, headers)
+    sandbox = {"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}}
+    rolls.append(3)
+    assert client.post(f"{BASE}/rules/{rule['id']}/sandbox-runs", headers=headers, json=sandbox).status_code == 201
+    version_id, definitions = _publish(client, headers, rule)
+    url = f"{PLAY}/rules/{definitions['Unopposed Roll']}"
+    _as("player", "3")
+    options = client.post(f"{url}/input-options", headers=headers, json={"inputs": {"character": "obj-percival"}})
+    assert options.status_code == 200, options.text
+    assert [o["name"] for o in options.json()["inputs"][0]["options"]] == ["DEX", "STR"]
+
+    body = {"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}, "version_id": version_id}
+    rolls.append(12)
+    run = client.post(f"{url}/runs", headers=headers, json=body)
+    assert run.status_code == 201, run.text
+    record = run.json()
+    assert record["mode"] == "live" and record["actor_id"] == "3" and record["outcome"]["key"] == "critical"
+    assert (record["world_id"], record["version_id"], record["definition_id"]) == (
+        "world-7", version_id, definitions["Unopposed Roll"])
+    assert (record["rule_id"], record["rule_revision"], record["rule_digest"]) == (rule["id"], 1, rule["digest"])
+    assert "fixed" not in record["dice"][0]
+
+    # Live dice are never fixed; a stale version, a rule not in play and someone else's sheet are refused.
+    assert client.post(f"{url}/runs", headers=headers, json={**body, "dice": {"roll": [1]}}).status_code == 422
+    stale = client.post(f"{url}/runs", headers=headers, json={**body, "version_id": "old"})
+    assert stale.status_code == 409 and stale.json()["detail"] == "The rules in play changed. Reload and roll again."
+    assert client.post(f"{PLAY}/rules/no-such/runs", headers=headers, json=body).status_code == 404
+    gawain = {"inputs": {"character": "obj-gawain", "characteristic": ids["STR"]}, "version_id": version_id}
+    denied = client.post(f"{url}/runs", headers=headers, json=gawain)
+    assert denied.status_code == 403 and "Sir Gawain" in denied.json()["detail"]
+    _as("gm", "2")
+    rolls.append(20)
+    assert client.post(f"{url}/runs", headers=headers, json=gawain).json()["outcome"]["key"] == "fumble"
+    assert rolls == []
+
+    # "Rolls for this character": live records only, newest first, for any member who can read it.
+    _as("player", "3")
+    log = client.get(f"{PLAY}/objects/obj-percival/executions", headers=headers)
+    assert log.status_code == 200, log.text
+    assert [item["id"] for item in log.json()["items"]] == [record["id"]]
+    assert len(client.get(f"{PLAY}/objects/obj-gawain/executions", headers=headers).json()["items"]) == 1
+    assert client.get(f"{PLAY}/objects/nobody/executions", headers=headers).status_code == 404
+
+
+def test_live_calls_resolve_inside_the_same_version(world):
+    client, headers, ids, rolls = world
+    callee = _create(client, headers)
+    document = copy.deepcopy(CALLER)
+    for step in document["steps"][:2]:
+        step["rule"] = callee["id"]
+    caller = _create(client, headers, "Contest", document)
+    inputs = {"knight": "obj-percival", "rival": "obj-gawain", "knight_trait": ids["STR"], "rival_trait": ids["DEX"]}
+
+    version_id, definitions = _publish(client, headers, caller)  # the callee is not in this version
+    _as("player", "3")
+    playable = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers).json()["rules"]
+    assert [(r["name"], [i["key"] for i in r["sheet_inputs"]]) for r in playable] == [("Contest", ["knight_trait"])]
+    assert playable[0]["warnings"][0]["path"] == "steps[0].rule"
+    missing = client.post(f"{PLAY}/rules/{definitions['Contest']}/runs", headers=headers,
+                          json={"inputs": inputs, "version_id": version_id})
+    assert missing.status_code == 422 and missing.json()["detail"].startswith("This rule can't run: steps[0].rule")
+
+    # The rival may be anyone's object; the roller needs the right to roll for the primary object.
+    _as("admin", "1")
+    version_id, definitions = _publish(client, headers, callee, caller, name="Pendragon 2")
+    _as("player", "3")
+    rolls.extend([12, 20])
+    run = client.post(f"{PLAY}/rules/{definitions['Contest']}/runs", headers=headers,
+                      json={"inputs": inputs, "version_id": version_id})
+    assert run.status_code == 201, run.text
+    record = run.json()
+    assert record["outcome"]["key"] == "win" and record["trace"][0]["rule_id"] == callee["id"]
+    assert record["trace"][0]["rule_revision"] == 1

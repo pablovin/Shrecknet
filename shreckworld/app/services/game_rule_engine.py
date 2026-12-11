@@ -640,6 +640,30 @@ def input_options(document: Mapping[str, Any], blueprint: Blueprint,
     return {"linked": linked, "inputs": result, "problems": problems}
 
 
+def sheet_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Where a sheet can start a valid document for `obj` (live play, GAME_ENGINE_PLAY.md).
+
+    The object fills the document's primary (first) `object` input, so the rule is offered
+    only when that input accepts the object's type. Each `property` input of the primary input
+    lists the object's properties carrying its semantic type, in sheet order: a dice button on
+    any of them starts the rule with that property chosen. Returns `[]` when the rule does not
+    apply to the object.
+    """
+    primary = next((item for item in document["inputs"] if item["kind"] == "object"), None)
+    if primary is None or _object_problem(primary, obj, blueprint) is not None:
+        return []
+    props = sorted(blueprint.entity_properties(str(obj["entity_id"])).items(),
+                   key=lambda kv: (_sheet_order(kv[1]), kv[1].get("name", "")))
+    found = []
+    for item in document["inputs"]:
+        if item["kind"] == "property" and item["object"] == primary["key"]:
+            ids = [pid for pid, prop in props if _same_semantic(prop, item["semantic_type"])]
+            if ids:
+                found.append({"key": item["key"], "label": item["label"], "semantic_type": item["semantic_type"],
+                              "property_ids": ids})
+    return found
+
+
 def _sheet_order(prop: Mapping[str, Any]) -> float:
     sheet = (prop.get("definition") or {}).get("sheet") if isinstance(prop.get("definition"), Mapping) else None
     order = sheet.get("order") if isinstance(sheet, Mapping) else None

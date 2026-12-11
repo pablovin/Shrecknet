@@ -194,6 +194,11 @@ class GameExecution(Base):
     session_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     object_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     object_alias: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Live play only (null for sandbox runs): the world whose active ruleset version supplied
+    # the rule, that version, and the rule's `resolution` definition in it.
+    world_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    definition_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     inputs: Mapped[dict] = mapped_column(JSON, nullable=False)
     values_read: Mapped[list] = mapped_column(JSON, nullable=False)
     dice: Mapped[list] = mapped_column(JSON, nullable=False)

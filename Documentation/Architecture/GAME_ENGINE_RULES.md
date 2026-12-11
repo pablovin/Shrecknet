@@ -181,8 +181,9 @@ Each record holds:
 | `rule_id`, `rule_name`, `rule_revision`, `rule_digest` | The rule as it was at run time. `rule_digest` is the SHA-256 of the canonical JSON document. |
 | `rule_document` | Snapshot of the document that ran. The record stays readable after the rule is edited or deleted. |
 | `actor_id` | The user who ran it. |
-| `mode` | `test` (sandbox) or `live` (play). The first slice writes only `test`. |
-| `table_id`, `session_id` | Optional play context; always `null` in the first slice. |
+| `mode` | `test` (sandbox) or `live` (play from a sheet, see [Game Engine play](GAME_ENGINE_PLAY.md)). |
+| `table_id`, `session_id` | Optional play context; always `null` so far. |
+| `world_id`, `version_id`, `definition_id` | Live runs only (`null` for `test`): the world, its active ruleset version and the rule's definition in it. |
 | `object_id`, `object_alias` | The primary object (the first object input), for "rolls for this character". |
 | `inputs` | What each input resolved to: object id/alias/entity/revision, property id/name/semantic type. |
 | `values_read` | Each value read from the Knowledge Graph: property id, name, slot, value. |
@@ -828,8 +829,10 @@ flow). Flow becomes a place to edit the rule, next to JSON:
 
 Step 3 (this roadmap phase) is complete with slice 5.
 
-After step 3 (roadmap Phase 4): player rolls from the sheet (only rules of the world's active
-version, `mode: "live"`, "rolls for this character" from the log); write-back (experience
+Roadmap Phase 4 has its own page, [Game Engine play](GAME_ENGINE_PLAY.md). Its first slice adds
+player rolls from the sheet: only rules of the world's active version, `mode: "live"`, never
+fixed dice, "rolls for this character" from the log, and three nullable log columns
+(`world_id`, `version_id`, `definition_id`). Still to come: write-back (experience
 checks, wounds) through the Knowledge Graph API with `expected_revision`, logged as applied
 effects; multi-step procedures that pause for player input, with `table_id`/`session_id` set;
 loops and state changes (the roadmap's remaining *flow control* and *state modification*

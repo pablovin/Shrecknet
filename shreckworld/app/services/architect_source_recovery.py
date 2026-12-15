@@ -138,7 +138,7 @@ def candidates(run, artifact=None):
             continue
         ref = str(link.get("scene_ref"))
         proposal = scenes.get(ref)
-        if not proposal or (verified and str(proposal.get("status", "")).lower() != "approved"):
+        if not proposal or (verified and str(proposal.get("status", "")).lower() not in {"approved", "approved_with_updates", "merged"}):
             continue
         target = _source_target(settings, proposal)
         if target is None:
@@ -150,7 +150,7 @@ def candidates(run, artifact=None):
         if not isinstance(link, dict) or not link.get("milestone_id"):
             continue
         proposal = milestones.get(str(link.get("milestone_ref")))
-        if not proposal or (verified and str(proposal.get("status", "")).lower() != "approved"):
+        if not proposal or (verified and str(proposal.get("status", "")).lower() not in {"approved", "approved_with_updates", "merged"}):
             continue
         parent = scene_ids.get(str(proposal.get("scene_ref")))
         if not parent:

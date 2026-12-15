@@ -22,17 +22,18 @@ def record(value):
     return value if isinstance(value, dict) else {}
 
 
-def recent_runs(path, days):
-    if not path.is_file():
+def recent_runs(path, jobs_path, days):
+    if not path.is_file() or not jobs_path.is_file():
         raise FileNotFoundError("Architect job database is unavailable")
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     with sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
+        db.execute('ATTACH DATABASE ? AS jobs', (jobs_path.resolve().as_uri() + '?mode=ro',))
         return [dict(row) for row in db.execute("""
             SELECT r.id, r.ontology_id, r.ontology_instance_id, r.settings,
                    j.details, j.status AS job_status
             FROM architect_analysis_runs r
-            LEFT JOIN background_jobs j ON j.id = r.generation_job_id
+            LEFT JOIN jobs.background_jobs j ON j.id = r.generation_job_id
             WHERE datetime(r.updated_at) >= datetime(?)
             ORDER BY r.updated_at DESC, r.id
         """, (cutoff,))]
@@ -97,7 +98,7 @@ def _write(tx, rows):
 
 def recover(db, days=30, *, fingerprint=None, settings=None):
     settings = settings or get_settings()
-    runs = recent_runs(settings.legacy_jobs_database_path, days)
+    runs = recent_runs(settings.legacy_ontology_database_path, settings.legacy_jobs_database_path, days)
     sources = {str(s.id): s for s in db.scalars(select(ShreckWorldLibraryItem)).all()}
     assets = {str(a.id): a for a in db.scalars(select(SourceAsset).where(SourceAsset.kind == "markdown")).all()}
     report = []

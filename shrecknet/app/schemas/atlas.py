@@ -68,7 +68,10 @@ class AtlasNarrativeSourceSceneCounts(BaseModel):
 
 
 class AtlasSourceAnchor(BaseModel):
-    entity_instance_id: str
+    entity_instance_id: str | None = None
+    source_id: str | None = None
+    section_id: str | None = None
+    markdown_asset_id: str | None = None
 
 
 class AtlasIndexScene(BaseModel):

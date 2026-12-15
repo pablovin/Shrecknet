@@ -194,3 +194,21 @@ async def test_world_web_empty_and_explicit_payload_limit():
     rows = [dict(key=str(i), id=f'entity:{i}', kind='entity', name='Node', page_id='page') for i in range(20001)]
     web = await AtlasDiscoveryService(Graph(rows, [])).world_web(ontology_id=7)
     assert len(web.nodes) == 20000 and web.truncated
+
+
+@pytest.mark.asyncio
+async def test_modern_narrative_source_filters_and_counts_without_legacy_anchor():
+    graph = Graph([{"total": 1}], [{
+        "id": "scene", "name": "Arrival", "instance_id": "container", "instance_name": "Story",
+        "source_id": "story", "section_id": "section", "markdown_asset_id": "asset",
+        "source_entity_id": None, "source_page": None, "milestone_count": 2, "perspective_count": 0,
+    }], [{"source_id": "story", "scene_count": 1}])
+    service = AtlasDiscoveryService(graph)
+    result = await service.scenes(ontology_id=7, source_id="story")
+    assert result.total == 1
+    assert result.results[0].scene.derived_from.source_id == "story"
+    assert result.results[0].scene.derived_from.entity_instance_id is None
+    assert all(args["source_id"] == "story" and "scene.source_id = $source_id" in query
+               for query, args in graph.calls[:2])
+    counts = await service.narrative_source_scene_counts(ontology_id=7, source_ids=["story", "empty"])
+    assert counts["results"] == [{"source_id":"story", "scene_count":1}, {"source_id":"empty", "scene_count":0}]

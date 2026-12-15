@@ -124,8 +124,7 @@ class AtlasDiscoveryService:
         result = await self.graph_session.run(
             _SCENES + _FILTERS + """
             WITH DISTINCT scene, owner
-            ORDER BY CASE WHEN $source_id IS NOT NULL THEN coalesce(scene.source_start_paragraph, 2147483647) ELSE 0 END ASC,
-                     coalesce(toString(scene.updated_at), toString(scene.created_at), '') DESC, scene.id ASC
+            ORDER BY coalesce(toString(scene.updated_at), toString(scene.created_at), '') DESC, scene.id ASC
             SKIP $skip LIMIT $limit
             CALL {
                 WITH scene
@@ -151,7 +150,8 @@ class AtlasDiscoveryService:
             }
             RETURN scene.id AS id, scene.name AS name, scene.description AS description,
                    owner.instance_id AS instance_id, owner.name AS instance_name,
-                   source_entity_id, source_page, milestone_count, perspective_count,
+                   source_entity_id, scene.source_id AS source_id, scene.source_section_id AS section_id,
+                   scene.source_markdown_asset_id AS markdown_asset_id, source_page, milestone_count, perspective_count,
                    head([(scene)-[:FOLLOWED_BY]->(next:Scene) | next.id]) AS next_id,
                    head([(scene)-[:PRECEDED_BY]->(previous:Scene) | previous.id]) AS previous_id
             """, **arguments, skip=skip, limit=limit,
@@ -160,7 +160,7 @@ class AtlasDiscoveryService:
         for row in await result.data():
             rows.append(AtlasSceneRow.model_validate({
                 "scene": {"id": row["id"], "name": row["name"], "description": row.get("description"),
-                          "derived_from": {"entity_instance_id": row["source_entity_id"]} if row.get("source_entity_id") else None,
+                          "derived_from": {k: row[k] for k in ("entity_instance_id", "source_id", "section_id", "markdown_asset_id") if row.get(k)} | ({"entity_instance_id": row["source_entity_id"]} if row.get("source_entity_id") else {}) if row.get("source_entity_id") or row.get("source_id") else None,
                           "local_order": {"followed_by_scene_id": row.get("next_id"), "preceded_by_scene_id": row.get("previous_id")},
                           "milestone_count": row["milestone_count"]},
                 "instance": {"instance_id": row["instance_id"], "name": row["instance_name"]},

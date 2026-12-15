@@ -892,6 +892,25 @@ async def _execute_generation(
                     milestone_ref = str(milestone.get("milestone_ref") or milestone_id)
                     milestone_ref_to_milestone_id[milestone_ref] = milestone_id
 
+            if source_snapshot is not None and not retry_enrichment_only:
+                # The Source property, not the legacy DERIVED_FROM edge, is the
+                # canonical lookup key for modern narratives. Verify graph ownership
+                # and both node kinds before reporting successful generation.
+                verified = await graph_session.run("""
+                    MATCH (owner:OntologyInstance {instance_id: $instance_id})-[:HAS_SCENE]->(scene:Scene)
+                    WHERE toInteger(owner.ontology_id) = $ontology_id
+                      AND toInteger(scene.ontology_id) = $ontology_id
+                      AND scene.id IN $scene_ids AND scene.source_id = $source_id
+                    OPTIONAL MATCH (scene)-[:CONTAINS]->(milestone:Milestone)
+                    WHERE milestone.id IN $milestone_ids AND milestone.source_id = $source_id
+                    RETURN count(DISTINCT scene) AS scenes, count(DISTINCT milestone) AS milestones
+                """, instance_id=run.ontology_instance_id, ontology_id=int(ontology_id),
+                    scene_ids=created_scene_ids, milestone_ids=created_milestone_ids,
+                    source_id=source_snapshot.source_id)
+                row = await verified.single()
+                if not row or int(row["scenes"]) != len(created_scene_ids) or int(row["milestones"]) != len(created_milestone_ids):
+                    raise ValueError("Architect source provenance persistence mismatch")
+
             actual_milestone_relation_links = 0
             if created_milestone_ids:
                 milestone_rel_result = await graph_session.run(
@@ -1192,7 +1211,7 @@ async def _execute_generation(
                 len(impacted_entity_ids),
             )
 
-            return {
+            generation_result = {
                 "run_id": run_id,
                 "created_entities": len(created_entity_ids),
                 "updated_entities": len(update_targets),
@@ -1228,6 +1247,13 @@ async def _execute_generation(
                     for milestone_ref, milestone_id in milestone_ref_to_milestone_id.items()
                 ],
             }
+            # Background job rows are disposable on startup. Keep the successful
+            # generation reconciliation and final submitted decisions on the run.
+            # Enrichment-only retries must not erase the original scene IDs.
+            if not retry_enrichment_only:
+                run.settings = {**(run.settings or {}), "generation_result": generation_result}
+                await session.commit()
+            return generation_result
 
 
 _ENRICHMENT_CONCURRENCY = 10

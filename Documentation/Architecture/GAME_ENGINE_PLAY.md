@@ -327,6 +327,10 @@ Slice 2:
   draws a *sets* edge from the property input; renaming a property input or a step updates the
   effects that name it, and deleting one lists them among the fields that read it.
 
+Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start the same live runs with
+one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
+opens only when the rule needs more. Nothing changes in this API.
+
 ## Operations
 
 - Three nullable columns on `game_engine_executions` (`world_id`, `version_id`,
@@ -349,6 +353,8 @@ Slice 2:
 - Next: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
   procedures that pause for input (milestone 7), opening a sheet from the ShreckTable roster, and
   AI companions rolling under the same permissions.
+- Much later, at a ShreckTable: a plain success notifies the Game Master, who decides whether it merits
+  an experience check ([Character sheets](CHARACTER_SHEETS.md), decision 11).
 
 ## Open questions for review
 

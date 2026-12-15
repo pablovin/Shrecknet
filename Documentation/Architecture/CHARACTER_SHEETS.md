@@ -1,6 +1,6 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slice 1** (the look). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 and 2** (the look; click to roll). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
@@ -11,8 +11,9 @@ and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the val
 
 A member opens **Character Sheets** in a world, picks a character ("My characters" or "Everyone
 else's") and sees it as a real character sheet: columns, a skill list with experience checks, trait
-pairs, an attacks table, the horses and the equipment. The dice of the rules in play work on it as
-they do in the Ledger.
+pairs, an attacks table, the horses and the equipment. One click on a name (a skill, one side of a
+trait, a passion) rolls the rule in play for it, and the result and the recent rolls appear beside
+the sheet.
 
 The sheet is only a view:
 
@@ -72,6 +73,54 @@ Experience checks are ticked by rolls (write-back), and everything else is edite
 one button away. Two editors of the same object would need two sets of validation and conflict
 handling.
 
+### 7. The layout says which rule a click rolls
+
+A block's `roll` names a rule, and a pair's `opposite_roll` the rule of its right side. Rules are
+named like everything else in a layout (decision 2), so the same layout works in every world that
+imported the same rule pack. What a click does:
+
+| The layout | Rules in play for the property | A click |
+| --- | --- | --- |
+| names a rule | it is one of them | rolls it |
+| names a rule | it is not one of them | opens the roll panel to choose; the name is listed as a layout problem |
+| names none | one | rolls it |
+| names none | several | opens the roll panel to choose |
+| any | none, or the property has no value, or the viewer may not roll | nothing: the name is plain text |
+
+Another rule is never rolled silently in place of the named one. The right side of a pair rolls
+only when the layout has an `opposite_roll`, because any other rule would read the left side's value.
+
+The engine needed no change for pairs: each side is an ordinary rule on the same property. The
+right side's rule computes `20 - value` and sets `opposite_improvement_mark`:
+
+```json
+{"steps": [{"id": "stored", "op": "read", "property": "trait"},
+           {"id": "value", "op": "compute", "expr": {"sub": [20, {"var": "stored"}]}}]}
+```
+
+### 8. One click rolls with what the sheet knows
+
+The click supplies the object and the property. Number inputs take their defaults, and the sheet's
+**modifier** goes to the rule's only number input that defaults to 0. A rule that needs anything else
+(an opponent, a horse, a number without a default) opens the Ledger's roll panel in the same place.
+
+The modifier is for one roll and returns to 0 after it. A rule that has no such input, or a modifier
+outside its range, is refused with a message before anything is rolled: a modifier is never ignored.
+
+### 9. Manors get a list of their own
+
+(Decided 2026-12-15, not built.) A manor is not a character: it gets its own list, not a place in
+Character Sheets. Characters link to a manor with a role (owns it, works there), one blueprint
+relationship per role. Until then every type with a layout is listed in Character Sheets, so this
+must change before a manor gets a layout.
+
+### 10. A rename should update the layouts that use the name
+
+(Decided 2026-12-15, not built.) Renaming a property, sheet group, relationship or entity type in
+Ontology Studio should also rewrite the layouts that name it. Until then decision 2 applies: the
+sheet keeps working and lists the old name as a layout problem. Rules are renamed outside the
+blueprint, so a renamed rule will still need its layouts edited by hand.
+
 ## Layout document
 
 ```json
@@ -87,7 +136,7 @@ handling.
         {"label": "Damage", "property": "Damage"}]}]},
     {"width": 2, "blocks": [
       {"type": "identity", "fields": ["Class"]},
-      {"type": "list", "title": "Skills", "group": "Skill", "columns": 2}]}]}]
+      {"type": "list", "title": "Skills", "group": "Skill", "columns": 2, "roll": "Skill Roll"}]}]}]
 }
 ```
 
@@ -120,15 +169,16 @@ listed in the order they were linked.
 ### Blocks
 
 Every block has an optional `title`. "Fields or group" means either `fields`, or `group`: every
-property of one sheet group (`definition.sheet.group`, else the semantic type) in its order.
+property of one sheet group (`definition.sheet.group`, else the semantic type) in its order. The
+three blocks that take them also take `roll`, the name of the rule a click rolls (decision 7).
 
 | `type` | Shows | Own keys |
 | --- | --- | --- |
 | `identity` | The object's name with short fields under it | `fields` |
 | `portrait` | The portrait, or the picture address in a property | `property` |
-| `stats` | Boxes, label above value | fields or group |
-| `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
-| `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required) |
+| `stats` | Boxes, label above value | fields or group, `roll` |
+| `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
+| `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by` |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
@@ -157,8 +207,17 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   `/home/worlds/sheets/sheets?worldId=<ontology id>&objectId=<object id>`. It lists the objects
   whose entity type has a layout. Characters are created in the Ledger.
 - The sheet loads only the linked objects its layout names.
-- Dice, roll panel and roll log are the Ledger's, with the same permissions. An experience check
-  ticked by a roll appears on the sheet at once.
+- **Rolling**: a name that can roll is a button with a small die. The value of an attacks row (the
+  weapon's skill) rolls too. Permissions, dice and write-back are the Ledger's, and an experience
+  check ticked by a roll appears on the sheet at once.
+- **The tray** sits beside the sheet, or sticks to the bottom of a narrow window. It holds the
+  modifier for the next roll, the result (the die, the outcome, the number rolled against, the
+  checks ticked, the trace) and the recent rolls, which show their result again when chosen. *Roll
+  with options* opens the full panel with the other rules and inputs.
+- A pair's roll and check are shown under the side's name ("Lustful"), although the log stores the
+  property ("Chaste / Lustful").
+- The number rolled against is the rule's step named `target`, as in the d20 templates. A rule
+  without one shows the die and the outcome only.
 - Ontology Studio's entity inspector has a **Character sheet layout** editor: the JSON document,
   checked while typing against the blueprint, with a starter layout made from the type's groups.
 
@@ -166,6 +225,11 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 - `create_schema` adds the nullable `sheet_layout` column at startup. Existing entity types get
   `null` and look as before. No manual migration.
+- `roll` and `opposite_roll` (slice 2) need no migration: layouts without them stay valid. An older
+  ShreckWorld refuses a layout or bundle that has them (HTTP 422, unknown field), and an older
+  ShreckOS ignores them. Before rolling ShreckWorld back, remove them from the layouts.
+- Rules are world data, not part of a release: the world needs the named rules in its active ruleset
+  version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
   Sheets then says that no blueprint has a layout.
 - Rollback: the previous ShreckWorld image ignores the column. It refuses version 2 bundles with a
@@ -173,11 +237,11 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-One-click rolls for traits and passions, derived values and damage, wounds and rest, guided character
-creation with portrait upload, and procedures that run from a sheet (a yearly phase, a manor).
+Derived values, weapons and damage, wounds and rest, guided character creation with portrait upload,
+and procedures that run from a sheet (a yearly phase, a manor).
 
 ## Open questions for review
 
-1. **Which types are "characters"**: every type with a layout is listed. When a manor gets a
-   layout too, should the space group by type or let a layout opt out?
-2. **Renames**: should renaming a property in Ontology Studio also rewrite the layouts that name it?
+1. **Which results tick a check**: the d20 skill template ticks on a success and a critical. Pendragon
+   leaves a plain success to the Game Master and also gives a check for a fumble. Should the sheet
+   ask the player, or a rule decide?

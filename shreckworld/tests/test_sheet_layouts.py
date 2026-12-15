@@ -25,7 +25,7 @@ LAYOUT = {
     "pages": [{"title": "Hero", "columns": [
         {"width": 3, "blocks": [
             {"type": "portrait"}, {"type": "portrait", "property": "Arms"},
-            {"type": "stats", "title": "Abilities", "group": "Ability"},
+            {"type": "stats", "title": "Abilities", "group": "Ability", "roll": "Ability Roll"},
             {"type": "table", "title": "Attacks", "source": {"relationship": "owns", "entity": "Weapon"}, "columns": [
                 {"label": "Weapon", "name": True}, {"label": "Skill", "property": "Skill"},
                 {"label": "Value", "own_property_named_by": "Skill"}]}]},
@@ -41,7 +41,7 @@ LAYOUT = {
              "subtitle": "Kind", "fields": ["Speed"]},
             {"type": "text", "description": True}]},
         {"width": 3, "blocks": [
-            {"type": "pairs", "group": "Trait", "total": 20},
+            {"type": "pairs", "group": "Trait", "total": 20, "roll": "Trait Roll", "opposite_roll": "Opposite Trait Roll"},
             {"type": "reserved", "title": "Wounds", "columns": ["Wound", "Damage"], "rows": 4, "labels": ["Notes"]}]},
     ]}],
 }
@@ -95,6 +95,9 @@ BLOCKS = ["pages", 0, "columns", 0, "blocks"]
     (changed([*BLOCKS, 0], {"type": "stats", "group": "A", "fields": ["B"]}), "either 'fields' or 'group'"),
     (changed([*BLOCKS, 0], {"type": "pairs", "group": "Trait"}), "total"),
     (changed([*BLOCKS, 0], {"type": "text"}), "'description': true"),
+    (changed([*BLOCKS, 0], {"type": "stats", "group": "A", "roll": ""}), "roll"),
+    (changed([*BLOCKS, 0], {"type": "list", "group": "A", "opposite_roll": "Roll"}), "opposite_roll"),
+    (changed([*BLOCKS, 0], {"type": "text", "description": True, "roll": "Roll"}), "roll"),
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon"}), "give one of 'name'"),
     (changed([*BLOCKS, 3, "source", "where"], {"property": "Kind"}), "either 'in' or 'not_in'"),
     (changed([*BLOCKS, 0], {"type": "reserved", "title": "x" * 121}), "title"),

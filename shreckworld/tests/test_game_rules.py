@@ -653,6 +653,45 @@ def test_skill_check_template_marks_the_experience_check_on_success(roll, outcom
     assert record["effects"] == (expected if marked else [])
 
 
+def _side_rule(value, own, other):
+    """A roll against one side of a two-sided property, as a play sheet's pair binds it.
+
+    `value` is the side's value; a success or critical marks `own`, a fumble marks `other`.
+    """
+    document = copy.deepcopy(SKILL_CHECK)
+    document["inputs"][1].update(key="trait", label="Trait", semantic_type="Trait")
+    document["steps"] = [{"id": "stored", "op": "read", "property": "trait"},
+                         {"id": "value", "op": "compute", "expr": value}, *document["steps"][1:]]
+    for outcome in document["outcomes"]:
+        slot = {"critical": own, "success": own, "fumble": other}.get(outcome["key"])
+        outcome.pop("effects", None)
+        if slot:
+            outcome["effects"] = [{"op": "set", "property": "trait", "slot": slot, "value": True}]
+    engine.validate_document(document)
+    return document
+
+
+LEFT = _side_rule({"var": "stored"}, "improvement_mark", "opposite_improvement_mark")
+RIGHT = _side_rule({"sub": [20, {"var": "stored"}]}, "opposite_improvement_mark", "improvement_mark")
+
+
+@pytest.mark.parametrize(("document", "roll", "outcome", "slot"), [
+    (LEFT, 13, "critical", "improvement_mark"), (LEFT, 12, "success", "improvement_mark"),
+    (LEFT, 14, "failure", None), (LEFT, 20, "fumble", "opposite_improvement_mark"),
+    (RIGHT, 7, "critical", "opposite_improvement_mark"), (RIGHT, 6, "success", "opposite_improvement_mark"),
+    (RIGHT, 12, "failure", None), (RIGHT, 20, "fumble", "improvement_mark")])
+def test_each_side_of_a_pair_rolls_its_own_value_and_marks_its_own_check(document, roll, outcome, slot):
+    marks = {"improvement_mark": {"type": "boolean"}, "opposite_improvement_mark": {"type": "boolean"}}
+    bp = engine.Blueprint({
+        "entities": list(blueprint().entities.values()), "relationships": [],
+        "properties": [{"id": "p-calm", "entity_id": CHARACTER, "name": "Calm / Rash", "semantic_type": "Trait",
+                        "data_type": "integer", "value_schema": marks}]})
+    obj = knight(**{"p-calm": {"current_value": 13}})
+    record = engine.run(document, bp, {"character": obj}, {"trait": "p-calm"}, dice(roll))
+    assert record["outcome"]["key"] == outcome
+    assert [effect["slot"] for effect in record["effects"]] == ([slot] if slot else [])
+
+
 def test_effect_values_are_absolute_and_must_fit_their_slot():
     damage = copy.deepcopy(TEMPLATE)
     damage["inputs"].append({"key": "damage", "kind": "number", "label": "Damage", "default": 3})

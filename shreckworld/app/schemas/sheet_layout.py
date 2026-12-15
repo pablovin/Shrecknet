@@ -85,9 +85,14 @@ class _Block(_Strict):
 
 
 class _FieldsOrGroup(_Block):
-    """Fields by name, or every property of one `definition.sheet.group` in its order."""
+    """Fields by name, or every property of one `definition.sheet.group` in its order.
+
+    `roll` names the rule that a click on one of them rolls. Like every name here it is not
+    checked: which rules are in play is the world's choice, not the blueprint's.
+    """
     fields: Fields | None = None
     group: Name | None = None
+    roll: Name | None = None
 
     @model_validator(mode="after")
     def _one_selection(self):
@@ -122,9 +127,13 @@ class ListBlock(_FieldsOrGroup):
 
 
 class PairsBlock(_FieldsOrGroup):
-    """Two-sided properties (`definition.opposite_name`); the right side is `total` - value."""
+    """Two-sided properties (`definition.opposite_name`); the right side is `total` - value.
+
+    `roll` is the left side's rule and `opposite_roll` the right side's.
+    """
     type: Literal["pairs"]
     total: int = Field(ge=1, le=1000)
+    opposite_roll: Name | None = None
 
 
 class TableColumn(_Strict):

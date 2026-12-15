@@ -353,6 +353,8 @@ opens only when the rule needs more. Nothing changes in this API.
 - Next: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
   procedures that pause for input (milestone 7), opening a sheet from the ShreckTable roster, and
   AI companions rolling under the same permissions.
+- Much later, at a ShreckTable: a plain success notifies the Game Master, who decides whether it merits
+  an experience check ([Character sheets](CHARACTER_SHEETS.md), decision 11).
 
 ## Open questions for review
 

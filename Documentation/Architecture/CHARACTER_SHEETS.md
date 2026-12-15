@@ -121,6 +121,16 @@ Ontology Studio should also rewrite the layouts that name it. Until then decisio
 sheet keeps working and lists the old name as a layout problem. Rules are renamed outside the
 blueprint, so a renamed rule will still need its layouts edited by hand.
 
+### 11. A success ticks the check; later the Game Master decides
+
+(Decided 2026-12-15.) For now the rules tick an experience check on every success and critical,
+without asking anyone. Pendragon leaves a plain success to the Game Master, but that needs a table
+where the Game Master is present.
+
+Far future, not planned yet: once ShreckTables replace Foundry as the place to play, a critical
+still ticks its check by itself, and a plain success sends the Game Master a notification. They decide
+whether the situation merits the check, and only then is it ticked.
+
 ## Layout document
 
 ```json
@@ -239,9 +249,3 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 Derived values, weapons and damage, wounds and rest, guided character creation with portrait upload,
 and procedures that run from a sheet (a yearly phase, a manor).
-
-## Open questions for review
-
-1. **Which results tick a check**: the d20 skill template ticks on a success and a critical. Pendragon
-   leaves a plain success to the Game Master and also gives a check for a fumble. Should the sheet
-   ask the player, or a rule decide?

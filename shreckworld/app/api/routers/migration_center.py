@@ -55,3 +55,47 @@ def source_apply(
         target=payload.target_ontology_id,
         fingerprint=payload.preview_fingerprint, actor_id=actor.user_id,
     )
+
+
+class ArchitectRecoveryPlan(BaseModel):
+    days: int = Field(default=30, ge=1, le=3650)
+
+
+class ArchitectRecoveryApply(ArchitectRecoveryPlan):
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    backup_confirmed: bool = False
+    confirmation: str
+
+
+@router.post("/architect-source-preview")
+def architect_source_preview(payload: ArchitectRecoveryPlan,
+                             actor: ShrecknetPrincipal = Depends(require_world_manager),
+                             db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from app.services.architect_source_recovery import recover
+    if actor.role != "admin":
+        raise HTTPException(403, "Administrator privileges required")
+    try:
+        return recover(db, payload.days)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/architect-source-apply")
+def architect_source_apply(payload: ArchitectRecoveryApply,
+                           actor: ShrecknetPrincipal = Depends(require_world_manager),
+                           db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from app.services.architect_source_recovery import recover
+    if actor.role != "admin":
+        raise HTTPException(403, "Administrator privileges required")
+    if not payload.backup_confirmed or payload.confirmation != "REPAIR ARCHITECT SOURCES":
+        raise HTTPException(422, "Confirm repair and acknowledge backup")
+    try:
+        return recover(db, payload.days, fingerprint=payload.fingerprint)
+    except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc

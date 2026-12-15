@@ -24,6 +24,7 @@ AND ($related_entity_id IS NULL OR EXISTS {
     WHERE target.entity_instance_id = $related_entity_id
       AND (NOT $related_only OR type(membership) = 'RELATES_TO')
 })
+AND ($source_id IS NULL OR scene.source_id = $source_id)
 AND ($source_entity_id IS NULL OR EXISTS {
     MATCH (scene)-[:DERIVED_FROM]->(source:EntityInstance)
     WHERE source.entity_instance_id = $source_entity_id
@@ -96,12 +97,23 @@ class AtlasDiscoveryService:
             ],
         )
 
+    async def narrative_source_scene_counts(self, *, ontology_id: int, source_ids: list[str]) -> dict:
+        result = await self.graph_session.run(_SCENES + """
+            AND scene.source_id IN $source_ids
+            RETURN scene.source_id AS source_id, count(DISTINCT scene) AS scene_count
+            """, ontology_id=ontology_id, source_ids=source_ids)
+        counts = {row['source_id']: int(row['scene_count']) for row in await result.data()}
+        return {'ontology_id': ontology_id, 'results': [
+            {'source_id': source_id, 'scene_count': counts.get(source_id, 0)} for source_id in source_ids
+        ]}
+
     async def scenes(self, *, ontology_id: int, query: str | None = None,
                      related_entity_id: str | None = None, source_entity_id: str | None = None,
+                     source_id: str | None = None,
                      has_perspectives: bool = False, include_private: bool = False, related_only: bool = False,
                      skip: int = 0, limit: int = 30) -> AtlasScenePage:
         arguments = dict(ontology_id=ontology_id, scene_query=(query or '').strip().lower() or None,
-                         related_entity_id=related_entity_id, source_entity_id=source_entity_id,
+                         related_entity_id=related_entity_id, source_entity_id=source_entity_id, source_id=source_id,
                          has_perspectives=has_perspectives, include_private=include_private, related_only=related_only)
         count = await self.graph_session.run(
             _SCENES + _FILTERS + ' RETURN count(DISTINCT scene) AS total', **arguments,
@@ -138,7 +150,8 @@ class AtlasDiscoveryService:
             }
             RETURN scene.id AS id, scene.name AS name, scene.description AS description,
                    owner.instance_id AS instance_id, owner.name AS instance_name,
-                   source_entity_id, source_page, milestone_count, perspective_count,
+                   source_entity_id, scene.source_id AS source_id, scene.source_section_id AS section_id,
+                   scene.source_markdown_asset_id AS markdown_asset_id, source_page, milestone_count, perspective_count,
                    head([(scene)-[:FOLLOWED_BY]->(next:Scene) | next.id]) AS next_id,
                    head([(scene)-[:PRECEDED_BY]->(previous:Scene) | previous.id]) AS previous_id
             """, **arguments, skip=skip, limit=limit,
@@ -147,7 +160,7 @@ class AtlasDiscoveryService:
         for row in await result.data():
             rows.append(AtlasSceneRow.model_validate({
                 "scene": {"id": row["id"], "name": row["name"], "description": row.get("description"),
-                          "derived_from": {"entity_instance_id": row["source_entity_id"]} if row.get("source_entity_id") else None,
+                          "derived_from": {k: row[k] for k in ("entity_instance_id", "source_id", "section_id", "markdown_asset_id") if row.get(k)} | ({"entity_instance_id": row["source_entity_id"]} if row.get("source_entity_id") else {}) if row.get("source_entity_id") or row.get("source_id") else None,
                           "local_order": {"followed_by_scene_id": row.get("next_id"), "preceded_by_scene_id": row.get("previous_id")},
                           "milestone_count": row["milestone_count"]},
                 "instance": {"instance_id": row["instance_id"], "name": row["instance_name"]},

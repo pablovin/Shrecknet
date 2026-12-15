@@ -44,8 +44,34 @@ class AtlasSourceEntitySceneCounts(BaseModel):
     results: list[AtlasSourceEntitySceneCount]
 
 
+class AtlasNarrativeSourceIds(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_ids: list[str] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_source_ids(self):
+        if len(set(self.source_ids)) != len(self.source_ids) or any(
+            not item.strip() or len(item) > 250 for item in self.source_ids
+        ):
+            raise ValueError("source_ids must be unique valid identifiers")
+        return self
+
+
+class AtlasNarrativeSourceSceneCount(BaseModel):
+    source_id: str
+    scene_count: int = Field(ge=0)
+
+
+class AtlasNarrativeSourceSceneCounts(BaseModel):
+    ontology_id: int
+    results: list[AtlasNarrativeSourceSceneCount]
+
+
 class AtlasSourceAnchor(BaseModel):
-    entity_instance_id: str
+    entity_instance_id: str | None = None
+    source_id: str | None = None
+    section_id: str | None = None
+    markdown_asset_id: str | None = None
 
 
 class AtlasIndexScene(BaseModel):

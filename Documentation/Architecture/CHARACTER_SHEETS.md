@@ -67,11 +67,15 @@ sides: the weapon stores the *name* of its skill, and the sheet shows the knight
 A `reserved` block draws empty ruled space (wounds, history) with the note "Not tracked yet". It
 never shows data, and is replaced when a later slice adds the data model.
 
-### 6. Values are read only on the sheet
+### 6. Values are read only on the sheet, except experience checks
 
-Experience checks are ticked by rolls (write-back), and everything else is edited in the Ledger,
-one button away. Two editors of the same object would need two sets of validation and conflict
-handling.
+Everything else is edited in the Ledger, one button away. Two editors of the same object would need
+two sets of validation and conflict handling.
+
+Experience checks are ticked by rolls (write-back) and, since 2026-12-15, also by hand in the dice
+tray: a player at the table adds a check the Game Master grants, or removes one a roll ticked. It is
+an ordinary `PATCH` of the object with its `expected_revision`, so the Knowledge Graph's rule on who
+may edit applies (the owner and administrators). It is not a roll and is not in the roll log.
 
 ### 7. The layout says which rule a click rolls
 
@@ -124,7 +128,7 @@ blueprint, so a renamed rule will still need its layouts edited by hand.
 ### 11. A success ticks the check; later the Game Master decides
 
 (Decided 2026-12-15.) For now the rules tick an experience check on every success and critical,
-without asking anyone. Pendragon leaves a plain success to the Game Master, but that needs a table
+without asking anyone, and the player can correct the box by hand (decision 6). Pendragon leaves a plain success to the Game Master, but that needs a table
 where the Game Master is present.
 
 Far future, not planned yet: once ShreckTables replace Foundry as the place to play, a critical
@@ -222,8 +226,10 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   check ticked by a roll appears on the sheet at once.
 - **The tray** sits beside the sheet, or sticks to the bottom of a narrow window. It holds the
   modifier for the next roll, the result (the die, the outcome, the number rolled against, the
-  checks ticked, the trace) and the recent rolls, which show their result again when chosen. *Roll
+  checks ticked, the trace), one experience check to tick or untick by hand and the recent rolls, which show their result again when chosen. *Roll
   with options* opens the full panel with the other rules and inputs.
+- The result's look follows the outcome key of the d20 templates: `critical`, `success`, `failure`,
+  `fumble`. Another key is shown in a neutral card with its label.
 - A pair's roll and check are shown under the side's name ("Lustful"), although the log stores the
   property ("Chaste / Lustful").
 - The number rolled against is the rule's step named `target`, as in the d20 templates. A rule

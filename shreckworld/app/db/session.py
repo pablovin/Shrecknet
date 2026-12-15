@@ -89,6 +89,9 @@ def create_schema() -> None:
                     connection.execute(text(
                         f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
+                # Entity types without a layout keep the generated sheet form.
+                if table == "shreckworld_ontology_entities" and "sheet_layout" not in columns:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN sheet_layout JSON"))
         if "shreckworld_ontology_runs" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_ontology_runs")}
             for name, definition in {

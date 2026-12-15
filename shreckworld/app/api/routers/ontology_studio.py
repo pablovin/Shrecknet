@@ -39,6 +39,7 @@ class EntityCreate(Versioned):
     aliases: list[str] = Field(default_factory=list)
     parent_id: str | None = None
     ai_generation_allowed: bool = True
+    sheet_layout: dict | None = None
 
 class EntityPatch(Versioned):
     name: str | None = None
@@ -46,6 +47,7 @@ class EntityPatch(Versioned):
     aliases: list[str] | None = None
     parent_id: str | None = None
     ai_generation_allowed: bool | None = None
+    sheet_layout: dict | None = None  # null removes the layout
 
 class PropertyCreate(Versioned):
     name: str = Field(min_length=1)
@@ -160,7 +162,7 @@ def _data(payload: BaseModel, exclude: set[str] = {"expected_revision"}) -> dict
     return payload.model_dump(exclude=exclude, exclude_unset=True, exclude_none=False)
 
 def _patch(payload: BaseModel) -> dict:
-    return {k: v for k,v in _data(payload).items() if v is not None or k in {"parent_id", "inverse_name"}}
+    return {k: v for k,v in _data(payload).items() if v is not None or k in {"parent_id", "inverse_name", "sheet_layout"}}
 
 @router.get("/ontology")
 def get_graph(ontology_id: int, token: str = Depends(oauth2_scheme),

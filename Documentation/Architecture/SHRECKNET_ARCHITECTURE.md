@@ -38,7 +38,8 @@ a Player Knight) that Shrecknet stores as `:KGObject` nodes linked by
 in the same Neo4j database. Shrecknet reads the blueprint from ShreckWorld on
 every request, with the caller's token, and validates only the values being
 written. It reports blueprint drift when an object is read and never migrates
-stored values. See [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md).
+stored values. See [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md), and
+[Character sheets](CHARACTER_SHEETS.md) for how ShreckOS shows them as play sheets.
 ## Character identity chronology
 
 CharacterAgent embodiment is a source-boundary projection pipeline. SQL stores

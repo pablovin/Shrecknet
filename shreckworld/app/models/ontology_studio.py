@@ -30,6 +30,8 @@ class OntologyEntity(Base):
     deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Admin policy for future instance agents: may an agent create or fill this? Advisory today.
     ai_generation_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # How an instance's play sheet looks (app/schemas/sheet_layout.py); null = the generated form.
+    sheet_layout: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):

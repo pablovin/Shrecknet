@@ -1,0 +1,220 @@
+"""Sheet layout document (`shreck-sheet-layout/1`): how an entity type's play sheet looks.
+
+A layout is data on a blueprint entity type (`sheet_layout`). It holds no values and no rules:
+it names properties and relationships of the blueprint and says where they go on the sheet.
+References are **names**, not ids, so a layout travels in a blueprint bundle. A name that the
+blueprint does not have is not an error here (the sheet reports it and keeps working); this
+module only checks the document's shape. Canonical design:
+`Documentation/Architecture/CHARACTER_SHEETS.md`.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+LAYOUT_FORMAT = "shreck-sheet-layout/1"
+MAX_LAYOUT_CHARS = 64_000
+MAX_ROW_DEPTH = 2
+
+Name = Annotated[str, Field(min_length=1, max_length=200)]
+Label = Annotated[str, Field(min_length=1, max_length=120)]
+Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+SlotName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class Theme(_Strict):
+    """Colours of the sheet. Omitted ones use the application's own theme."""
+    paper: Colour | None = None
+    ink: Colour | None = None
+    heading: Colour | None = None
+    subheading: Colour | None = None
+    panel: Colour | None = None
+    panel_ink: Colour | None = None
+    badge: Colour | None = None
+    badge_ink: Colour | None = None
+
+
+class Where(_Strict):
+    """Keep linked objects whose property is (or is not) one of these values, ignoring case."""
+    property: Name
+    in_: list[str] | None = Field(default=None, alias="in", min_length=1, max_length=50)
+    not_in: list[str] | None = Field(default=None, min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def _one_test(self):
+        if (self.in_ is None) == (self.not_in is None):
+            raise ValueError("give either 'in' or 'not_in'")
+        return self
+
+
+class Source(_Strict):
+    """Objects linked to the sheet's object through a blueprint relationship."""
+    relationship: Name
+    direction: Literal["outgoing", "incoming"] = "outgoing"
+    # Keep only objects of this entity type or a descendant, e.g. Weapons among owned Items.
+    entity: Name | None = None
+    where: Where | None = None
+
+
+class PropertyField(_Strict):
+    property: Name
+    slot: SlotName = "current_value"
+    label: Label | None = None
+
+
+class LinkedField(_Strict):
+    """The linked objects' names, or one of their properties, joined into one value."""
+    linked: Source
+    label: Label
+    property: Name | None = None
+    join: str = Field(default=", ", min_length=1, max_length=10)
+
+
+# A plain string is short for {"property": "<name>"}.
+SheetField = Union[Name, PropertyField, LinkedField]
+Fields = Annotated[list[SheetField], Field(min_length=1, max_length=100)]
+
+
+class _Block(_Strict):
+    title: Label | None = None
+
+
+class _FieldsOrGroup(_Block):
+    """Fields by name, or every property of one `definition.sheet.group` in its order."""
+    fields: Fields | None = None
+    group: Name | None = None
+
+    @model_validator(mode="after")
+    def _one_selection(self):
+        if (self.fields is None) == (self.group is None):
+            raise ValueError("give either 'fields' or 'group'")
+        return self
+
+
+class IdentityBlock(_Block):
+    """The object's name as the sheet's title, with short fields under it."""
+    type: Literal["identity"]
+    fields: list[SheetField] = Field(default_factory=list, max_length=20)
+
+
+class PortraitBlock(_Block):
+    """The object's portrait, or the image in one of its properties (a coat of arms)."""
+    type: Literal["portrait"]
+    property: Name | None = None
+
+
+class StatsBlock(_FieldsOrGroup):
+    """A row of boxes: label above, value below."""
+    type: Literal["stats"]
+
+
+class ListBlock(_FieldsOrGroup):
+    """Name and value lines, with a check box for properties that have an improvement mark."""
+    type: Literal["list"]
+    style: Literal["lines", "table", "panel"] = "lines"
+    columns: int = Field(default=1, ge=1, le=4)
+    headers: list[Label] | None = Field(default=None, min_length=2, max_length=2)
+
+
+class PairsBlock(_FieldsOrGroup):
+    """Two-sided properties (`definition.opposite_name`); the right side is `total` - value."""
+    type: Literal["pairs"]
+    total: int = Field(ge=1, le=1000)
+
+
+class TableColumn(_Strict):
+    """One value per linked object: its name, its property, or the sheet object's own property
+    whose name is written in the linked object's property (a weapon's skill -> the skill's value)."""
+    label: Label
+    name: Literal[True] | None = None
+    property: Name | None = None
+    own_property_named_by: Name | None = None
+
+    @model_validator(mode="after")
+    def _one_value(self):
+        if sum(value is not None for value in (self.name, self.property, self.own_property_named_by)) != 1:
+            raise ValueError("give one of 'name', 'property' or 'own_property_named_by'")
+        return self
+
+
+class TableBlock(_Block):
+    """One row per linked object."""
+    type: Literal["table"]
+    source: Source
+    columns: list[TableColumn] = Field(min_length=1, max_length=8)
+
+
+class LinkedBlock(_Block):
+    """A card per linked object with some of its values; the name opens its own sheet."""
+    type: Literal["linked"]
+    source: Source
+    subtitle: Name | None = None
+    fields: list[SheetField] = Field(default_factory=list, max_length=40)
+    columns: int = Field(default=2, ge=1, le=4)
+
+
+class TextBlock(_Block):
+    """Running text: "Label: value" paragraphs and, with `description`, the object's own text."""
+    type: Literal["text"]
+    fields: list[SheetField] = Field(default_factory=list, max_length=40)
+    description: bool = False
+    columns: int = Field(default=1, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def _something(self):
+        if not self.fields and not self.description:
+            raise ValueError("give 'fields' or 'description': true")
+        return self
+
+
+class ReservedBlock(_Block):
+    """An empty ruled space for something the blueprint can't hold yet; it never shows data."""
+    type: Literal["reserved"]
+    columns: list[Label] = Field(default_factory=list, max_length=6)
+    rows: int = Field(default=0, ge=0, le=30)
+    labels: list[Label] = Field(default_factory=list, max_length=20)
+
+
+class RowBlock(_Block):
+    """Blocks side by side."""
+    type: Literal["row"]
+    columns: list["Column"] = Field(min_length=1, max_length=4)
+
+
+Block = Annotated[Union[IdentityBlock, PortraitBlock, StatsBlock, ListBlock, PairsBlock, TableBlock,
+                        LinkedBlock, TextBlock, ReservedBlock, RowBlock], Field(discriminator="type")]
+
+
+class Column(_Strict):
+    width: int = Field(default=1, ge=1, le=12)
+    blocks: list[Block] = Field(min_length=1, max_length=30)
+
+
+class Page(_Strict):
+    title: Label
+    columns: list[Column] = Field(min_length=1, max_length=4)
+
+
+def _row_depth(columns: list[Column]) -> int:
+    return max((1 + _row_depth(block.columns) for column in columns for block in column.blocks
+                if isinstance(block, RowBlock)), default=0)
+
+
+class SheetLayout(_Strict):
+    format: Literal["shreck-sheet-layout/1"]
+    theme: Theme = Field(default_factory=Theme)
+    pages: list[Page] = Field(min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def _shallow(self):
+        if any(_row_depth(page.columns) > MAX_ROW_DEPTH for page in self.pages):
+            raise ValueError(f"rows can be nested at most {MAX_ROW_DEPTH} deep")
+        return self
+
+
+RowBlock.model_rebuild()

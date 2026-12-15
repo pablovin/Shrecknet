@@ -106,6 +106,15 @@ was added read as `true`, which matches the earlier behaviour.
 Use the existing `description` field to tell both people and agents what a
 definition means and how to fill it. There is no separate agent-only description.
 
+### Sheet layout
+
+An entity type may carry `sheet_layout`: a `shreck-sheet-layout/1` document that says how its
+objects look in ShreckOS Character Sheets. It is `null` by default. Send it on `POST /entities` or
+`PATCH /entities/{id}`; `null` in a `PATCH` removes it, and leaving it out keeps it. The graph,
+revision snapshots, the member-readable blueprint and bundles include it. ShreckWorld checks the
+document's shape (HTTP 422, `Invalid sheet_layout: <where>: <reason>`), not whether the properties
+it names exist. Document format and design: [Character sheets](../Architecture/CHARACTER_SHEETS.md).
+
 ### Blueprint bundles (export and import)
 
 `GET /export` returns `application/zip` with
@@ -114,7 +123,7 @@ definition means and how to fill it. There is no separate agent-only description
 ```
 manifest.json                 format, format_version, name, description, exported_at,
                               source_revision, counts, blueprints (file order), relationships
-blueprints/001-item.json      {name, description, aliases, parent, ai_generation_allowed,
+blueprints/001-item.json      {name, description, aliases, parent, ai_generation_allowed, sheet_layout?,
                                properties: [{name, data_type, description, required, cardinality,
                                              constraints, semantic_type, definition, value_schema,
                                              ai_generation_allowed}]}
@@ -122,7 +131,9 @@ relationships.json            [{name, source, target, description, cardinality, 
                                 ai_generation_allowed}]
 ```
 
-`format` is `shreckworld.ontology-blueprints` and `format_version` is `1`. A
+`format` is `shreckworld.ontology-blueprints` and `format_version` is `1`, or
+`2` when at least one blueprint has a `sheet_layout` (older servers refuse version 2 with a message
+naming the version, and keep importing version 1). Both versions can be imported. A
 blueprint holds one entity type and only its own properties; inherited ones stay
 on the parent's file. Properties are ordered by `definition.sheet.order`, then by
 name. `definition` and `value_schema` are copied verbatim, custom keys included.
@@ -136,17 +147,18 @@ as one JSON document with `blueprints` and `relationships` inline),
 
 - The bundle must be self-contained: every `parent`, `source` and `target`
   names a blueprint in it. Names are unique ignoring case, inheritance is
-  acyclic, and every property passes the same `validate_property_spec` check as
-  a manual create. Anything else is HTTP 422 with
+  acyclic, and every property and `sheet_layout` passes the same check as a
+  manual create. Anything else is HTTP 422 with
   `Invalid blueprint bundle: <reason>`. A newer `format_version`, a file over
   5 MB and an unsafe or missing archive path are also 422.
 - Matching is by name, ignoring case: entity types by name, properties by name
   within their type, relationships by source, name and target.
-- **Existing definitions are never changed.** Missing entity types, properties
-  and relationships are created. Matches are listed under `unchanged`. When a
+- **Existing definitions are never changed.** Missing entity types, properties,
+  sheet layouts and relationships are created: a type that exists without a layout gets the
+  bundle's, and one that has a layout keeps it. Matches are listed under `unchanged`. When a
   match differs in a way that matters, it is also listed under `conflicts` with
-  `reason` `parent_differs` or `data_type_differs`, plus the `existing` and
-  `incoming` values. Conflicts don't block the import.
+  `reason` `parent_differs`, `data_type_differs` or `layout_differs`, plus the `existing` and
+  `incoming` values (both `null` for a layout). Conflicts don't block the import.
 - If a soft-deleted entity type has the same exact name, its row is reused with
   the imported fields, and its old properties are removed.
 - The import is one revision. A bundle that adds nothing creates no revision.
@@ -160,8 +172,9 @@ Response:
   "dry_run": false, "bundle": {"name": "Pendragon 6e", "source_revision": 135},
   "base_revision": 0, "revision": 1,
   "created": {"entities": ["Item"], "properties": [{"entity": "Item", "name": "Value"}],
-              "relationships": [{"source": "Player Knight", "name": "owns", "target": "Item"}]},
-  "unchanged": {"entities": [], "properties": [], "relationships": []},
+              "relationships": [{"source": "Player Knight", "name": "owns", "target": "Item"}],
+              "layouts": ["Player Knight"]},
+  "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": []},
   "conflicts": [],
   "graph": {"revision": 1, "entities": [], "properties": [], "relationships": []}
 }
@@ -411,11 +424,12 @@ Deploy Shrecknet config publisher and `shreckconfig` before ShreckWorld
 API/workers to ensure model targets are present. New SQL tables are additive,
 imported in `app.models`, and created by existing ShreckWorld schema setup.
 `create_schema()` adds `ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1` to the
-entity, property and relationship tables of an existing database; no manual
-migration is needed. To roll back, run the previous image: it ignores the column.
+entity, property and relationship tables of an existing database, and the nullable
+`sheet_layout` to the entity table; no manual migration is needed. To roll back, run the
+previous image: it ignores the columns.
 Backups should retain the existing ShreckWorld SQLite data. Legacy
 Shrecknet/Core models and graph instances remain unchanged.
 
-Run `cd shreckworld && pytest tests/test_ontology_studio.py tests/test_ontology_bundles.py`, then the
+Run `cd shreckworld && pytest tests/test_ontology_studio.py tests/test_ontology_bundles.py tests/test_sheet_layouts.py`, then the
 full ShreckWorld suite. This change does not include the separate
 ShreckOS frontend repository or its production build.

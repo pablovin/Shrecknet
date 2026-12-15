@@ -1,4 +1,7 @@
-"""Portable Ontology Studio blueprint bundle contract (format version 1).
+"""Portable Ontology Studio blueprint bundle contract (format versions 1 and 2).
+
+Version 2 adds `sheet_layout` to a blueprint. A bundle without any layout is still written as
+version 1, so older servers keep importing it.
 
 A bundle is self-contained: parents and relationship ends refer to blueprints in the
 same bundle by name. It carries no world-local ids, revisions, review state or source
@@ -11,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 BUNDLE_FORMAT = "shreckworld.ontology-blueprints"
-BUNDLE_FORMAT_VERSION = 1
+BUNDLE_FORMAT_VERSION = 2
 
 
 class _Strict(BaseModel):
@@ -46,6 +49,7 @@ class BundleBlueprint(_Strict):
     aliases: list[str] = Field(default_factory=list)
     parent: str | None = None
     ai_generation_allowed: bool = True
+    sheet_layout: dict | None = None
     properties: list[BundleProperty] = Field(default_factory=list)
 
     _name = field_validator("name")(_clean_name)

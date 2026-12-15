@@ -54,6 +54,7 @@ from app.services.audit_service import AuditService
 from app.services.background_job_service import BackgroundJobService
 from uuid import UUID
 
+from app.schemas.atlas import AtlasNarrativeSourceIds, AtlasNarrativeSourceSceneCounts
 from app.schemas.atlas import AtlasFolioCreate, AtlasWorldWeb, AtlasFolioDetailRead, AtlasFolioPatch, AtlasSourcePage, AtlasScenePage, AtlasAuthor, AtlasRelationshipPage, AtlasSourceEntityIds, AtlasSourceEntitySceneCounts
 from app.services.atlas_folio_service import AtlasFolioService
 from app.services.ontology_instance_service import FolioCreateConflict
@@ -209,12 +210,22 @@ async def get_scene_source_counts(
     )
 
 
+@router.post("/{ontology_id}/narrative-source-scene-counts", response_model=AtlasNarrativeSourceSceneCounts)
+async def get_narrative_source_scene_counts(
+    ontology_id: Annotated[int, Path(ge=1)],
+    payload: AtlasNarrativeSourceIds,
+    reader: AtlasDiscoveryService = Depends(_atlas_reader),
+) -> dict:
+    return await reader.narrative_source_scene_counts(ontology_id=ontology_id, source_ids=payload.source_ids)
+
+
 @router.get("/{ontology_id}/scenes", response_model=AtlasScenePage)
 async def get_scene_index(
     ontology_id: int = Path(..., ge=1),
     query: str | None = Query(None, max_length=500),
     related_entity_id: str | None = Query(None, max_length=250),
     source_entity_id: str | None = Query(None, max_length=250),
+    source_id: str | None = Query(None, min_length=1, max_length=250),
     has_perspectives: bool = False,
     related_only: bool = False,
     skip: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100),
@@ -227,7 +238,7 @@ async def get_scene_index(
     role = actor.role.value if hasattr(actor.role, "value") else str(actor.role)
     return await reader.scenes(
         ontology_id=ontology_id, query=query, related_entity_id=related_entity_id,
-        source_entity_id=source_entity_id, has_perspectives=has_perspectives, related_only=related_only,
+        source_entity_id=source_entity_id, source_id=source_id, has_perspectives=has_perspectives, related_only=related_only,
         include_private=role.lower() == UserRole.ADMIN.value, skip=skip, limit=limit,
     )
 

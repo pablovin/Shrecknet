@@ -72,6 +72,8 @@ class KnowledgeGraphObject(BaseModel):
     calculated: list[KnowledgeGraphCalculatedValue] = Field(default_factory=list)
     owner_id: int | None = None
     can_edit: bool
+    # Also true for Game Masters, who may send `values` (and nothing else) for any object.
+    can_change_values: bool = False
     revision: int
     blueprint_revision: int
     current_blueprint_revision: int

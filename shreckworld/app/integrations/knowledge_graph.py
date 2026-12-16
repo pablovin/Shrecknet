@@ -34,9 +34,11 @@ class KnowledgeGraphObject(BaseModel):
     # holds the formula's result and a rule can't set the slot.
     calculated: list[dict] = []
     revision: int
-    # Shrecknet's answer for the caller: the object's owner or an admin. Live play lets these
-    # users (and Game Masters) roll for the object.
+    # Shrecknet's answers for the caller. `can_edit`: the object's owner or an admin; live play
+    # lets these users (and Game Masters) roll for the object. `can_change_values`: also a Game
+    # Master; who may roll a rule that writes to the object.
     can_edit: bool = False
+    can_change_values: bool = False
     # `KGLinkRead` items: id, relationship_id, direction, object_id, object_alias, object_entity_id
     links: list[dict] = []
 

@@ -250,3 +250,21 @@ def test_value_slots_may_carry_a_formula(db):
         db.rollback()
     with pytest.raises(HTTPException, match="can be calculated"):
         studio.update_property(db, 7, created["id"], {"cardinality": "many"}, 2, "admin")
+
+
+def test_a_list_property_names_the_fields_of_its_entries():
+    from app.services.ontology_studio import validate_property_spec
+
+    def spec(fields, data_type="json", cardinality="many"):
+        return {"data_type": data_type, "cardinality": cardinality,
+                "value_schema": {"current_value": {"type": data_type, "required": True, "fields": fields}}}
+
+    validate_property_spec(spec({"damage": {"type": "integer", "label": "DMG"}, "treated": {"type": "boolean"}}))
+    for wrong in (spec({}), spec([]), spec({"id": {"type": "text"}}), spec({"Damage": {"type": "integer"}}),
+                  spec({"damage": {"type": "json"}}), spec({"damage": {"type": "integer", "unit": "D6"}}),
+                  spec({"damage": {"type": "integer", "label": " "}}),
+                  spec({"damage": {"type": "integer"}}, cardinality="one"),
+                  spec({"damage": {"type": "integer"}}, data_type="text")):
+        with pytest.raises(HTTPException) as refused:
+            validate_property_spec(wrong)
+        assert refused.value.status_code == 422

@@ -3,7 +3,7 @@
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:
 every signed-in user may read a world's objects; only the owner or an admin may
-change or delete one. Blueprint drift is reported, never migrated. Values with a
+change or delete one, except that a Game Master may change the values of any. Blueprint drift is reported, never migrated. Values with a
 formula are calculated on every read and never stored (`knowledge_graph_formulas`).
 """
 from __future__ import annotations
@@ -80,6 +80,12 @@ def _is_admin(actor: User) -> bool:
     return has_role(UserRole(role.lower()), UserRole.ADMIN)
 
 
+def _is_game_master(actor: User) -> bool:
+    """The `gm` role, which is not a step of the role hierarchy (`app.core.roles`)."""
+    role = actor.role.value if hasattr(actor.role, "value") else str(actor.role)
+    return role.lower() == UserRole.GM.value
+
+
 class KnowledgeGraphService:
     def __init__(self, sql_session: AsyncSession, store: KnowledgeGraphStore,
                  blueprint_loader: BlueprintLoader = fetch_blueprint):
@@ -108,6 +114,18 @@ class KnowledgeGraphService:
     def _require_edit(self, obj: dict[str, Any], actor: User) -> None:
         if not self._can_edit(obj, actor):
             raise KGForbidden("Only the object's owner or an admin can change it")
+
+    def _can_change_values(self, obj: dict[str, Any], actor: User) -> bool:
+        return self._can_edit(obj, actor) or _is_game_master(actor)
+
+    def _require_update(self, obj: dict[str, Any], actor: User, payload: KGObjectUpdate) -> None:
+        """A Game Master writes values on any object and nothing else of it."""
+        if self._can_edit(obj, actor):
+            return
+        if not self._can_change_values(obj, actor):
+            raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
+        if payload.model_fields_set - {"expected_revision", "values"}:
+            raise KGForbidden("A Game Master can change only the values of someone else's object")
 
     @staticmethod
     def _encode(values: dict[str, Any]) -> str:
@@ -146,7 +164,7 @@ class KnowledgeGraphService:
             calculated=[KGCalculatedValue(property_id=item.property_id, slot=item.slot, calculated=item.calculated,
                                           typed=(obj["values"].get(item.property_id) or {}).get(item.slot),
                                           problem=item.problem) for item in results],
-            can_edit=self._can_edit(obj, actor), revision=obj["revision"],
+            can_edit=self._can_edit(obj, actor), can_change_values=self._can_change_values(obj, actor), revision=obj["revision"],
             blueprint_revision=obj["blueprint_revision"], current_blueprint_revision=blueprint.revision,
             blueprint_stale=obj["blueprint_revision"] < blueprint.revision,
             drift=rules.drift(blueprint, obj["entity_id"], values, outgoing),
@@ -206,7 +224,7 @@ class KnowledgeGraphService:
                             token: str) -> KGObjectRead:
         await self._require_ontology(ontology_id)
         obj = await self._object(ontology_id, object_id)
-        self._require_edit(obj, actor)
+        self._require_update(obj, actor, payload)
         if obj["revision"] != payload.expected_revision:
             raise KGConflict("Object revision conflict; reload before editing")
         overlap = set(payload.values) & set(payload.remove_property_ids)

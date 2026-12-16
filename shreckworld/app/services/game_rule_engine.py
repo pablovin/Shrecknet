@@ -1,12 +1,13 @@
 """Pure interpreter for `shreck-rule/1` rule documents: validation, blueprint warnings,
 the published `resolution` envelope, and execution (with optional fixed sandbox dice).
 
-Inputs are objects, properties chosen by semantic type, numbers entered at run time and objects
-linked through a Knowledge Graph relationship; steps read, roll, compute or call another rule;
-values are numbers, true/false and dice (`4D6`); outcomes may carry `effects` that set value slots of the chosen properties (write-back, applied
-by the caller: Documentation/Architecture/GAME_ENGINE_PLAY.md, decisions 7-12).
+Inputs are objects, objects linked through a Knowledge Graph relationship, properties (chosen by
+semantic type or found by name), entries of a list property, numbers and check boxes; steps read,
+roll, compute or call another rule; values are numbers, true/false and dice (`4D6`); outcomes may
+carry `effects` that set value slots or add, change and remove entries of a list (write-back,
+applied by the caller: Documentation/Architecture/GAME_ENGINE_PLAY.md).
 
-No database, HTTP or randomness of its own: callers pass the blueprint, the Knowledge Graph
+No database, HTTP or dice of its own: callers pass the blueprint, the Knowledge Graph
 objects, the called rules and a dice function. The contract is documented in
 Documentation/Architecture/GAME_ENGINE_RULES.md ("Rule document format").
 """
@@ -16,8 +17,9 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
+from uuid import uuid4
 
 from shreckrules.dice import MAX_DICE, MAX_SIDES, MIN_SIDES, Dice, parse_dice
 from shreckrules.expressions import (
@@ -30,13 +32,15 @@ from shreckrules.expressions import is_whole as _is_whole
 
 RULE_FORMAT = "shreck-rule/1"
 MAX_DOCUMENT_CHARS = 32_000
-MAX_INPUTS, MAX_STEPS, MAX_OUTCOMES = 10, 50, 20
+MAX_INPUTS, MAX_STEPS, MAX_OUTCOMES = 20, 50, 20
 MAX_CALL_DEPTH, MAX_RUN_STEPS = 4, 1000
 MAX_EFFECTS = 10
+MAX_ENTRY_FIELDS, MAX_ENTRY_TEXT = 20, 500
 CURRENT_VALUE = "current_value"
 # Value slot types an effect can set (the property's `data_type` for `current_value`, else the
 # slot's `value_schema` type).
 SETTABLE_TYPES = {"integer", "number", "boolean"}
+LIST_EFFECTS = {"add", "change", "remove"}
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLOT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -46,6 +50,7 @@ OPERATORS = EXPRESSION_OPERATORS | {"outcome"}
 NUMBER, BOOLEAN, DICE = "number", "boolean", "dice"
 CALL = "call"  # a call step's value is the callee's outcome key, tested with the `outcome` operator
 OBJECT_KINDS = {"object", "linked"}
+VALUE_KINDS = {"number": NUMBER, "boolean": BOOLEAN}  # inputs that are values of the rule, and their type
 
 # Callee lookup for validation: rule id -> {"name", "document"} of a saved rule of the same world.
 RuleLoader = Callable[[str], Mapping[str, Any] | None]
@@ -68,6 +73,21 @@ def digest(document: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def found_by_name(item: Mapping[str, Any]) -> bool:
+    """A property input that the server finds by the property's name: nobody chooses it."""
+    return item["kind"] == "property" and "property" in item
+
+
+def has_default(item: Mapping[str, Any]) -> bool:
+    """A value input that may be left out of a run or a call (an unticked box is false)."""
+    return item["kind"] == "boolean" or (item["kind"] == "number" and "default" in item)
+
+
+def value_kind(value: Any) -> str | None:
+    """The type of a value given for an input: a number, true/false, or None for an id."""
+    return None if isinstance(value, str) else BOOLEAN if isinstance(value, bool) else NUMBER
+
+
 def call_steps(document: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
     steps = document.get("steps") if isinstance(document, Mapping) else None
     return [(i, step) for i, step in enumerate(steps if isinstance(steps, list) else [])
@@ -81,6 +101,8 @@ class _Validator:
         self.errors: list[dict[str, str]] = []
         # call step id -> the callee's interface, or None when the callee is not resolved
         self.calls: dict[str, dict[str, Any] | None] = {}
+        # key -> input, for the valid inputs read so far
+        self.inputs: dict[str, Mapping[str, Any]] = {}
 
     def error(self, path: str, message: str) -> None:
         if len(self.errors) < 100:
@@ -92,6 +114,10 @@ class _Validator:
             self.error(f"{prefix}{key}", "Unknown field")
         for key in sorted(required - set(value)):
             self.error(f"{prefix}{key}", "Required")
+
+    def named(self, name: Any) -> Mapping[str, Any]:
+        """The input declared under `name` so far ({} when there is none)."""
+        return self.inputs.get(name, {}) if isinstance(name, str) else {}
 
     def label(self, path: str, value: Any) -> None:
         if not isinstance(value, str) or not value.strip() or len(value) > 100:
@@ -177,10 +203,10 @@ class _Validator:
             if callee is None:
                 return None  # unresolved callee (format-only check): checked when it is resolved
             if rest not in callee["variables"]:
-                self.error(path, f"The called rule {callee['name']!r} has no number input or step {rest!r}")
+                self.error(path, f"The called rule {callee['name']!r} has no number or check box input or step {rest!r}")
                 return None
             return callee["variables"][rest]
-        self.error(path, "Must name a number input or a step declared earlier")
+        self.error(path, "Must name a number or check box input or a step declared earlier")
         return None
 
     def outcome(self, path: str, args: Any) -> None:
@@ -218,9 +244,48 @@ class _Validator:
         elif "default" in bounds and not bounds.get("min", -math.inf) <= bounds["default"] <= bounds.get("max", math.inf):
             self.error(f"{path}.default", "Must lie between min and max")
 
-    def effects(self, path: str, effects: Any, input_kinds: Mapping[str, str],
-                variables: Mapping[str, str | None]) -> None:
-        """An outcome's `effects`: `{"op": "set", "property", "slot"?, "value"}` entries."""
+    def property_input(self, path: str, item: Mapping[str, Any]) -> None:
+        """A property chosen by `semantic_type` when the rule runs, or the one named `property`."""
+        if "property" in item:
+            self.keys(path, item, {"key", "kind", "label", "object", "property", "optional"},
+                      {"key", "kind", "label", "object"})
+            if not isinstance(item["property"], str) or not item["property"].strip() or len(item["property"]) > 200:
+                self.error(f"{path}.property", "Must be non-empty text of at most 200 characters")
+            if not isinstance(item.get("optional", False), bool):
+                self.error(f"{path}.optional", "Must be true or false")
+            return
+        self.keys(path, item, {"key", "kind", "label", "object", "semantic_type"},
+                  {"key", "kind", "label", "object", "semantic_type"})
+        semantic = item.get("semantic_type")
+        if "semantic_type" in item and (not isinstance(semantic, str) or not semantic.strip() or len(semantic) > 100):
+            self.error(f"{path}.semantic_type", "Must be non-empty text of at most 100 characters")
+
+    def written_property(self, path: str, name: Any) -> None:
+        """A property input whose value the rule changes, or whose entries it offers."""
+        item = self.named(name)
+        if item.get("kind") != "property":
+            self.error(path, "Must name a property input")
+        elif item.get("optional"):
+            self.error(path, "Must not be an optional property")
+
+    def where(self, path: str, where: Any) -> None:
+        """A filter on a list's entries: every field equals its literal."""
+        if not isinstance(where, dict) or not 1 <= len(where) <= MAX_ENTRY_FIELDS:
+            self.error(path, f"Must be an object of 1 to {MAX_ENTRY_FIELDS} fields")
+            return
+        for field, value in where.items():
+            if not isinstance(field, str) or not KEY_PATTERN.match(field):
+                self.error(f"{path}.{field}", "Must match ^[a-z][a-z0-9_]{0,39}$")
+            elif not isinstance(value, (bool, str)) and not _is_number(value):
+                self.error(f"{path}.{field}", "Must be a number, true, false or text")
+
+    def condition(self, path: str, expr: Any, variables: Mapping[str, str | None]) -> None:
+        kind = self.expression(path, expr, variables)
+        if kind is not None and kind != BOOLEAN:
+            self.error(path, "Must be a condition (true/false)")
+
+    def effects(self, path: str, effects: Any, variables: Mapping[str, str | None]) -> None:
+        """An outcome's `effects`: `set` a value slot, or `add`, `change` and `remove` list entries."""
         if not isinstance(effects, list) or len(effects) > MAX_EFFECTS:
             self.error(path, f"Must be a list of at most {MAX_EFFECTS} effects")
             return
@@ -230,12 +295,18 @@ class _Validator:
             if not isinstance(effect, dict):
                 self.error(where, "Must be an object")
                 continue
-            self.keys(where, effect, {"op", "property", "slot", "value"}, {"op", "property", "value"})
-            if "op" in effect and effect["op"] != "set":
-                self.error(f"{where}.op", "Must be 'set'")
+            if "when" in effect:
+                self.condition(f"{where}.when", effect["when"], variables)
+            op = effect.get("op")
+            if isinstance(op, str) and op in LIST_EFFECTS:
+                self.list_effect(where, effect, variables)
+                continue
+            self.keys(where, effect, {"op", "property", "slot", "value", "when"}, {"op", "property", "value"})
+            if "op" in effect and op != "set":
+                self.error(f"{where}.op", "Must be 'set', 'add', 'change' or 'remove'")
             prop = effect.get("property")
-            if "property" in effect and input_kinds.get(prop) != "property":
-                self.error(f"{where}.property", "Must name a property input")
+            if "property" in effect:
+                self.written_property(f"{where}.property", prop)
             slot = effect.get("slot", CURRENT_VALUE)
             if not isinstance(slot, str) or not SLOT_PATTERN.match(slot):
                 self.error(f"{where}.slot", "Must match ^[a-z][a-z0-9_]{0,59}$")
@@ -246,6 +317,65 @@ class _Validator:
             if "value" in effect:
                 if self.expression(f"{where}.value", effect["value"], variables) == DICE:
                     self.error(f"{where}.value", "Must be a number or a condition")
+
+    def list_effect(self, path: str, effect: Mapping[str, Any], variables: Mapping[str, str | None]) -> None:
+        op = effect["op"]
+        values = {"values"} if op != "remove" else set()
+        if op == "add":
+            self.keys(path, effect, {"op", "when", "list"} | values, {"list"} | values)
+        elif "entry" in effect:
+            self.keys(path, effect, {"op", "when", "entry"} | values, values)
+            if self.named(effect["entry"]).get("kind") != "entry":
+                self.error(f"{path}.entry", "Must name an entry input")
+        else:
+            self.keys(path, effect, {"op", "when", "list", "where"} | values, {"list"} | values)
+            if "where" in effect:
+                self.where(f"{path}.where", effect["where"])
+        if "list" in effect:
+            self.written_property(f"{path}.list", effect["list"])
+        if not values or "values" not in effect:
+            return
+        written = effect["values"]
+        if not isinstance(written, dict) or not 1 <= len(written) <= MAX_ENTRY_FIELDS:
+            self.error(f"{path}.values", f"Must be an object of 1 to {MAX_ENTRY_FIELDS} fields")
+            return
+        for field, value in written.items():
+            where = f"{path}.values.{field}"
+            if not isinstance(field, str) or not KEY_PATTERN.match(field) or field == "id":
+                self.error(where, "Must match ^[a-z][a-z0-9_]{0,39}$ and not be 'id'")
+            elif isinstance(value, str):
+                if len(value) > MAX_ENTRY_TEXT:
+                    self.error(where, f"Text has at most {MAX_ENTRY_TEXT} characters")
+            elif self.expression(where, value, variables) == DICE:
+                self.error(where, "Must be a number, a condition or text")
+
+    def read(self, path: str, step: Mapping[str, Any], variables: Mapping[str, str | None]) -> str:
+        """Check a `read` of a property's value slot or of a chosen entry's field; return its type."""
+        common = {"id", "op", "as", "default"}
+        if "entry" in step:
+            self.keys(path, step, common | {"entry", "field"}, {"id", "op", "field"})
+            if self.named(step["entry"]).get("kind") != "entry":
+                self.error(f"{path}.entry", "Must name an entry input")
+            if "field" in step and (not isinstance(step["field"], str) or not KEY_PATTERN.match(step["field"])):
+                self.error(f"{path}.field", "Must match ^[a-z][a-z0-9_]{0,39}$")
+        else:
+            self.keys(path, step, common | {"property", "slot"}, {"id", "op", "property"})
+            item = self.named(step.get("property"))
+            if "property" in step and item.get("kind") != "property":
+                self.error(f"{path}.property", "Must name a property input")
+            elif item.get("optional") and "default" not in step:
+                self.error(f"{path}.default", "Required: the property is optional")
+            if "slot" in step and (not isinstance(step["slot"], str) or not SLOT_PATTERN.match(step["slot"])):
+                self.error(f"{path}.slot", "Must match ^[a-z][a-z0-9_]{0,59}$")
+        kind = step.get("as", NUMBER)
+        if kind not in (NUMBER, BOOLEAN, DICE):
+            self.error(f"{path}.as", "Must be 'number', 'boolean' or 'dice'")
+            kind = NUMBER
+        if "default" in step:
+            found = self.expression(f"{path}.default", step["default"], variables)
+            if found is not None and found != kind:
+                self.error(f"{path}.default", "Must be dice" if kind == DICE else f"Must be a {kind}")
+        return kind
 
     def entity_ids(self, path: str, item: Mapping[str, Any]) -> None:
         ids = item.get("entity_ids")
@@ -266,17 +396,19 @@ class _Validator:
         if not isinstance(bindings, dict):
             bindings = {}
         reported: set[str] = set()
+        types: dict[str, str | None] = {}
         for key, binding in bindings.items():
             where = f"{path}.inputs.{key}"
             if isinstance(binding, str):
-                if input_kinds.get(binding) not in OBJECT_KINDS | {"property"}:
+                if input_kinds.get(binding) not in OBJECT_KINDS | {"property", "entry"}:
                     reported.add(key)
-                    self.error(where, "Must name an object, linked or property input of this rule "
+                    self.error(where, "Must name an object, linked, property or entry input of this rule "
                                       "(pass numbers as an expression)")
             else:
-                kind = self.expression(where, binding, variables)
-                if kind is not None and kind != NUMBER:
-                    self.error(where, "Must be a number")
+                types[key] = self.expression(where, binding, variables)
+                if types[key] == DICE:
+                    reported.add(key)
+                    self.error(where, "Must be a number or a condition")
         if load_rule is None or not isinstance(rule_id, str):
             return
         callee = load_rule(rule_id)
@@ -300,8 +432,11 @@ class _Validator:
             binding, where = bindings.get(key), f"{path}.inputs.{key}"
             if key in reported:
                 continue
-            if binding is None:
-                if item["kind"] != "number" or "default" not in item:
+            if found_by_name(item):
+                if binding is not None:
+                    self.error(where, f"The called rule {interface['name']!r} finds this property by its name")
+            elif binding is None:
+                if not has_default(item):
                     self.error(where, f"Required by the called rule {interface['name']!r}")
             elif item["kind"] in OBJECT_KINDS and not (isinstance(binding, str)
                                                        and input_kinds.get(binding) in OBJECT_KINDS):
@@ -309,8 +444,12 @@ class _Validator:
             elif item["kind"] == "property" and not (isinstance(binding, str)
                                                      and input_kinds.get(binding) == "property"):
                 self.error(where, "Must name a property input of this rule")
-            elif item["kind"] == "number" and isinstance(binding, str):
-                self.error(where, "Must be a number expression")
+            elif item["kind"] == "entry" and not (isinstance(binding, str) and input_kinds.get(binding) == "entry"):
+                self.error(where, "Must name an entry input of this rule")
+            elif item["kind"] in VALUE_KINDS and isinstance(binding, str):
+                self.error(where, "Must be a number expression" if item["kind"] == "number" else "Must be a condition")
+            elif item["kind"] in VALUE_KINDS and types.get(key) not in (None, VALUE_KINDS[item["kind"]]):
+                self.error(where, "Must be a number" if item["kind"] == "number" else "Must be true or false")
         for key in sorted(set(bindings) - set(interface["inputs"])):
             self.error(f"{path}.inputs.{key}", f"The called rule {interface['name']!r} has no input {key!r}")
 
@@ -421,27 +560,33 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
                 v.error(f"{path}.relationship", "Must be non-empty text of at most 200 characters")
             v.entity_ids(path, item)
         elif kind == "property":
-            v.keys(path, item, {"key", "kind", "label", "object", "semantic_type"},
-                   {"key", "kind", "label", "object", "semantic_type"})
+            v.property_input(path, item)
             if "object" in item and item["object"] not in object_like:
                 v.error(f"{path}.object", "Must name an object or linked input declared before it")
-            semantic = item.get("semantic_type")
-            if "semantic_type" in item and (not isinstance(semantic, str) or not semantic.strip()
-                                            or len(semantic) > 100):
-                v.error(f"{path}.semantic_type", "Must be non-empty text of at most 100 characters")
+        elif kind == "entry":
+            v.keys(path, item, {"key", "kind", "label", "list", "where"}, {"key", "kind", "label", "list"})
+            if "list" in item:
+                v.written_property(f"{path}.list", item["list"])
+            if "where" in item:
+                v.where(f"{path}.where", item["where"])
+        elif kind == "boolean":
+            v.keys(path, item, {"key", "kind", "label", "default"}, {"key", "kind", "label"})
+            if not isinstance(item.get("default", False), bool):
+                v.error(f"{path}.default", "Must be true or false")
         elif kind == "number":
             v.keys(path, item, {"key", "kind", "label", "default", "min", "max", "integer"}, {"key", "kind", "label"})
             v.number_input(path, item)
         else:
-            v.error(f"{path}.kind", "Must be 'object', 'property', 'number' or 'linked'")
+            v.error(f"{path}.kind", "Must be 'object', 'linked', 'property', 'entry', 'number' or 'boolean'")
         if "label" in item:
             v.label(f"{path}.label", item["label"])
         if isinstance(key, str) and key not in names:
             names.add(key)
-            if kind in OBJECT_KINDS | {"property", "number"}:
+            if isinstance(kind, str) and kind in OBJECT_KINDS | {"property", "entry"} | set(VALUE_KINDS):
                 input_kinds[key] = kind
-            if kind == "number":
-                variables[key] = NUMBER
+                v.inputs[key] = item
+                if kind in VALUE_KINDS:
+                    variables[key] = VALUE_KINDS[kind]
     if inputs and not object_inputs:
         v.error("inputs", "At least one object input is required")
 
@@ -463,15 +608,7 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
             step_id = None
         kind: str | None = NUMBER
         if op == "read":
-            v.keys(path, step, {"id", "op", "property", "slot", "as"}, {"id", "op", "property"})
-            if step.get("as", NUMBER) not in (NUMBER, DICE):
-                v.error(f"{path}.as", "Must be 'number' or 'dice'")
-            elif step.get("as") == DICE:
-                kind = DICE
-            if "property" in step and input_kinds.get(step["property"]) != "property":
-                v.error(f"{path}.property", "Must name a property input")
-            if "slot" in step and (not isinstance(step["slot"], str) or not SLOT_PATTERN.match(step["slot"])):
-                v.error(f"{path}.slot", "Must match ^[a-z][a-z0-9_]{0,59}$")
+            kind = v.read(path, step, variables)
         elif op == "roll" and "dice" in step:
             v.keys(path, step, {"id", "op", "dice"}, {"id", "op", "dice"})
             rolled = v.expression(f"{path}.dice", step["dice"], variables)
@@ -537,11 +674,9 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
         elif not last and "when" not in outcome:
             v.error(f"{path}.when", "Only the last outcome may omit its condition")
         elif "when" in outcome:
-            kind = v.expression(f"{path}.when", outcome["when"], variables)
-            if kind is not None and kind != BOOLEAN:
-                v.error(f"{path}.when", "Must be a condition (true/false)")
+            v.condition(f"{path}.when", outcome["when"], variables)
         if "effects" in outcome:
-            v.effects(f"{path}.effects", outcome["effects"], input_kinds, variables)
+            v.effects(f"{path}.effects", outcome["effects"], variables)
     return variables
 
 
@@ -566,6 +701,16 @@ class Blueprint:
     def entity_properties(self, entity_id: str) -> dict[str, dict]:
         lineage = set(self.lineage(entity_id))
         return {pid: p for pid, p in self.properties.items() if p.get("entity_id") in lineage}
+
+    def sheet_properties(self, entity_id: str) -> list[tuple[str, dict]]:
+        """`entity_properties` as `(id, property)` in sheet order."""
+        return sorted(self.entity_properties(entity_id).items(),
+                      key=lambda kv: (_sheet_order(kv[1]), kv[1].get("name", "")))
+
+    def property_named(self, entity_id: str, name: str) -> tuple[str | None, dict | None]:
+        """The entity type's property with this name, ignoring case; `(None, None)` when it has none."""
+        return next(((pid, prop) for pid, prop in self.sheet_properties(entity_id)
+                     if _same_name(prop.get("name"), name)), (None, None))
 
     def entity_name(self, entity_id: str) -> str | None:
         entity = self.entities.get(entity_id)
@@ -594,9 +739,45 @@ class Blueprint:
         return found
 
 
+def _same_name(value: Any, name: str) -> bool:
+    return isinstance(value, str) and value.strip().casefold() == name.strip().casefold()
+
+
 def _same_semantic(prop: Mapping[str, Any], semantic_type: str) -> bool:
-    value = prop.get("semantic_type")
-    return isinstance(value, str) and value.strip().casefold() == semantic_type.strip().casefold()
+    return _same_name(prop.get("semantic_type"), semantic_type)
+
+
+def entry_fields(prop: Mapping[str, Any]) -> dict[str, Mapping[str, Any]] | None:
+    """The fields of a list property's entries, by name; None when the property is not such a list.
+
+    A list property has `data_type: "json"`, `cardinality: "many"` and `fields` in its current
+    value's schema (Documentation/Architecture/LIST_PROPERTIES.md).
+    """
+    spec = prop.get("value_schema")
+    current = spec.get(CURRENT_VALUE) if isinstance(spec, Mapping) else None
+    fields = current.get("fields") if isinstance(current, Mapping) else None
+    if prop.get("cardinality") != "many" or not isinstance(fields, Mapping) or not fields:
+        return None
+    return {name: field for name, field in fields.items() if isinstance(field, Mapping)}
+
+
+def _object_entries(obj: Mapping[str, Any], property_id: str) -> list[dict[str, Any]]:
+    """The entries an object holds in a list property, as copies."""
+    entry = (obj.get("values") or {}).get(property_id)
+    stored = entry.get(CURRENT_VALUE) if isinstance(entry, Mapping) else None
+    return [dict(item) for item in stored if isinstance(item, Mapping) and isinstance(item.get("id"), str)] \
+        if isinstance(stored, list) else []
+
+
+def same_value(left: Any, right: Any) -> bool:
+    """Equal values of the same kind (True is not 1 here)."""
+    return isinstance(left, bool) == isinstance(right, bool) and left == right
+
+
+def _matches(entry: Mapping[str, Any], where: Mapping[str, Any]) -> bool:
+    """Every field has its value; an empty true/false field counts as false."""
+    return all(same_value(False if entry.get(field) is None and isinstance(value, bool) else entry.get(field), value)
+               for field, value in where.items())
 
 
 def _object_problem(item: Mapping[str, Any], obj: Mapping[str, Any], blueprint: Blueprint) -> str | None:
@@ -663,25 +844,57 @@ def input_options(document: Mapping[str, Any], blueprint: Blueprint,
                        "relationship": item["relationship"],
                        "options": [{k: o[k] for k in ("object_id", "alias", "entity_id")} for o in options],
                        "selected": str(chosen["id"]) if chosen is not None else None})
-    result = []
+    result, entries = [], []
+    lists: dict[str, tuple[Mapping[str, Any], str]] = {}  # property input key -> its object and property id
     for item in document["inputs"]:
+        if item["kind"] == "entry":
+            source = lists.get(item["list"])
+            choices = [entry for entry in _object_entries(*source) if _matches(entry, item.get("where") or {})] \
+                if source else []
+            if source and not choices:
+                problems.append(f"{source[0]['alias']} has nothing to choose for {item['label']!r}")
+            entries.append({"key": item["key"], "label": item["label"], "source": item["list"], "options": choices})
         if item["kind"] != "property":
             continue
         obj = objects.get(item["object"])
+        if found_by_name(item):
+            pid = blueprint.property_named(str(obj["entity_id"]), item["property"])[0] if obj is not None else None
+            if pid is not None:
+                lists[item["key"]] = (obj, pid)
+            elif obj is not None and not item.get("optional"):
+                problems.append(f"{obj['alias']} has no property named {item['property']!r}")
+            continue
         options = []
         if obj is not None:
             values = obj.get("values") or {}
-            props = blueprint.entity_properties(str(obj["entity_id"]))
-            for pid, prop in sorted(props.items(), key=lambda kv: (_sheet_order(kv[1]), kv[1].get("name", ""))):
+            for pid, prop in blueprint.sheet_properties(str(obj["entity_id"])):
                 if _same_semantic(prop, item["semantic_type"]):
                     entry = values.get(pid) if isinstance(values.get(pid), Mapping) else {}
                     options.append({"property_id": pid, "name": prop.get("name"),
                                     "value": entry.get("current_value")})
         if obj is not None and not options:
             problems.append(f"{obj['alias']} has no property with semantic type {item['semantic_type']!r}")
+        if obj is not None and len(options) == 1:
+            lists[item["key"]] = (obj, options[0]["property_id"])
         result.append({"key": item["key"], "label": item["label"], "object": item["object"],
                        "semantic_type": item["semantic_type"], "options": options})
-    return {"linked": linked, "inputs": result, "problems": problems}
+    return {"linked": linked, "inputs": result, "entries": entries, "problems": problems}
+
+
+def _sheet_primary(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The primary (first) `object` input when a sheet of `obj` can fill it, else None.
+
+    The input must accept the object's type, and the type must have the properties that the rule
+    finds by name on it.
+    """
+    primary = next((item for item in document["inputs"] if item["kind"] == "object"), None)
+    if primary is None or _object_problem(primary, obj, blueprint) is not None:
+        return None
+    for item in document["inputs"]:
+        if (found_by_name(item) and item["object"] == primary["key"] and not item.get("optional")
+                and blueprint.property_named(str(obj["entity_id"]), item["property"])[0] is None):
+            return None
+    return primary
 
 
 def sheet_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -693,14 +906,13 @@ def sheet_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping
     any of them starts the rule with that property chosen. Returns `[]` when the rule does not
     apply to the object.
     """
-    primary = next((item for item in document["inputs"] if item["kind"] == "object"), None)
-    if primary is None or _object_problem(primary, obj, blueprint) is not None:
+    primary = _sheet_primary(document, blueprint, obj)
+    if primary is None:
         return []
-    props = sorted(blueprint.entity_properties(str(obj["entity_id"])).items(),
-                   key=lambda kv: (_sheet_order(kv[1]), kv[1].get("name", "")))
+    props = blueprint.sheet_properties(str(obj["entity_id"]))
     found = []
     for item in document["inputs"]:
-        if item["kind"] == "property" and item["object"] == primary["key"]:
+        if "semantic_type" in item and item["object"] == primary["key"]:
             ids = [pid for pid, prop in props if _same_semantic(prop, item["semantic_type"])]
             if ids:
                 found.append({"key": item["key"], "label": item["label"], "semantic_type": item["semantic_type"],
@@ -715,13 +927,13 @@ def linked_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mappin
     objects it accepts, each with its properties carrying the semantic type, in sheet order.
     Returns `[]` when the primary input does not accept the object's type.
     """
-    primary = next((item for item in document["inputs"] if item["kind"] == "object"), None)
-    if primary is None or _object_problem(primary, obj, blueprint) is not None:
+    primary = _sheet_primary(document, blueprint, obj)
+    if primary is None:
         return []
     by_key = {item["key"]: item for item in document["inputs"]}
     found = []
     for item in document["inputs"]:
-        link = by_key.get(item.get("object")) if item["kind"] == "property" else None
+        link = by_key.get(item["object"]) if "semantic_type" in item else None
         if link is None or link["kind"] != "linked" or link["object"] != primary["key"]:
             continue
         options = []
@@ -729,8 +941,7 @@ def linked_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mappin
             target = {"entity_id": option["entity_id"], "alias": option["alias"]}
             if option["entity_id"] is None or _object_problem(link, target, blueprint) is not None:
                 continue
-            props = sorted(blueprint.entity_properties(str(option["entity_id"])).items(),
-                           key=lambda kv: (_sheet_order(kv[1]), kv[1].get("name", "")))
+            props = blueprint.sheet_properties(str(option["entity_id"]))
             ids = [pid for pid, prop in props if _same_semantic(prop, item["semantic_type"])]
             if ids:
                 options.append({"object_id": option["object_id"], "property_ids": ids})
@@ -738,6 +949,42 @@ def linked_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mappin
             found.append({"key": item["key"], "label": item["label"], "semantic_type": item["semantic_type"],
                           "linked": link["key"], "options": options})
     return found
+
+
+def entry_inputs(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Where a sheet can start a valid document from an entry of one of `obj`'s lists (a wound).
+
+    An `entry` input is listed even when no entry fits it now, so a sheet can tell "nothing left
+    to treat" from "this rule is not in play".
+    """
+    primary = _sheet_primary(document, blueprint, obj)
+    if primary is None:
+        return []
+    by_key = {item["key"]: item for item in document["inputs"]}
+    found = []
+    for item in document["inputs"]:
+        source = by_key[item["list"]] if item["kind"] == "entry" else None
+        if source is None or source["object"] != primary["key"] or not found_by_name(source):
+            continue
+        pid = blueprint.property_named(str(obj["entity_id"]), source["property"])[0]
+        found.append({"key": item["key"], "label": item["label"], "property_id": pid,
+                      "entry_ids": [entry["id"] for entry in _object_entries(obj, pid)
+                                    if _matches(entry, item.get("where") or {})]})
+    return found
+
+
+def is_action(document: Mapping[str, Any], blueprint: Blueprint, obj: Mapping[str, Any]) -> bool:
+    """A rule that `obj`'s sheet can start on its own: it chooses no property and no entry."""
+    return (_sheet_primary(document, blueprint, obj) is not None
+            and not any("semantic_type" in item or item["kind"] == "entry" for item in document["inputs"]))
+
+
+def rolls_dice(document: Mapping[str, Any], load_rule: RuleLoader, depth: int = 0) -> bool:
+    """Whether the rule, or a rule it calls, has a roll."""
+    if any(step.get("op") == "roll" for step in document.get("steps") or []):
+        return True
+    called = [load_rule(step["rule"]) for _, step in call_steps(document)] if depth < MAX_CALL_DEPTH else []
+    return any(rolls_dice(rule.get("document") or {}, load_rule, depth + 1) for rule in called if rule)
 
 
 def _sheet_order(prop: Mapping[str, Any]) -> float:
@@ -753,7 +1000,7 @@ def document_warnings(document: Mapping[str, Any], blueprint: Blueprint) -> list
 
     Warnings never block saving or running (Documentation/Architecture/GAME_ENGINE_RULES.md,
     decision 10): unknown `entity_ids` of object and linked inputs, relationship names of linked
-    inputs that no relationship carries, and `semantic_type`s of property inputs that no
+    inputs that no relationship carries, and names and `semantic_type`s of property inputs that no
     property carries (or none of the entity types the input's object can have carries).
     """
     warnings: list[dict[str, str]] = []
@@ -780,8 +1027,14 @@ def document_warnings(document: Mapping[str, Any], blueprint: Blueprint) -> list
             known = accepted.get(item.get("object"))
             if known == []:
                 continue  # every accepted entity type is already reported as unknown
-            semantic = item["semantic_type"]
             candidates = blueprint.accepted_properties(known) if known else list(blueprint.properties.values())
+            if found_by_name(item):
+                if not any(_same_name(prop.get("name"), item["property"]) for prop in candidates):
+                    message = (f"None of the accepted entity types has a property named {item['property']!r}"
+                               if known else f"No property in the blueprint is named {item['property']!r}")
+                    warnings.append({"path": f"inputs[{i}].property", "message": message})
+                continue
+            semantic = item["semantic_type"]
             if not any(_same_semantic(prop, semantic) for prop in candidates):
                 message = (f"None of the accepted entity types has a property with semantic type {semantic!r}"
                            if known else f"No property in the blueprint has semantic type {semantic!r}")
@@ -801,6 +1054,13 @@ def outcome_effects(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
             for effect in outcome.get("effects") or [] if isinstance(effect, Mapping)]
 
 
+def effect_property(effect: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]]) -> Any:
+    """The key of the property input whose value an effect changes."""
+    if effect.get("op") not in LIST_EFFECTS:
+        return effect.get("property")
+    return (inputs.get(effect["entry"]) or {}).get("list") if "entry" in effect else effect.get("list")
+
+
 def effect_targets(document: Mapping[str, Any], load_rule: RuleLoader, depth: int = 0) -> list[str]:
     """Object and linked input keys whose objects the rule can write to, whatever the outcome.
 
@@ -811,7 +1071,7 @@ def effect_targets(document: Mapping[str, Any], load_rule: RuleLoader, depth: in
     inputs = {item.get("key"): item for item in document.get("inputs") or [] if isinstance(item, Mapping)}
     found: set[str] = set()
     for effect in outcome_effects(document):
-        item = inputs.get(effect.get("property"))
+        item = inputs.get(effect_property(effect, inputs))
         if item is not None and isinstance(item.get("object"), str):
             found.add(item["object"])
     if depth < MAX_CALL_DEPTH:
@@ -942,7 +1202,9 @@ def _slot_type(prop: Mapping[str, Any], slot: str) -> Any:
 
 
 def _slot_fit(kind: Any, value: Any) -> str | None:
-    """Why `value` can't be stored in a slot of type `kind` (None when it fits)."""
+    """Why `value` can't be stored in a slot or entry field of type `kind` (None when it fits)."""
+    if kind == "text":
+        return None if isinstance(value, str) else "needs text"
     if kind == "boolean":
         return None if isinstance(value, bool) else "needs true or false"
     if not _is_number(value):
@@ -974,12 +1236,48 @@ def _number_value(item: Mapping[str, Any], numbers: Mapping[str, Any]) -> int | 
     return value
 
 
+def _check_fields(prop: Mapping[str, Any], names: Iterable[str]) -> Mapping[str, Mapping[str, Any]]:
+    """A list property's entry fields; RuleRunError when it is no list or lacks one of `names`."""
+    fields = entry_fields(prop)
+    if fields is None:
+        raise RuleRunError(f"{prop['name']} is not a list with entry fields")
+    for name in names:
+        if name not in fields:
+            raise RuleRunError(f"The entries of {prop['name']} have no field {name!r}")
+    return fields
+
+
+def change_entries(entries: list[dict[str, Any]], record: Mapping[str, Any]) -> bool:
+    """Apply a list effect's record to a list of entries in place; False when it changes nothing.
+
+    Entries are matched by id, so applying a record twice changes nothing the second time.
+    """
+    index = next((i for i, entry in enumerate(entries)
+                  if isinstance(entry, Mapping) and entry.get("id") == record["entry_id"]), None)
+    if record["value"] is None:
+        if index is None:
+            return False
+        del entries[index]
+    elif index is None:
+        if record["op"] != "add":
+            return False
+        entries.append(dict(record["value"]))
+    elif entries[index] == record["value"]:
+        return False
+    else:
+        entries[index] = dict(record["value"])
+    return True
+
+
 class _Runner:
     """One execution: shared dice, budget and record lists across the rule and its calls."""
 
     def __init__(self, blueprint: Blueprint, roll_die: Callable[[int], int], fixed: Mapping[str, list[int]],
-                 rules: Mapping[str, Mapping[str, Any]]):
+                 rules: Mapping[str, Mapping[str, Any]], new_id: Callable[[], str]):
         self.blueprint, self.roll_die, self.fixed, self.rules = blueprint, roll_die, fixed, rules
+        self.new_id = new_id
+        # (object id, property id) -> a list's entries as the effects so far leave them
+        self.lists: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self.values_read: list[dict[str, Any]] = []
         self.dice: list[dict[str, Any]] = []
         self.effects: list[dict[str, Any]] = []
@@ -998,6 +1296,24 @@ class _Runner:
                 variables[key] = _number_value(item, numbers)
                 resolved[key] = {"kind": "number", "value": variables[key]}
                 continue
+            if kind == "boolean":
+                variables[key] = numbers.get(key, item.get("default", False))
+                if not isinstance(variables[key], bool):
+                    raise RuleRunError(f"{item['label']} must be true or false")
+                resolved[key] = {"kind": "boolean", "value": variables[key]}
+                continue
+            if kind == "entry":
+                found, prop = resolved[item["list"]], chosen[item["list"]]
+                obj = objects[found["object"]]
+                _check_fields(prop, item.get("where") or {})
+                entry = next((e for e in _object_entries(obj, found["property_id"]) if e["id"] == properties.get(key)), None)
+                if entry is None:
+                    raise RuleRunError(f"The chosen {item['label']} is not in {prop['name']} of {obj['alias']}")
+                if not _matches(entry, item.get("where") or {}):
+                    raise RuleRunError(f"This entry of {prop['name']} can't be chosen as {item['label']}")
+                resolved[key] = {"kind": "entry", "list": item["list"], "name": prop["name"],
+                                 "entry_id": entry["id"], "entry": entry}
+                continue
             if kind in OBJECT_KINDS:
                 obj = objects.get(key)
                 if obj is None:
@@ -1015,6 +1331,16 @@ class _Runner:
                     resolved[key].update(relationship=item["relationship"], link_id=link["link_id"])
                 continue
             obj = objects[item["object"]]
+            if found_by_name(item):
+                pid, prop = blueprint.property_named(str(obj["entity_id"]), item["property"])
+                if prop is None and not item.get("optional"):
+                    raise RuleRunError(f"{obj['alias']} has no property named {item['property']!r}")
+                if prop is not None:
+                    chosen[key] = prop
+                resolved[key] = {"kind": "property", "property_id": pid,
+                                 "name": prop["name"] if prop else item["property"],
+                                 "semantic_type": prop.get("semantic_type") if prop else None, "object": item["object"]}
+                continue
             pid = properties.get(key)
             prop = blueprint.entity_properties(str(obj["entity_id"])).get(pid) if pid else None
             if prop is None:
@@ -1029,12 +1355,20 @@ class _Runner:
     def check_effect_slots(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
                            by_key: Mapping[str, Mapping[str, Any]], resolved: Mapping[str, dict],
                            chosen: Mapping[str, dict]) -> None:
-        """Every effect of every outcome must target a settable slot of its chosen property.
+        """Every effect of every outcome must target a settable slot, or a list with the fields it writes.
 
         Checked before anything is rolled, so a rule that can't write is refused up front.
         """
         for outcome in document["outcomes"]:
             for effect in outcome.get("effects") or []:
+                if effect["op"] in LIST_EFFECTS:
+                    prop, values = chosen[effect_property(effect, by_key)], effect.get("values") or {}
+                    fields = _check_fields(prop, [*(effect.get("where") or {}), *values])
+                    for name, value in values.items():
+                        if isinstance(value, str) != (fields[name].get("type") == "text"):
+                            raise RuleRunError(f"{prop['name']} ({name}) holds {fields[name].get('type')} values: the "
+                                               f"outcome {outcome['key']!r} writes another kind")
+                    continue
                 prop = chosen[effect["property"]]
                 slot = effect.get("slot", CURRENT_VALUE)
                 kind = _slot_type(prop, slot)
@@ -1053,16 +1387,23 @@ class _Runner:
                       by_key: Mapping[str, Mapping[str, Any]], resolved: Mapping[str, dict],
                       chosen: Mapping[str, dict], variables: Mapping[str, Any], prefix: str) -> None:
         """Evaluate the matched outcome's effects into absolute values (decision 7); never writes."""
+        where = f"An effect of outcome {prefix + outcome['key']!r}"
         for effect in outcome.get("effects") or []:
-            key = effect["property"]
-            obj, prop = objects[by_key[key]["object"]], chosen[key]
-            pid, slot = resolved[key]["property_id"], effect.get("slot", CURRENT_VALUE)
+            if "when" in effect and not _safe_evaluate(effect["when"], variables, where):
+                continue
+            key = effect_property(effect, by_key)
+            obj, prop, pid = objects[by_key[key]["object"]], chosen[key], resolved[key]["property_id"]
+            target = {"outcome": prefix + outcome["key"], "input": prefix + key, "object_id": str(obj["id"]),
+                      "object_alias": obj["alias"], "property_id": pid, "name": prop["name"]}
+            if effect["op"] in LIST_EFFECTS:
+                chosen_id = resolved[effect["entry"]]["entry_id"] if "entry" in effect else None
+                self.apply_list_effect(effect, target, obj, prop, chosen_id, variables, where)
+                continue
+            slot = effect.get("slot", CURRENT_VALUE)
             entry = (obj.get("values") or {}).get(pid)
-            value = _safe_evaluate(effect["value"], variables, f"An effect of outcome {prefix + outcome['key']!r}")
-            record = {"outcome": prefix + outcome["key"], "input": prefix + key, "object_id": str(obj["id"]),
-                      "object_alias": obj["alias"], "property_id": pid, "name": prop["name"], "slot": slot,
-                      "previous": entry.get(slot) if isinstance(entry, Mapping) else None, "value": value,
-                      "status": "pending"}
+            value = _safe_evaluate(effect["value"], variables, where)
+            record = {**target, "slot": slot, "previous": entry.get(slot) if isinstance(entry, Mapping) else None,
+                      "value": value, "status": "pending"}
             problem = _slot_fit(_slot_type(prop, slot), value)
             if problem:
                 record.update(status="failed", message=f"{prop['name']} ({slot}) {problem}")
@@ -1070,10 +1411,50 @@ class _Runner:
                 record["value"] = int(value)
             self.effects.append(record)
 
+    def apply_list_effect(self, effect: Mapping[str, Any], target: Mapping[str, Any], obj: Mapping[str, Any],
+                          prop: Mapping[str, Any], chosen_id: str | None, variables: Mapping[str, Any],
+                          where: str) -> None:
+        """One record per entry added, changed or removed, with the whole entry before and after.
+
+        An effect sees the list as the run's earlier effects leave it. A new entry gets its id
+        here, so the stored record says exactly what is written.
+        """
+        entries = self.lists.setdefault((target["object_id"], target["property_id"]),
+                                        _object_entries(obj, target["property_id"]))
+        fields = entry_fields(prop) or {}
+        values: dict[str, Any] = {}
+        problem = None
+        for name, expr in (effect.get("values") or {}).items():
+            value = expr if isinstance(expr, str) else _safe_evaluate(expr, variables, where)
+            kind = fields[name].get("type")
+            misfit = _slot_fit(kind, value)
+            if misfit:
+                problem = problem or f"{prop['name']} ({name}) {misfit}"
+            values[name] = int(value) if kind == "integer" and not misfit else value
+        befores: list[dict[str, Any] | None]
+        if effect["op"] == "add":
+            befores = [None]
+        elif chosen_id is not None:
+            befores = [entry for entry in entries if entry["id"] == chosen_id]
+        else:
+            befores = [entry for entry in entries if _matches(entry, effect.get("where") or {})]
+        for before in befores:
+            after = None if effect["op"] == "remove" else {**(before or {"id": self.new_id()}), **values}
+            record = {**target, "slot": CURRENT_VALUE, "op": effect["op"], "entry_id": (after or before)["id"],
+                      "previous": before, "value": after, "status": "pending"}
+            if problem:
+                record.update(status="failed", message=problem)
+            else:
+                change_entries(entries, record)
+            self.effects.append(record)
+
     def execute(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
                 properties: Mapping[str, str], numbers: Mapping[str, Any], prefix: str = "",
                 depth: int = 0) -> dict[str, Any]:
         resolved, chosen, variables = self.resolve(document, objects, properties, numbers)
+        # What a call can pass on: the chosen properties and entries, and the properties found by name.
+        properties = {**properties, **{key: item["property_id"] for key, item in resolved.items()
+                                       if item["kind"] == "property" and item["property_id"]}}
         by_key = {item["key"]: item for item in document["inputs"]}
         self.check_effect_slots(document, objects, by_key, resolved, chosen)
         trace: list[dict[str, Any]] = []
@@ -1083,24 +1464,7 @@ class _Runner:
                 raise RuleRunError(f"The rule ran more than {MAX_RUN_STEPS} steps")
             op, step_id = step["op"], step["id"]
             if op == "read":
-                item = by_key[step["property"]]
-                obj, prop = objects[item["object"]], chosen[step["property"]]
-                slot = step.get("slot", "current_value")
-                pid = resolved[step["property"]]["property_id"]
-                entry = (obj.get("values") or {}).get(pid)
-                value = entry.get(slot) if isinstance(entry, Mapping) else None
-                if value is None:
-                    where = "" if slot == "current_value" else f" ({slot})"
-                    raise RuleRunError(f"{obj['alias']} has no value for {prop['name']}{where}")
-                stored = value
-                if step.get("as") == DICE:
-                    value = parse_dice(str(value)) if isinstance(value, str) or _is_whole(value) else None
-                    if value is None:
-                        raise RuleRunError(f"{prop['name']} of {obj['alias']} is not dice (such as 4D6): {stored}")
-                elif not _is_number(value):
-                    raise RuleRunError(f"{prop['name']} of {obj['alias']} is not a number")
-                self.values_read.append({"step": prefix + step_id, "property_id": pid,
-                                         "name": prop["name"], "slot": slot, "value": stored})
+                value = self.read(step, objects, by_key, resolved, chosen, variables, prefix)
             elif op == "roll" and "dice" in step:
                 value = self.roll_dice(_safe_evaluate(step["dice"], variables, f"Step {prefix + step_id!r}"),
                                        prefix + step_id)
@@ -1128,6 +1492,39 @@ class _Runner:
                 return {"inputs": resolved, "variables": variables,
                         "outcome": {"key": outcome["key"], "label": outcome["label"]}, "trace": trace}
         raise RuntimeError("Validated rule ended without an outcome")  # the default outcome always matches
+
+    def read(self, step: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],
+             by_key: Mapping[str, Mapping[str, Any]], resolved: Mapping[str, dict], chosen: Mapping[str, dict],
+             variables: Mapping[str, Any], prefix: str) -> Any:
+        """The stored value of a property's slot or of the chosen entry's field, or the step's default."""
+        key = by_key[step["entry"]]["list"] if "entry" in step else step["property"]
+        obj, found = objects[by_key[key]["object"]], resolved[key]
+        record = {"step": prefix + step["id"], "property_id": found["property_id"], "name": found["name"]}
+        if "entry" in step:
+            slot, entry = step["field"], resolved[step["entry"]]["entry"]
+            _check_fields(chosen[key], [slot])
+            record["entry_id"] = entry["id"]
+        else:
+            slot, entry = step.get("slot", CURRENT_VALUE), (obj.get("values") or {}).get(found["property_id"])
+        stored = entry.get(slot) if isinstance(entry, Mapping) else None
+        if stored is None:
+            if "default" not in step:
+                where = "" if slot == CURRENT_VALUE else f" ({slot})"
+                raise RuleRunError(f"{obj['alias']} has no value for {found['name']}{where}")
+            value = _safe_evaluate(step["default"], variables, f"Step {prefix + step['id']!r}")
+            self.values_read.append({**record, "slot": slot, "value": _logged(value), "default": True})
+            return value
+        value, kind = stored, step.get("as", NUMBER)
+        if kind == DICE:
+            value = parse_dice(str(value)) if isinstance(value, str) or _is_whole(value) else None
+            if value is None:
+                raise RuleRunError(f"{found['name']} of {obj['alias']} is not dice (such as 4D6): {stored}")
+        elif kind == BOOLEAN and not isinstance(value, bool):
+            raise RuleRunError(f"{found['name']} of {obj['alias']} is not true or false")
+        elif kind == NUMBER and not _is_number(value):
+            raise RuleRunError(f"{found['name']} of {obj['alias']} is not a number")
+        self.values_read.append({**record, "slot": slot, "value": stored})
+        return value
 
     def throw(self, count: int, sides: int, full_id: str) -> list[int]:
         rolls = (list(self.fixed[full_id]) if full_id in self.fixed
@@ -1180,14 +1577,15 @@ class _Runner:
         for item in document["inputs"]:
             key, binding = item["key"], bindings.get(item["key"])
             if binding is None:
-                if item["kind"] == "number" and "default" in item:
+                if has_default(item) or found_by_name(item):
                     continue
                 raise RuleRunError(f"Step {prefix + step_id!r} does not bind the input {key!r} of {callee['name']!r}")
             if item["kind"] in OBJECT_KINDS and isinstance(binding, str) and binding in objects:
                 sub_objects[key] = objects[binding]
-            elif item["kind"] == "property" and isinstance(binding, str) and binding in properties:
+            elif (item["kind"] in {"property", "entry"} and not found_by_name(item)
+                  and isinstance(binding, str) and binding in properties):
                 sub_properties[key] = properties[binding]
-            elif item["kind"] == "number" and not isinstance(binding, str):
+            elif item["kind"] in VALUE_KINDS and not isinstance(binding, str):
                 sub_numbers[key] = _safe_evaluate(binding, variables, f"Step {prefix + step_id!r}")
             else:
                 raise RuleRunError(f"Step {prefix + step_id!r} binds the input {key!r} of {callee['name']!r} wrongly")
@@ -1201,23 +1599,25 @@ class _Runner:
 def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str, Mapping[str, Any]],
         properties: Mapping[str, str], roll_die: Callable[[int], int],
         fixed: Mapping[str, list[int]] | None = None, numbers: Mapping[str, Any] | None = None,
-        rules: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        rules: Mapping[str, Mapping[str, Any]] | None = None,
+        new_id: Callable[[], str] = lambda: str(uuid4())) -> dict[str, Any]:
     """Execute a validated document.
 
     `objects` maps every object and linked input key to its Knowledge Graph object payload
     (`id`, `entity_id`, `alias`, `values`, `revision`, `links`); `properties` maps every property
-    input key to a blueprint property id; `numbers` maps number input keys to values (a missing
-    one takes its default). `rules` maps the ids of every rule reachable through `call` steps to
+    input chosen by semantic type to a blueprint property id and every entry input to an entry id;
+    `numbers` maps number and check box inputs to values (a missing one takes its default). `rules` maps the ids of every rule reachable through `call` steps to
     `{id, name, revision, digest, document}` (validated by the caller). `roll_die(sides)` returns
     one die result from 1 to `sides`. `fixed` (sandbox only) maps roll step ids (prefixed by call
     step ids inside called rules, e.g. `mine.roll`) to the values their dice show instead.
     Returns the execution record body (inputs, values_read, dice, variables, outcome, trace,
     effects). `effects` holds the matched outcomes' effects as absolute values with status
     `pending` (or `failed` when the value does not fit its slot); nothing is written here.
+    `new_id()` names the entries that effects add to lists.
     """
     fixed, rules = fixed or {}, rules or {}
     check_fixed_dice(document, fixed, rules)
-    runner = _Runner(blueprint, roll_die, fixed, rules)
+    runner = _Runner(blueprint, roll_die, fixed, rules, new_id)
     result = runner.execute(document, objects, properties, numbers or {})
     return {"inputs": result["inputs"], "values_read": runner.values_read, "dice": runner.dice,
             "variables": {name: _logged(value) for name, value in result["variables"].items()}, "outcome": result["outcome"], "trace": result["trace"],

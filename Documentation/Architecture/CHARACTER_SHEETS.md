@@ -147,7 +147,13 @@ The attacks table needs three things the other blocks don't, and each is a key o
   opens the linked object, as before.
 - `then` offers one more roll on the result card: `{"column": "Damage", "on": {"success": {}, "critical":
   {"extra_dice": 4}}}`. The keys of `on` are outcome keys of the first rule; each holds the number inputs
-  that outcome sets in the second. An outcome that is not listed offers nothing.
+  that outcome sets in the second. An outcome that is not listed offers nothing. A number can also be a
+  property of the row's object, `{"property": "Critical Dice", "default": 4}`, for a weapon that differs
+  from the rest: in Pendragon a critical punch adds 2D6, and every weapon 4D6.
+
+While the first roll is on show, a click on the same row's damage in the table rolls what the button
+would, so a critical's extra dice can't be lost. After that the cell rolls the plain damage again. An attack
+rolled from a skill list offers no damage, because it doesn't say which weapon was used.
 
 Nothing is rolled by itself: in an opposed combat only the winner rolls damage, which the sheet can't know.
 Only rolls made since the sheet was opened have the button, because the log does not say which row a roll

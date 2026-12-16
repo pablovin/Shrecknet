@@ -86,6 +86,11 @@ def test_a_layout_with_every_block_is_stored_as_written():
 BLOCKS = ["pages", 0, "columns", 0, "blocks"]
 
 
+def test_a_follow_up_number_may_come_from_the_linked_object():
+    studio.validate_sheet_layout(changed([*BLOCKS, 3, "columns", 2, "then", "on", "critical", "extra_dice"],
+                                         {"property": "Critical Dice", "default": 4}))
+
+
 @pytest.mark.parametrize("document,message", [
     ({}, "format"),
     (changed(["format"], "shreck-sheet-layout/9"), "format"),
@@ -107,6 +112,7 @@ BLOCKS = ["pages", 0, "columns", 0, "blocks"]
     (changed([*BLOCKS, 3, "columns", 2, "then", "column"], "Harm"), "no column labelled 'Harm'"),
     (changed([*BLOCKS, 3, "columns", 2, "then", "on"], {}), "then.on"),
     (changed([*BLOCKS, 3, "columns", 2, "roll"], None), "'then' needs 'roll'"),
+    (changed([*BLOCKS, 3, "columns", 2, "then", "on", "critical", "extra_dice"], {"property": "Critical Dice"}), "default"),
     (changed([*BLOCKS, 3, "source", "where"], {"property": "Kind"}), "either 'in' or 'not_in'"),
     (changed([*BLOCKS, 0], {"type": "reserved", "title": "x" * 121}), "title"),
 ])

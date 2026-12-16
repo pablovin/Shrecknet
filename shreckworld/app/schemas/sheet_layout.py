@@ -138,11 +138,17 @@ class PairsBlock(_FieldsOrGroup):
     opposite_roll: Name | None = None
 
 
+class RowNumber(_Strict):
+    """A number property of the row's linked object, and the number when it has none."""
+    property: Name
+    default: int | float
+
+
 class FollowUp(_Strict):
     """The roll offered after this column's: `column` (a label), after the outcomes listed in `on`,
     each with the number inputs it sets (`{"success": {}, "critical": {"extra_dice": 4}}`)."""
     column: Label
-    on: dict[RuleKey, dict[RuleKey, int | float]] = Field(min_length=1, max_length=20)
+    on: dict[RuleKey, dict[RuleKey, int | float | RowNumber]] = Field(min_length=1, max_length=20)
 
 
 class TableColumn(_Strict):

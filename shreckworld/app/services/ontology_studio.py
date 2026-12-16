@@ -4,13 +4,14 @@ from datetime import datetime, timezone
 import json
 import re
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from shreckrules.formulas import FORMULA_TYPES, FormulaError, validate_formula
 from app.models.ontology_studio import (WorldOntology, OntologyEntity, OntologyProperty,
     OntologyRelationship, OntologyRevision, OntologyLearnRun, OntologyLearnSource,
     OntologyLearnWindow)
+from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
 TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
@@ -86,16 +87,26 @@ def _validate_slot_formula(slot: str, item: dict, many: bool) -> None:
 
 def validate_sheet_layout(layout: dict | None) -> None:
     """Check a sheet layout's shape (422). Names the blueprint lacks are the sheet's to report."""
-    if layout is None:
+    _validate_entity_document("sheet_layout", layout, SheetLayout, MAX_LAYOUT_CHARS)
+
+
+def validate_creation(creation: dict | None) -> None:
+    """Check a creation document's shape (422). Names the blueprint lacks are reported by the draft."""
+    _validate_entity_document("creation", creation, CreationDocument, MAX_CREATION_CHARS)
+
+
+def _validate_entity_document(field: str, document: dict | None, model: type[BaseModel], max_chars: int) -> None:
+    """A JSON document kept on an entity type: its size and shape."""
+    if document is None:
         return
-    if len(json.dumps(layout, ensure_ascii=False)) > MAX_LAYOUT_CHARS:
-        raise HTTPException(422, f"Invalid sheet_layout: larger than {MAX_LAYOUT_CHARS} characters")
+    if len(json.dumps(document, ensure_ascii=False)) > max_chars:
+        raise HTTPException(422, f"Invalid {field}: larger than {max_chars} characters")
     try:
-        SheetLayout.model_validate(layout)
+        model.model_validate(document)
     except ValidationError as exc:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
-        raise HTTPException(422, f"Invalid sheet_layout: {where + ': ' if where else ''}{first['msg']}") from exc
+        raise HTTPException(422, f"Invalid {field}: {where + ': ' if where else ''}{first['msg']}") from exc
 
 
 def normalized_property_data(data: dict) -> dict:
@@ -232,7 +243,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             description=entity.get("description", ""), aliases=entity.get("aliases", []),
             evidence=entity.get("evidence", []), review_status=entity.get("review_status", "approved"),
             ai_generation_allowed=entity.get("ai_generation_allowed", True),
-            sheet_layout=entity.get("sheet_layout"),
+            sheet_layout=entity.get("sheet_layout"), creation=entity.get("creation"),
         ))
     db.flush()
     for entity in previous.get("entities", []):
@@ -328,7 +339,8 @@ def graph(session: Session, ontology_id: int) -> dict:
     return {"revision": owner.revision,
         "entities": [{"id": e.id, "name": e.name, "description": e.description, "aliases": e.aliases,
                       "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status,
-                      "ai_generation_allowed": e.ai_generation_allowed, "sheet_layout": e.sheet_layout} for e in entities],
+                      "ai_generation_allowed": e.ai_generation_allowed, "sheet_layout": e.sheet_layout,
+                      "creation": e.creation} for e in entities],
         "properties": [{"id": p.id, "entity_id": p.entity_id, "name": p.name, "data_type": p.data_type,
                         "required": p.required, "cardinality": p.cardinality, "description": p.description,
                         "constraints": p.constraints, "semantic_type": p.semantic_type,
@@ -347,7 +359,8 @@ BLUEPRINT_SNAPSHOT_SCAN_LIMIT = 500
 def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple[str, ...] = ()) -> dict:
     """Member-readable blueprint used to validate Knowledge Graph objects.
 
-    Same shape as `graph()` without book `evidence`, plus `retired`: names for
+    Same shape as `graph()` without book `evidence`, and with `has_creation` in place of each entity
+    type's creation document (long, and of no use for reading an object). Plus `retired`: names for
     requested ids that are no longer in the current blueprint, so stored object
     values keyed by a deleted property id can still be labelled.
     """
@@ -355,6 +368,8 @@ def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple
     result = {"revision": current["revision"]}
     for kind in ("entities", "properties", "relationships"):
         result[kind] = [{k: v for k, v in row.items() if k != "evidence"} for row in current[kind]]
+    for row in result["entities"]:
+        row["has_creation"] = row.pop("creation") is not None
     known = {row["id"] for kind in ("entities", "properties", "relationships") for row in current[kind]}
     wanted = {str(value) for value in retired_ids if value} - known
     result["retired"] = _retired_names(session, ontology_id, wanted) if wanted else {}
@@ -431,6 +446,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     revision_check(owner, expected_revision)
     validate_parent(session, owner, None, data.get("parent_id"))
     validate_sheet_layout(data.get("sheet_layout"))
+    validate_creation(data.get("creation"))
     name = data["name"].strip()
     if not name:
         raise HTTPException(422, "Entity name is required")
@@ -440,7 +456,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     row = OntologyEntity(root_id=owner.id, name=name, description=data.get("description", ""),
                          aliases=data.get("aliases", []), parent_id=data.get("parent_id"),
                          ai_generation_allowed=data.get("ai_generation_allowed", True),
-                         sheet_layout=data.get("sheet_layout"))
+                         sheet_layout=data.get("sheet_layout"), creation=data.get("creation"))
     session.add(row)
     snapshot(session, owner, author)
     session.commit()
@@ -454,7 +470,9 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
     if "parent_id" in data:
         validate_parent(session, owner, entity_id, data["parent_id"])
     validate_sheet_layout(data.get("sheet_layout"))
-    for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout"):
+    validate_creation(data.get("creation"))
+    for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout",
+                  "creation"):
         if field in data:
             setattr(row, field, data[field])
     if not isinstance(row.name, str) or not row.name.strip():

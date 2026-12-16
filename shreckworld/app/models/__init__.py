@@ -13,6 +13,7 @@ from app.models.shreckworld import (
 )
 from app.models.game_engine import (
     GameBinding,
+    GameCreation,
     GameExecution,
     GameRule,
     GameDefinition,
@@ -41,6 +42,7 @@ __all__ = [
     "GameRuleset",
     "GameRule",
     "GameExecution",
+    "GameCreation",
     "GameRulesetReview",
     "GameBinding",
     "GameDefinition",

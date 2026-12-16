@@ -204,7 +204,7 @@ class FormField(_Strict):
             raise ValueError("'min' and 'max' are for integers")
         kinds = {"text": str, "integer": int, "boolean": bool}
         if self.default is not None and type(self.default) is not kinds[self.type]:
-            raise ValueError(f"the default must be a {self.type} value")
+            raise ValueError(f"the default must be of type {self.type}")
         return self
 
 

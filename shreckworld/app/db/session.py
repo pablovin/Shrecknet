@@ -24,7 +24,7 @@ def create_schema() -> None:
         ShreckWorld, ShreckWorldAgentJob, ShreckWorldDocumentChunk,
         ShreckWorldDocumentBookMap, ShreckWorldEmbeddingJob, ShreckWorldLibraryItem,
         ShreckWorldSettings,
-        GameBinding, GameDefinition, GameExecution, GameGenerationRun, GameRule, GameRuleset, GameRulesetReview,
+        GameBinding, GameCreation, GameDefinition, GameExecution, GameGenerationRun, GameRule, GameRuleset, GameRulesetReview,
         GameRulesetVersion, ShreckTable, ShreckTableParticipant,
         WorldOntology, OntologyEntity, OntologyProperty, OntologyRelationship,
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,
@@ -89,9 +89,10 @@ def create_schema() -> None:
                     connection.execute(text(
                         f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
-                # Entity types without a layout keep the generated sheet form.
-                if table == "shreckworld_ontology_entities" and "sheet_layout" not in columns:
-                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN sheet_layout JSON"))
+                # Entity types without a layout or a creation document keep the generated form.
+                for name in ("sheet_layout", "creation"):
+                    if table == "shreckworld_ontology_entities" and name not in columns:
+                        connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} JSON"))
         if "shreckworld_ontology_runs" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_ontology_runs")}
             for name, definition in {

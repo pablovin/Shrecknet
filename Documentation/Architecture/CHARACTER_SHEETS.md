@@ -1,12 +1,12 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 3** (the look; click to roll; calculated values and damage). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 3** (the look; click to roll; calculated values and damage) and **4a** (wounds, healing and rest). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
-(formulas behind damage, hit points and the like).
+(formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds).
 
 ## What it does
 
@@ -65,10 +65,10 @@ sides: the weapon stores the *name* of its skill, and the sheet shows the knight
 
 ### 5. What cannot be tracked yet says so
 
-A `reserved` block draws empty ruled space (wounds, history) with the note "Not tracked yet". It
+A `reserved` block draws empty ruled space (history) with the note "Not tracked yet". It
 never shows data, and is replaced when a later slice adds the data model.
 
-### 6. Values are read only on the sheet, except experience checks
+### 6. Values are read only on the sheet, except experience checks and removing list entries
 
 Everything else is edited in the Ledger, one button away. Two editors of the same object would need
 two sets of validation and conflict handling.
@@ -76,7 +76,13 @@ two sets of validation and conflict handling.
 Experience checks are ticked by rolls (write-back) and, since 2026-12-15, also by hand in the dice
 tray: a player at the table adds a check the Game Master grants, or removes one a roll ticked. It is
 an ordinary `PATCH` of the object with its `expected_revision`, so the Knowledge Graph's rule on who
-may edit applies (the owner and administrators). It is not a roll and is not in the roll log.
+may change values applies (the owner, Game Masters and administrators). It is not a roll and is not in the roll log.
+
+In the same way an `entries` block with `"remove": true` lets them take an entry out of its list, after a second
+click: a wound entered by mistake, or one the Game Master declares healed. Removing a wound doesn't give its hit points back.
+
+The Ledger still follows `can_edit`. So a Game Master changes another player's values from the play sheet, through
+rules, checks and removed entries, and not by typing in the Ledger.
 
 ### 7. The layout says which rule a click rolls
 
@@ -159,6 +165,25 @@ Nothing is rolled by itself: in an opposed combat only the winner rolls damage, 
 Only rolls made since the sheet was opened have the button, because the log does not say which row a roll
 came from.
 
+### 13. Wounds are entries of a list on the knight
+
+A wound is an entry of the knight's *Wounds* [list property](LIST_PROPERTIES.md), not a linked object: it belongs to
+one knight, and it is saved together with the hit points it costs. An `entries` block draws the list, and a column's `roll`
+starts a rule with the clicked entry (First Aid on that wound). An entry the rule doesn't accept, such as a
+wound that was already treated, is plain text.
+
+### 14. What happens to the whole character is a button
+
+A blow, a week of rest or lost hit points start from no value on the sheet. An `actions` block holds a button per rule.
+A button's `then` offers another rule after the outcomes it lists, as in decision 12:
+`{"major": {"roll": "Characteristic Lost", "numbers": {}}}`.
+
+- A rule without dice is never applied by one click: its panel opens, with *Apply*. The same goes for a
+  rule with a number that has no default, such as the damage of a blow.
+- A button whose rule is not in play, or that the viewer may not roll, is not shown.
+
+The rules themselves (what a major wound is, how much a week heals) are world data, like every rule.
+
 ## Layout document
 
 ```json
@@ -219,6 +244,8 @@ three blocks that take them also take `roll`, the name of the rule a click rolls
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
+| `entries` | One row per entry of a list property, oldest first (decision 13) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`; `remove` (default `false`), `empty` (the text of an empty list) |
+| `actions` | A button per rule of the whole sheet (decision 14) | `buttons` (1 to 12): `roll`, `label` (default: the rule's name), `then`: `{outcome key: {"roll", "numbers"}}` |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
 | `reserved` | Empty ruled space | `columns` (headings), `rows`, `labels` |
@@ -227,6 +254,17 @@ three blocks that take them also take `roll`, the name of the rule a click rolls
 In a table, `rolls` and `then.column` must be the label of a column that has a `roll`; `rolls` is only for
 the name column, and `then` needs a `roll`. The number inputs in `then` are checked by ShreckOS, which
 lists one the rule doesn't take as a layout problem.
+
+The wounds of a Pendragon knight:
+
+```json
+{"type": "entries", "title": "Wounds", "property": "Wounds", "remove": true, "empty": "No wounds", "columns": [
+  {"label": "Wound", "field": "kind", "roll": "First Aid"}, {"label": "DMG", "field": "damage", "roll": "First Aid"}]},
+{"type": "actions", "title": "Healing", "buttons": [
+  {"roll": "Take a Blow", "then": {"major": {"roll": "Characteristic Lost"}}}, {"roll": "Week of Rest"}]}
+```
+
+A field that the list doesn't have is listed as a layout problem, like a wrong name.
 
 ShreckOS skips a block type it does not know and lists it as a layout problem, so an older frontend
 still shows the rest of a newer layout.
@@ -276,6 +314,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - The column keys `roll`, `rolls` and `then` (slice 3) follow the same rule: no migration, refused by an
   older ShreckWorld, ignored by an older ShreckOS. Formulas have their own
   [operations notes](CALCULATED_VALUES.md#operations).
+- The blocks `entries` and `actions` (slice 4a) follow the same rule, except that an older ShreckOS lists them as
+  layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -285,5 +325,5 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Wounds, armour and rest, temporary modifiers, guided character creation with portrait upload,
+Passions and temporary bonuses (4b), guided character creation with portrait upload,
 and procedures that run from a sheet (a yearly phase, a manor).

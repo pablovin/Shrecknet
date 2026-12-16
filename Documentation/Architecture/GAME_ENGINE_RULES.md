@@ -127,6 +127,15 @@ Pablo's answers to the open questions (1, 2 and 4) and one new request:
 - The template `linked-dice-roll` ("Damage Roll"): the damage of a weapon the character owns.
 - A rule can't set a value that a formula calculates.
 
+The wounds slice (2026-12-16) adds what a rule needs to hurt and heal a knight (decision 21):
+
+- **Properties found by name**: an input can name its property ("Hit Points"), so nobody has to choose it.
+- **List entries**: an `entry` input chooses one entry of a [list property](LIST_PROPERTIES.md) (a wound), a
+  `read` reads its fields, and the effects `add`, `change` and `remove` write entries.
+- **Check boxes**: a `boolean` input ("Armour protects").
+- A `read` can take a `default` for an empty value, and read `"as": "boolean"`.
+- Any effect can have a condition of its own (`when`). A rule may have 20 inputs (10 before).
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -497,6 +506,19 @@ The log keeps the text in `values_read`, writes dice in `variables` and `trace` 
 `bonus` to the `dice` entry. Fixed sandbox dice are checked when the step runs, because the number of dice
 is known only then.
 
+### 21. A rule may name a property when the game has exactly one
+
+Semantic types stay the way to write a rule that works for every skill. But a blow always
+lowers *Hit Points*: asking the player which property that is would be noise, and a semantic type with one
+property in it would be a name in disguise. So a property input has either a `semantic_type` (someone
+chooses) or a `property` (the server finds it by name, ignoring case, on the input's object).
+
+- The caller never sends such an input, and a `call` never binds it: the called rule finds its own.
+- A rule is offered only on sheets whose type has the named properties. `"optional": true` lifts that for
+  one property (a knight without a shield value); reading it then needs a `default`, and it can't be written to.
+- As with relationship names (decision 13), the cost is that renaming the property breaks the rule: the save-time
+  warning says "None of the accepted entity types has a property named 'Hit Points'".
+
 ## Rule document format `shreck-rule/1`
 
 ```json
@@ -578,23 +600,54 @@ A call example (a rule built from the Unopposed Roll instead of repeating it):
 }
 ```
 
+An example with the wounds slice's inputs and effects, a wound that First Aid heals by 3 points:
+
+```json
+{
+  "format": "shreck-rule/1",
+  "inputs": [
+    {"key": "character", "kind": "object", "label": "Character"},
+    {"key": "hit_points", "kind": "property", "label": "Hit Points", "object": "character", "property": "Hit Points"},
+    {"key": "wounds", "kind": "property", "label": "Wounds", "object": "character", "property": "Wounds"},
+    {"key": "wound", "kind": "entry", "label": "Wound", "list": "wounds", "where": {"treatable": true}}
+  ],
+  "steps": [
+    {"id": "total_hp", "op": "read", "property": "hit_points", "slot": "maximum"},
+    {"id": "hp", "op": "read", "property": "hit_points", "default": {"var": "total_hp"}},
+    {"id": "wound_damage", "op": "read", "entry": "wound", "field": "damage"},
+    {"id": "healing", "op": "compute", "expr": {"min": [3, {"var": "wound_damage"}]}},
+    {"id": "left", "op": "compute", "expr": {"sub": [{"var": "wound_damage"}, {"var": "healing"}]}}
+  ],
+  "outcomes": [
+    {"key": "healed", "label": "Healed", "effects": [
+      {"op": "set", "property": "hit_points", "value": {"min": [{"var": "total_hp"}, {"add": [{"var": "hp"}, {"var": "healing"}]}]}},
+      {"op": "change", "entry": "wound", "values": {"damage": {"var": "left"}, "treatable": false}},
+      {"op": "remove", "entry": "wound", "when": {"lte": [{"var": "left"}, 0]}}]}
+  ]
+}
+```
+
 ### Inputs
 
 | Field | Rules |
 | --- | --- |
 | `key` | Required, unique among inputs and step ids, `^[a-z][a-z0-9_]{0,39}$`. |
-| `kind` | `object`, `property`, `number` or `linked`. |
+| `kind` | `object`, `property`, `entry`, `number`, `boolean` or `linked`. |
 | `label` | Required display text, at most 100 characters. |
 | `entity_ids` | `object` and `linked`, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
 | `object` | `property` and `linked`, required: the key of an `object` or `linked` input declared before it. |
-| `semantic_type` | `property` only, required: the blueprint `semantic_type` the property must carry. |
+| `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry. Required unless `property` is given. |
+| `property` | `property` only, instead of `semantic_type`: the name of the property, at most 200 characters, ignoring case (decision 21). |
+| `optional` | `property` found by name only, default `false`: the object may lack the property. |
+| `list` | `entry` only, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
+| `where` | `entry` only, optional: the entries that can be chosen, as 1 to 20 `field: literal` pairs that must all be equal. An empty true/false field counts as `false`. |
 | `relationship` | `linked` only, required: the name or inverse name of a blueprint relationship, at most 200 characters (decision 13). |
-| `default` | `number` only, optional: the value used when a run leaves the input out. |
+| `default` | `number` and `boolean`, optional: the value used when a run leaves the input out. A `boolean` without one starts as `false`. |
 | `min`, `max` | `number` only, optional bounds (inclusive); `min` must not exceed `max`, and `default` must lie between them. |
 | `integer` | `number` only, optional, default `true`: the value (and `default`, `min`, `max`) must be whole. |
 
 At least one `object` input is required. The first `object` input is the run's primary
-object (`object_id` in the log). A `number` input is a variable from the start of the run.
+object (`object_id` in the log). A `number` or `boolean` input is a variable from the start of the run.
 
 ### Steps
 
@@ -602,15 +655,20 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 
 | `op` | Fields | Value |
 | --- | --- | --- |
-| `read` | `property` (a property input key), `slot` (default `current_value`), `as` (`number`, the default, or `dice`) | The number; booleans and text are rejected. With `"as": "dice"`, the dice written in the value (decision 20). |
+| `read` | `property` (a property input key), `slot` (default `current_value`), `as` (`number`, the default, `boolean` or `dice`), `default` | The number; a value of another kind is rejected. With `"as": "dice"`, the dice written in the value (decision 20). |
+| `read` | `entry` (an entry input key), `field`, `as`, `default` | The same for a field of the chosen entry. |
 | `roll` | `count` 1–100, `sides` 2–1000, optional `keep` `{"highest": n}` or `{"lowest": n}` | Sum of the kept dice. |
 | `roll` | `dice`: an expression that gives dice (instead of `count` and `sides`; no `keep`) | Sum of the dice plus the flat bonus. |
 | `compute` | `expr` | The expression's value. |
 | `call` | `rule` (a rule id of the same world), `inputs` (`{callee input key: binding}`) | The callee's outcome key; see decision 14. |
 
-A `call` binding is a caller input key (a string) for the callee's `object`, `linked` and
-`property` inputs, and a number expression for its `number` inputs. Every callee input must be
-bound, except `number` inputs with a default. Unknown keys and mismatched kinds are errors
+`default` is an expression of the same kind as `as`, used when the value is empty. Without it, reading an
+empty value fails the run (422). It is required when the property is `optional`.
+
+A `call` binding is a caller input key (a string) for the callee's `object`, `linked`, `property` and
+`entry` inputs, a number expression for its `number` inputs and a condition for its `boolean` inputs. Every
+callee input must be bound, except `boolean` inputs and `number` inputs with a default. A property the
+callee finds by name must not be bound. Unknown keys and mismatched kinds are errors
 (`steps[i].inputs.<key>`), as are an unknown callee, a call to the rule itself and a cycle
 (`steps[i].rule`).
 
@@ -630,8 +688,8 @@ An expression is a number, a boolean, `{"var": "<step id>"}`, or a one-key opera
 | `if` | `[condition, then, else]`; `then` and `else` have the same type | the type of `then` |
 | `outcome` | `[call step id, outcome key, ...]`, 1–20 keys of the callee's outcomes | boolean: the call ended in one of them |
 
-Expressions nest at most 12 levels. A `{"var": ...}` may name a `number` input, a step
-declared earlier, or `<call step>.<callee variable>` (a `number` input or step of the callee).
+Expressions nest at most 12 levels. A `{"var": ...}` may name a `number` or `boolean` input, a
+step declared earlier, or `<call step>.<callee variable>` (a `number` or `boolean` input or step of the callee).
 It may not name a `call` step itself: its value is an outcome key, tested with `outcome`.
 
 ### Outcomes
@@ -640,17 +698,32 @@ An ordered list of 1–20 entries `{key, label, when?, effects?}`. `key` follows
 pattern and is unique. `when` is a condition. The **last** outcome must have no `when` (the
 default), and only the last. So every run ends in exactly one outcome.
 
-`effects` (Phase 4, [Game Engine play](GAME_ENGINE_PLAY.md) decision 7) is a list of at most 10
-`{"op": "set", "property": <property input key>, "slot"?: <value slot, default current_value>,
-"value": <number or condition expression>}` applied when the outcome matches. A property and slot
-appear at most once per outcome. Validation paths are `outcomes[i].effects[j].<field>`. Before a
-run rolls anything, each effect's slot must exist on the chosen property and hold an `integer`,
-`number` or `boolean`, and must not be calculated by a formula (422 otherwise). The run records the evaluated values in the execution's
+`effects` (Phase 4, [Game Engine play](GAME_ENGINE_PLAY.md) decision 7) is a list of at most 10, applied
+when the outcome matches:
+
+| `op` | Fields | Does |
+| --- | --- | --- |
+| `set` | `property` (a property input key), `slot` (default `current_value`), `value` (a number or condition expression) | Sets a value slot. |
+| `add` | `list` (a property input key), `values` | Adds an entry at the end of a [list property](LIST_PROPERTIES.md). |
+| `change` | `entry` (an entry input key), or `list` and optionally `where`; `values` | Changes the given fields of the chosen entry, or of every entry that fits `where` (all of them without it). |
+| `remove` | `entry`, or `list` and optionally `where` | Removes the same entries. |
+
+- `values` has 1 to 20 `field: value` pairs. A value is a number or condition expression, or a literal text of at most
+  500 characters.
+- Any effect may have `when`, a condition: the effect is skipped when it is false.
+- Effects run in order, and one on a list sees what the earlier ones did to it: a wound that `change` brings to 0
+  can be removed by the next effect. Steps are not evaluated again.
+- A property and slot are `set` at most once per outcome, also with `when`. An `optional` property can't be written to.
+
+Validation paths are `outcomes[i].effects[j].<field>`. Before a run rolls anything, the effects of every outcome are
+checked (422 otherwise). The slot of a `set` must exist on the chosen property, hold an `integer`,
+`number` or `boolean`, and not be calculated by a formula. The other effects need a list property that has
+the fields they name, with text for text fields only. The run records the evaluated values in the execution's
 `effects`; sandbox runs mark them `simulated` and never write them.
 
 ### Limits
 
-At most 10 inputs, 50 steps, 20 outcomes, 10 effects per outcome, and 32,000 characters of
+At most 20 inputs, 50 steps, 20 outcomes, 10 effects per outcome, and 32,000 characters of
 serialized document.
 Calls nest at most 4 levels; one run executes at most 1,000 steps across all calls.
 Validation errors return 422 with `detail.errors[] = {path, message}`, where `path` is a JSON
@@ -750,6 +823,16 @@ options, else the only option, else `null`; its properties are offered once it i
 Keys that are not `object` or `linked` inputs return 422. Both forms return this shape; the
 `GET` form fills every object input with `object_id`.
 
+Both forms also return `entries`, one item per `entry` input with the entries that can be chosen now:
+
+```json
+"entries": [{"key": "wound", "label": "Wound", "source": "wounds",
+             "options": [{"id": "0d5c…", "kind": "major", "damage": 12, "treatable": true}]}]
+```
+
+`source` is the property input that holds the list. A property found by name is not in `inputs`, because
+nobody chooses it; one that the object lacks is a problem ("Sir Percival has no property named 'Hit Points'").
+
 ### Sandbox run
 
 ```json
@@ -759,8 +842,9 @@ POST /api/v1/game-engine/ontologies/1/rules/<rule id>/sandbox-runs
 ```
 
 `inputs` has one entry per rule input: an object id for `object` and `linked` inputs, a
-blueprint property id for `property` inputs, a number for `number` inputs (which may be left out
-when the input has a default). `dice` is optional (decision 11): `{"roll": [12]}` makes the step
+blueprint property id for `property` inputs, the entry's `id` for `entry` inputs, a number for `number`
+inputs (which may be left out when the input has a default) and `true` or `false` for `boolean` inputs (which may
+always be left out). A property the rule finds by name is not sent (422, unknown input). `dice` is optional (decision 11): `{"roll": [12]}` makes the step
 `roll` show 12, which against STR 12 checks the "critical" outcome. A `dice` key that is not a
 `roll` step, a wrong number of values or a value outside 1–`sides` returns 422 with a message
 naming the step. `expected_revision` is optional. When given and stale, the run is
@@ -803,6 +887,14 @@ these shapes to the record:
   call step (`"mine.roll"`); `variables["mine"]` is the callee's outcome key. Fixed dice for
   a callee's roll step use the prefixed id: `"dice": {"mine.roll": [3]}`.
 
+The wounds slice (2026-12-16) adds:
+
+- `inputs`: `{"kind": "boolean", "value": true}`, and `{"kind": "entry", "list": "wounds", "name": "Wounds",
+  "entry_id", "entry"}` with the whole entry as it was. A property found by name has `"by_name": true`; one that is
+  optional and missing has `"property_id": null`.
+- `values_read`: `"default": true` when the value was empty and the step's `default` was used; `entry_id` when
+  the value is a field of an entry (`slot` is then the field).
+
 Phase 4 slice 2 adds `effects` to every record (`[]` when the rule has none): the matched
 outcomes' effects with the value each would set and `"status": "simulated"` (a value that does
 not fit its slot is `failed` with a `message`). The shape is the live one, see
@@ -820,7 +912,7 @@ and is not returned by the API in this slice.
 | 403 | Role is not `admin`/`world_builder`/`gm`; editing someone else's rule as a non-admin; no access to the world. |
 | 404 | Unknown rule (in this world), or the object is not in this world; an exported `rule_id` that is not in the world. |
 | 409 | Stale `expected_revision`; duplicate rule name; deleting a rule that other rules call; a pack rule's name created in the world during the import. |
-| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing or non-numeric value, or one that is not dice where the rule reads dice; an effect on a calculated value; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
+| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing value, or one of another kind than the rule reads; an entry that is not in the list or that `where` leaves out; an effect on a calculated value, or on a list without the fields it writes; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
 | 503 | Shrecknet (identity or Knowledge Graph) unavailable. |
 
 ### Rule packs (review slice)
@@ -1001,6 +1093,11 @@ in place of the editor:
 
 World Builders get the Game Rules tile in their launcher and may open its routes.
 
+The wounds slice (2026-12-16) adds to the flow editor the inputs *Entry of a list* and *Check box*, the choice
+between a property chosen by semantic type and one found by its name, and a read step's *When empty* value.
+The outcome table describes list effects and conditions in words. `where` filters and effects are edited in
+JSON. The sandbox has a picker per entry input and a check box per boolean input.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -1044,7 +1141,7 @@ fixed dice, "rolls for this character" from the log, and three nullable log colu
 `effects` written through the Knowledge Graph API with the roller's token and the revision the
 run read, idempotency keys, and each effect's status in the record. Still to come: multi-step
 procedures that pause for player input, with `table_id`/`session_id` set; loops, and state
-changes beyond setting value slots (creating objects, changing links).
+changes beyond value slots and list entries (creating objects, changing links).
 
 Rule packs, not yet: exporting a published ruleset version as a pack, overwriting or renaming
 on a name collision, a shared library of packs, and Pendragon's fumble range for targets below
@@ -1070,3 +1167,5 @@ zero (each point below zero widens the fumble range by one).
 8. **Calls in published versions** (slice 3, decision 14): a call resolves to the callee's
    entry in the same version, and a missing callee is only a warning. Should adding a rule to
    a draft also add (or require) the rules it calls?
+9. **Properties by name** (decision 21): renaming a property breaks the rules that name it, with a warning. Should a
+   rename in Ontology Studio offer to update rules, layouts and formulas together?

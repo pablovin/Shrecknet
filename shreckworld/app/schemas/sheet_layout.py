@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 LAYOUT_FORMAT = "shreck-sheet-layout/1"
 MAX_LAYOUT_CHARS = 64_000
@@ -144,11 +144,18 @@ class RowNumber(_Strict):
     default: int | float
 
 
+# Told apart by shape, so an error names the mistake in the form that was meant.
+FollowUpNumber = Annotated[
+    Union[Annotated[int | float, Tag("number")], Annotated[RowNumber, Tag("property")]],
+    Discriminator(lambda value: "property" if isinstance(value, (dict, RowNumber)) else "number"),
+]
+
+
 class FollowUp(_Strict):
     """The roll offered after this column's: `column` (a label), after the outcomes listed in `on`,
     each with the number inputs it sets (`{"success": {}, "critical": {"extra_dice": 4}}`)."""
     column: Label
-    on: dict[RuleKey, dict[RuleKey, int | float | RowNumber]] = Field(min_length=1, max_length=20)
+    on: dict[RuleKey, dict[RuleKey, FollowUpNumber]] = Field(min_length=1, max_length=20)
 
 
 class TableColumn(_Strict):

@@ -61,6 +61,15 @@ wound rolls First Aid for it.
   rules (decision 2).
 - **Game Masters roll rules that write**, on every sheet (decision 9).
 
+## What the passions slice adds (2026-12-16)
+
+A passion inspires a knight: the player rolls *Love (Family)*, presses *Inspiration* on the result, chooses Sword, and
+every Sword roll counts +5 until somebody removes the bonus.
+
+- **Bonuses** are entries of a list on the character that the rolls add up
+  ([Game Engine rules](GAME_ENGINE_RULES.md), decision 22). No endpoint changed.
+- The input options and the effect records carry the name of the property that an entry is about (`names`, see *Live run*).
+
 ## Decisions
 
 ### 1. Only the world's active version counts, and the caller names it
@@ -296,6 +305,8 @@ An entry of `entry_inputs` names the `entry` input, the object's list property a
 It is listed with an empty `entry_ids` when no entry fits, so a sheet can tell "nothing left to treat" from "this rule
 is not in play".
 
+The `semantic_type` of an item of `sheet_inputs` or `linked_inputs` is a list when the rule accepts several.
+
 `action` is true when the rule chooses no property and no entry: the sheet can offer it as a button. `rolls_dice` is
 false for a rule that, with the rules it calls, has no `roll` step: it only applies something, so ShreckOS
 says *Apply* instead of *Roll* and never runs it on one click.
@@ -329,7 +340,8 @@ record of the rules page with `mode: "live"` and
 
 An effect on a list entry (2026-12-16) also has `op` and `entry_id`, and `previous` and `value` are the whole entry
 before and after: `previous` is `null` for an `add`, `value` is `null` for a `remove`. An effect with `where` gives one item per
-entry it changes. `set` effects have no `op`.
+entry it changes. `set` effects have no `op`. When an entry is about a property by its id, the item also has
+`names`, `{property id: name}`.
 
 ```json
 {"outcome": "major", "input": "wounds", "object_id": "<Sir Percival>", "object_alias": "Sir Percival",
@@ -399,7 +411,11 @@ Slice 2:
 Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start the same live runs with
 one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
 opens only when the rule needs more. Decision 12 there adds the rolls of an attacks table, which use
-`linked_inputs`, and decisions 13 and 14 lists of entries (`entry_inputs`) and buttons (`action`).
+`linked_inputs`, and decisions 13 and 14 lists of entries (`entry_inputs`) and buttons (`action`). Decision 15 adds passions and bonuses.
+
+In a rule **without dice** the panel doesn't choose for the player when there are several possible properties or
+entries: *Apply* stays disabled until they choose. One click there changes the sheet, and a bonus on
+the first skill of the list is rarely what they meant. A rule with dice still starts with the first choice.
 
 ## Operations
 
@@ -421,6 +437,7 @@ opens only when the rule needs more. Decision 12 there adds the rolls of an atta
 - The wounds slice (2026-12-16) needs no migration. ShreckWorld reads `can_change_values` from Shrecknet: deploy
   Shrecknet first, or every rule that writes is refused, because a missing value counts as false. Rollback: rules
   that use the new inputs or effects fail validation in older code.
+- The passions slice (2026-12-16) needs no migration and has the same rollback.
 
 ## Later slices
 

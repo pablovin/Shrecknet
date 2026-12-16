@@ -78,6 +78,8 @@ def formula_slots(prop: Mapping[str, Any]) -> dict[str, Any]:
 def _type_ok(kind: str | None, value: Any, slot: Mapping[str, Any]) -> bool:
     if kind == "text" or kind in {"image", "reference"}:
         return isinstance(value, str)
+    if kind == "property":  # a list entry's field: a property's id, or a semantic type (LIST_PROPERTIES.md)
+        return isinstance(value, str) and bool(value.strip())
     if kind == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if kind == "number":

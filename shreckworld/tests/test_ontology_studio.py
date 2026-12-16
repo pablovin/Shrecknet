@@ -259,7 +259,8 @@ def test_a_list_property_names_the_fields_of_its_entries():
         return {"data_type": data_type, "cardinality": cardinality,
                 "value_schema": {"current_value": {"type": data_type, "required": True, "fields": fields}}}
 
-    validate_property_spec(spec({"damage": {"type": "integer", "label": "DMG"}, "treated": {"type": "boolean"}}))
+    validate_property_spec(spec({"damage": {"type": "integer", "label": "DMG"}, "treated": {"type": "boolean"},
+                                "applies_to": {"type": "property", "label": "On"}}))
     for wrong in (spec({}), spec([]), spec({"id": {"type": "text"}}), spec({"Damage": {"type": "integer"}}),
                   spec({"damage": {"type": "json"}}), spec({"damage": {"type": "integer", "unit": "D6"}}),
                   spec({"damage": {"type": "integer", "label": " "}}),

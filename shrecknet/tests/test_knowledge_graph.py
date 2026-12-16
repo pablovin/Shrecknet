@@ -89,7 +89,8 @@ def test_written_values_are_validated_by_slot_type_and_cardinality():
 def _wounds():
     prop = _prop("p-wounds", KNIGHT, "Wounds", "json", cardinality="many")
     prop["value_schema"]["current_value"]["fields"] = {
-        "damage": {"type": "integer"}, "treatable": {"type": "boolean"}, "description": {"type": "text"}}
+        "damage": {"type": "integer"}, "treatable": {"type": "boolean"}, "description": {"type": "text"},
+        "applies_to": {"type": "property"}}
     return prop
 
 
@@ -105,6 +106,7 @@ def test_entries_of_a_list_property_are_checked_by_field_and_get_an_id():
             ([{"id": "a"}, {"id": "a"}], "Entry 2 needs an id of its own"),
             ([{"id": 7}], "Entry 1 needs an id of its own"), ([{"depth": 1}], "Entry 1: unknown field 'depth'"),
             ([{"damage": True}], "Entry 1: 'damage' expects a value of type integer"),
+            ([{"applies_to": "Skill"}, {"applies_to": " "}], "Entry 2: 'applies_to' expects a value of type property"),
             ([{"description": "x" * 2001}], "Entry 1: 'description' has at most 2000 characters"),
             ([{}] * 201, "A list holds at most 200 entries")):
         value, errors = rules.check_property_value(_wounds(), {"current_value": entries})

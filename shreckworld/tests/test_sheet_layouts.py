@@ -25,7 +25,8 @@ LAYOUT = {
     "pages": [{"title": "Hero", "columns": [
         {"width": 3, "blocks": [
             {"type": "portrait"}, {"type": "portrait", "property": "Arms"},
-            {"type": "stats", "title": "Abilities", "group": "Ability", "roll": "Ability Roll"},
+            {"type": "stats", "title": "Abilities", "group": "Ability", "roll": "Ability Roll",
+             "then": {"success": {"roll": "Inspiration", "numbers": {"bonus": 5}}, "failure": {"roll": "Crisis"}}},
             {"type": "table", "title": "Attacks", "source": {"relationship": "owns", "entity": "Weapon"}, "columns": [
                 {"label": "Weapon", "name": True, "rolls": "Value"}, {"label": "Skill", "property": "Skill"},
                 {"label": "Value", "own_property_named_by": "Skill", "roll": "Skill Roll",
@@ -117,6 +118,9 @@ def test_a_follow_up_number_may_come_from_the_linked_object():
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon", "name": True, "roll": "Skill Roll"}), "use 'rolls'"),
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon", "name": True, "rolls": "Skill"}), "no column labelled 'Skill'"),
     (changed([*BLOCKS, 3, "columns", 1], {"label": "Skill", "property": "Skill", "rolls": "Value"}), "name column"),
+    (changed([*BLOCKS, 2, "roll"], None), "'then' needs 'roll'"),
+    (changed([*BLOCKS, 2, "then"], {}), "then"),
+    (changed([*BLOCKS, 2, "then", "failure"], {"numbers": {"bonus": 5}}), "then.failure.roll"),
     (changed([*BLOCKS, 3, "columns", 2, "then", "column"], "Harm"), "no column labelled 'Harm'"),
     (changed([*BLOCKS, 3, "columns", 2, "then", "on"], {}), "then.on"),
     (changed([*BLOCKS, 3, "columns", 2, "roll"], None), "'then' needs 'roll'"),

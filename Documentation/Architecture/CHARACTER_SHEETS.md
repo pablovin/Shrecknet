@@ -1,12 +1,12 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 3** (the look; click to roll; calculated values and damage) and **4a** (wounds, healing and rest). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 4** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
-(formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds).
+(formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses).
 
 ## What it does
 
@@ -181,8 +181,33 @@ A button's `then` offers another rule after the outcomes it lists, as in decisio
 - A rule without dice is never applied by one click: its panel opens, with *Apply*. The same goes for a
   rule with a number that has no default, such as the damage of a blow.
 - A button whose rule is not in play, or that the viewer may not roll, is not shown.
+- A button may also name a rule that chooses a value (*Temporary Modifier*: on which skill?). It opens the panel with
+  that choice still to make.
 
 The rules themselves (what a major wound is, how much a week heals) are world data, like every rule.
+
+### 15. A passion offers what follows, and bonuses show on the roll
+
+`then` also works on a `stats`, `list` or `pairs` block: after the outcomes it lists, the result card offers another rule
+with the numbers given. A passion list offers *Inspiration* after a success and *Passion Crisis* after a failure:
+
+```json
+{"type": "list", "title": "Passions", "group": "Passions", "roll": "Passion Roll", "then": {
+  "success": {"roll": "Inspiration", "numbers": {"bonus": 5}}, "critical": {"roll": "Inspiration", "numbers": {"bonus": 10}},
+  "failure": {"roll": "Passion Crisis"}, "fumble": {"roll": "Passion Crisis"}}}
+```
+
+- The second rule starts from the same value: the passion is chosen already, and the player chooses the skill.
+- As in decision 12, nothing happens by itself. The offer is gone when another roll is on show.
+- A follow-up with dice and nothing left to choose rolls on that click, with its check boxes as they are by default.
+  To tick one, start the rule from its button.
+
+**Bonuses** are entries of a [list property](LIST_PROPERTIES.md#entries-about-a-property) (*Active Modifiers*), drawn by an `entries`
+block that shows the name of what each one is on. `"remove": true` is how a bonus ends. The sheet's
+values stay the stored ones; the result card lists the bonuses that the roll counted ("+5 Love (Family) · −3 Fog").
+
+A bonus on a two-sided property is stored for its first side. On the second side's roll the same entry counts the other way
+round, and the card shows it that way: +10 on Cowardly is stored as −10 on Valorous.
 
 ## Layout document
 
@@ -234,15 +259,16 @@ listed in the order they were linked.
 
 Every block has an optional `title`. "Fields or group" means either `fields`, or `group`: every
 property of one sheet group (`definition.sheet.group`, else the semantic type) in its order. The
-three blocks that take them also take `roll`, the name of the rule a click rolls (decision 7).
+three blocks that take them also take `roll`, the name of the rule a click rolls (decision 7), and `then`, what it
+offers next (decision 15).
 
 | `type` | Shows | Own keys |
 | --- | --- | --- |
 | `identity` | The object's name with short fields under it | `fields` |
 | `portrait` | The portrait, or the picture address in a property | `property` |
-| `stats` | Boxes, label above value | fields or group, `roll` |
-| `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
-| `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side) |
+| `stats` | Boxes, label above value | fields or group, `roll`, `then` |
+| `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `then`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
+| `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side), `then` (both sides) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
 | `entries` | One row per entry of a list property, oldest first (decision 13) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`; `remove` (default `false`), `empty` (the text of an empty list) |
 | `actions` | A button per rule of the whole sheet (decision 14) | `buttons` (1 to 12): `roll`, `label` (default: the rule's name), `then`: `{outcome key: {"roll", "numbers"}}` |
@@ -252,7 +278,8 @@ three blocks that take them also take `roll`, the name of the rule a click rolls
 | `row` | Blocks side by side, nested at most twice | `columns` |
 
 In a table, `rolls` and `then.column` must be the label of a column that has a `roll`; `rolls` is only for
-the name column, and `then` needs a `roll`. The number inputs in `then` are checked by ShreckOS, which
+the name column, and `then` needs a `roll`. Outside a table, `then` is `{outcome key: {"roll", "numbers"}}` with 1 to 20 outcomes
+and `numbers` optional. The number inputs in `then` are checked by ShreckOS, which
 lists one the rule doesn't take as a layout problem.
 
 The wounds of a Pendragon knight:
@@ -316,6 +343,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   [operations notes](CALCULATED_VALUES.md#operations).
 - The blocks `entries` and `actions` (slice 4a) follow the same rule, except that an older ShreckOS lists them as
   layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
+- `then` on `stats`, `list` and `pairs` (slice 4b) follows the same rule.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -325,5 +353,5 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Passions and temporary bonuses (4b), guided character creation with portrait upload,
+Guided character creation with portrait upload,
 and procedures that run from a sheet (a yearly phase, a manor).

@@ -335,12 +335,29 @@ class PlayableInput(Strict):
     property_ids: list[str]
 
 
+class PlayableLinkedOption(Strict):
+    object_id: str
+    property_ids: list[str]
+
+
+class PlayableLinkedInput(Strict):
+    """A property input that reads an object linked to the sheet's (a weapon the character owns)."""
+    key: str
+    label: str
+    semantic_type: str
+    # The `linked` input the property belongs to, and what can fill both.
+    linked: str
+    options: list[PlayableLinkedOption]
+
+
 class PlayableRule(Strict):
     definition_id: str
     name: str
     description: str
     # Where the sheet starts the rule (property inputs of the primary object input).
     sheet_inputs: list[PlayableInput]
+    # Where the sheet starts the rule from a linked object's value.
+    linked_inputs: list[PlayableLinkedInput]
     # The rule's declared `shreck-rule/1` inputs, as published: what a roll must collect.
     rule_inputs: list[dict[str, Any]]
     # Object and linked input keys whose objects the rule's effects can write to (calls included).

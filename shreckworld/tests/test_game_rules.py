@@ -298,6 +298,88 @@ def test_fixed_dice_are_checked(fixed, message):
         engine.run(TEMPLATE, blueprint(), {"character": knight()}, {"characteristic": STR}, dice(), fixed=fixed)
 
 
+# ------------------------------------------------------------------------------ dice as values
+
+DAMAGE = next(t["document"] for t in engine.TEMPLATES if t["key"] == "linked-dice-roll")
+
+
+def _armed(damage, rolls=(), fixed=None, **numbers):
+    """Run the damage template for a knight who owns one sword."""
+    data = {"entities": [{"id": KNIGHT, "name": "Player Knight", "parent_id": None},
+                         {"id": "ent-weapon", "name": "Weapon", "parent_id": None}],
+            "properties": [{"id": "p-damage", "entity_id": "ent-weapon", "name": "Damage", "semantic_type": "Damage"}],
+            "relationships": [{"id": "rel-owns", "source_id": KNIGHT, "target_id": "ent-weapon", "name": "owns"}]}
+    link = {"id": "l", "relationship_id": "rel-owns", "direction": "outgoing", "object_id": "obj-sword"}
+    sword = {"id": "obj-sword", "entity_id": "ent-weapon", "alias": "Arming Sword", "revision": 1,
+             "values": {"p-damage": {"current_value": damage}}}
+    return engine.run(DAMAGE, engine.Blueprint(data), {"character": {**knight(), "links": [link]}, "weapon": sword},
+                      {"damage": "p-damage"}, dice(*rolls), fixed=fixed, numbers=numbers)
+
+
+@pytest.mark.parametrize(("damage", "numbers", "rolls", "total"), [
+    ("4D6", {}, (6, 5, 1, 3), 15), ("2D6+4", {}, (1, 1), 6), ("4D6", {"modifier": -2}, (6, 5, 1, 3), 13),
+    ("1d6", {"extra_dice": 2, "modifier": 1}, (2, 3, 4), 10),
+    ("4", {}, (), 4), ("4", {"extra_dice": 2}, (3, 3), 10), (4, {}, (), 4),  # a flat number rolls nothing
+])
+def test_dice_written_in_a_value_are_rolled(damage, numbers, rolls, total):
+    result = _armed(damage, rolls, **numbers)
+    assert result["variables"]["roll"] == result["dice"][0]["total"] == total
+    assert result["dice"][0]["rolls"] == list(rolls) and result["outcome"]["key"] == "damage"
+    assert result["values_read"][0]["value"] == damage
+    import json
+    json.dumps(result)  # the record stores dice as text
+
+
+def test_dice_values_that_cannot_be_rolled_are_named():
+    for damage in ("Horse", "4D6 or 2D6", 1.5):
+        with pytest.raises(engine.RuleRunError, match="Damage of Arming Sword is not dice"):
+            _armed(damage)
+    with pytest.raises(engine.RuleRunError, match="D8 and D6 can't be added"):
+        _armed("1D8", extra_dice=1)
+    with pytest.raises(engine.RuleRunError, match="number of dice"):
+        _armed("99D6", extra_dice=2)
+
+
+def test_fixed_dice_must_match_the_dice_of_the_value():
+    assert _armed("2D6", fixed={"roll": [6, 6]})["dice"][0] == {
+        "step": "roll", "count": 2, "sides": 6, "rolls": [6, 6], "kept": [6, 6], "total": 12, "bonus": 0, "fixed": True}
+    with pytest.raises(engine.RuleRunError, match="must be 2 values from 1 to 6"):
+        _armed("2D6", fixed={"roll": [6]})
+
+
+def test_dice_are_checked_as_a_type_of_their_own():
+    def problems(*steps, when=None):
+        document = copy.deepcopy(DAMAGE)
+        document["steps"] = [document["steps"][0], *steps]
+        if when is not None:
+            document["outcomes"].insert(0, {"key": "high", "label": "High", "when": when})
+        return _errors(document)
+    weapon = {"var": "weapon_dice"}
+    assert problems({"id": "r", "op": "roll", "dice": {"max": [weapon, {"dice": [2, 6]}]}}) == {}
+    assert problems({"id": "r", "op": "roll", "dice": {"add": [1, 2]}})["steps[1].dice"].startswith("Must be dice")
+    assert "steps[1].count" in problems({"id": "r", "op": "roll", "dice": weapon, "count": 2})
+    assert problems({"id": "c", "op": "compute", "expr": {"mul": [weapon, 2]}}) == {"steps[1].expr.mul[0]": "Must be a number"}
+    assert problems({"id": "c", "op": "compute", "expr": {"add": [weapon, True]}}) == {
+        "steps[1].expr.add[1]": "Must be a number or dice"}
+    assert problems(when={"eq": [weapon, weapon]}) == {"outcomes[0].when.eq": "Dice can't be compared"}
+    assert "steps[1].as" in problems({"id": "r", "op": "read", "property": "damage", "as": "text"})
+
+
+def test_compute_rounds_halves_up():
+    document = copy.deepcopy(TEMPLATE)
+    document["steps"].append({"id": "half", "op": "compute", "expr": {"round": {"div": [{"var": "target"}, 8]}}})
+    assert run(document, knight(**{STR: {"current_value": 20}}))["variables"]["half"] == 3  # 2.5
+
+
+def test_a_rule_cannot_set_a_calculated_value():
+    obj = knight(**{"p-sword": {"current_value": 15}})
+    obj["calculated"] = [{"property_id": "p-sword", "slot": "improvement_mark", "calculated": True}]
+    with pytest.raises(engine.RuleRunError, match="it is calculated by a formula"):
+        engine.run(SKILL_CHECK, _check_blueprint(), {"character": obj}, {"skill": "p-sword"}, dice(3))
+    obj["calculated"][0]["calculated"] = False  # the typed value counts, so it can be set
+    assert engine.run(SKILL_CHECK, _check_blueprint(), {"character": obj}, {"skill": "p-sword"}, dice(3))["effects"]
+
+
 # ------------------------------------------------------------------------------ slice 3: operations
 
 OPPOSED = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-opposed")
@@ -328,7 +410,7 @@ def _skill_blueprint() -> engine.Blueprint:
 
 def test_new_templates_are_valid():
     keys = [t["key"] for t in engine.TEMPLATES]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check"]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]
     for template in engine.TEMPLATES:
         engine.validate_document(template["document"])
 
@@ -1289,7 +1371,7 @@ def test_rules_call_rules_without_cycles(world):
 def test_templates_endpoint_lists_the_templates(world):
     client, headers, _, _ = world
     keys = [t["key"] for t in client.get("/api/v1/game-engine/rule-templates", headers=headers).json()]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check"]
+    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]
 
 
 # ------------------------------------------------------------------------------ API, live play (Phase 4)
@@ -1332,10 +1414,15 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
     _as("player", "3")
     body = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers).json()
     assert body["version"]["id"] == version_id and body["object"]["alias"] == "Sir Percival"
-    # The horse roll reads a property of the linked horse, not of the sheet's object.
+    # The horse roll reads a property of the linked horse: no row of this sheet starts it, the horse's value does.
+    mounted = body["rules"].pop(0)
+    assert (mounted["name"], mounted["sheet_inputs"]) == ("Horse Roll", [])
+    assert mounted["linked_inputs"] == [{
+        "key": "characteristic", "label": "Horse's characteristic", "semantic_type": "Characteristic", "linked": "horse",
+        "options": [{"object_id": "obj-horse", "property_ids": [ids["horse SIZ"]]}]}]
     assert body["rules"] == [{"definition_id": definitions["Unopposed Roll"], "name": "Unopposed Roll",
                               "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"],
-                              "writes": [], "can_roll": True, "sheet_inputs": [{
+                              "writes": [], "can_roll": True, "linked_inputs": [], "sheet_inputs": [{
                                   "key": "characteristic", "label": "Characteristic",
                                   "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
     # Someone else's sheet: visible, not rollable.
@@ -1424,6 +1511,35 @@ def test_live_calls_resolve_inside_the_same_version(world):
     record = run.json()
     assert record["outcome"]["key"] == "win" and record["trace"][0]["rule_id"] == callee["id"]
     assert record["trace"][0]["rule_revision"] == 1
+
+
+def test_dice_of_a_linked_object_roll_from_its_owners_sheet(world, kg_objects):
+    """The horse's 'Kick' stands in for a weapon's damage."""
+    from app.db.session import session_factory
+    from app.services import ontology_studio as studio
+    client, headers, ids, rolls = world
+    with session_factory()() as db:
+        revision = studio.graph(db, 7)["revision"]
+        g = studio.create_property(db, 7, ids["horse"], {"name": "Kick", "data_type": "text", "semantic_type": "Damage"},
+                                   revision, "1")
+        kick = next(p["id"] for p in g["properties"] if p["name"] == "Kick")
+    kg_objects["obj-horse"]["values"][kick] = {"current_value": "2D6+4"}
+    document = copy.deepcopy(DAMAGE)
+    document["inputs"][1]["relationship"] = "rides"
+    version_id, definitions = _publish(client, headers, _create(client, headers, "Damage Roll", document))
+    _as("player", "3")
+    rule, = client.get(f"{PLAY}/objects/obj-percival/playable-rules", headers=headers).json()["rules"]
+    assert rule["sheet_inputs"] == [] and rule["can_roll"] is True
+    assert [(i["key"], i["linked"], i["options"]) for i in rule["linked_inputs"]] == [
+        ("damage", "weapon", [{"object_id": "obj-horse", "property_ids": [kick]}])]
+    rolls.extend([1, 2, 3, 4, 5, 6])
+    run = client.post(f"{PLAY}/rules/{definitions['Damage Roll']}/runs", headers=headers, json={
+        "version_id": version_id,
+        "inputs": {"character": "obj-percival", "weapon": "obj-horse", "damage": kick, "extra_dice": 4}})
+    assert run.status_code == 201, run.text
+    assert run.json()["dice"] == [{"step": "roll", "count": 6, "sides": 6, "rolls": [1, 2, 3, 4, 5, 6],
+                                   "kept": [1, 2, 3, 4, 5, 6], "total": 25, "bonus": 4}]
+    assert run.json()["variables"] == {"extra_dice": 4, "modifier": 0, "weapon_dice": "2D6+4", "roll": 25}
 
 
 # ------------------------------------------------------------------------------ API, write-back (Phase 4 slice 2)

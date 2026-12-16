@@ -14,6 +14,9 @@ RUN pip install --no-deps /tmp/shreckconfig
 
 COPY --from=shreckdoc / /tmp/shreckdoc
 RUN pip install --no-deps /tmp/shreckdoc
+
+COPY --from=shreckrules / /tmp/shreckrules
+RUN pip install --no-deps /tmp/shreckrules
 COPY pyproject.toml ./
 # Keep dependency layers cached when application code changes.
 RUN --mount=type=cache,target=/root/.cache/pip \

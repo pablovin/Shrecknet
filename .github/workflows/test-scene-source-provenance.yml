@@ -30,6 +30,7 @@ jobs:
             "PyYAML>=6" "celery[redis]>=5.3,<6" "redis>=6.1,<7"
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
+          python -m pip install -e ./shreckrules --no-deps
       - name: Compile modified Python files
         run: |
           python -m compileall -q \

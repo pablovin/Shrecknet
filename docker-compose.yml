@@ -8,6 +8,7 @@ x-shrecknet-image: &shrecknet-image
     additional_contexts:
       shreckdoc: ./shreckdoc
       shreckconfig: ./shreckconfig
+      shreckrules: ./shreckrules
 
 x-shrecknet-env: &shrecknet-env
   PYTHONUNBUFFERED: "1"
@@ -589,6 +590,7 @@ services:
       additional_contexts:
         shreckdoc: ./shreckdoc
         shreckconfig: ./shreckconfig
+        shreckrules: ./shreckrules
     restart: unless-stopped
     init: true
     user: "${SHRECKNET_CONTAINER_UID:-1000}:${SHRECKNET_CONTAINER_GID:-1000}"

@@ -21,6 +21,15 @@ class KnowledgeGraphDrift(BaseModel):
     link_id: str | None = None
 
 
+class KnowledgeGraphCalculatedValue(BaseModel):
+    """A value slot with a blueprint formula: `values` holds its result, or the typed value when it has none."""
+    property_id: str
+    slot: str
+    calculated: bool
+    typed: Any = None
+    problem: str | None = None
+
+
 class KnowledgeGraphLink(BaseModel):
     id: str
     relationship_id: str
@@ -60,6 +69,7 @@ class KnowledgeGraphObject(BaseModel):
     text: str = ""
     node_avatar_url: str | None = None
     values: ObjectValues = Field(default_factory=dict)
+    calculated: list[KnowledgeGraphCalculatedValue] = Field(default_factory=list)
     owner_id: int | None = None
     can_edit: bool
     revision: int

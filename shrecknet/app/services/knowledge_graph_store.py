@@ -65,6 +65,13 @@ class KnowledgeGraphStore:
         row = await result.single()
         return _object(row) if row else None
 
+    async def get_many(self, ontology_id: int, object_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The objects that exist among `object_ids`, by id."""
+        result = await self.session.run(
+            f"""MATCH (o:KGObject {{ontology_id:$ontology_id}}) WHERE o.entity_instance_id IN $ids
+            RETURN {_OBJECT_FIELDS}""", ids=object_ids, ontology_id=ontology_id)
+        return {row["id"]: _object(row) async for row in result}
+
     async def list(self, ontology_id: int, *, entity_id: str | None, search: str,
                    skip: int, limit: int) -> tuple[list[dict[str, Any]], int]:
         where = """o.ontology_id = $ontology_id

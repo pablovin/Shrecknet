@@ -30,6 +30,9 @@ class KnowledgeGraphObject(BaseModel):
     entity_name: str | None = None
     alias: str
     values: dict[str, dict]
+    # Value slots with a blueprint formula (`KGCalculatedValue`): while `calculated` is true, `values`
+    # holds the formula's result and a rule can't set the slot.
+    calculated: list[dict] = []
     revision: int
     # Shrecknet's answer for the caller: the object's owner or an admin. Live play lets these
     # users (and Game Masters) roll for the object.

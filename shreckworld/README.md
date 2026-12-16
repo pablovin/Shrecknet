@@ -82,7 +82,7 @@ For a local installation from the repository root:
 
 ```bash
 python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<2.9' torchvision
-python -m pip install -e ./shreckconfig -e ./shreckdoc -e './shreckworld[test]'
+python -m pip install -e ./shreckconfig -e ./shreckdoc -e ./shreckrules -e './shreckworld[test]'
 export HF_HOME="$PWD/shreckworld/models/hf"
 export HF_HUB_CACHE="$HF_HOME"
 export SHRECKWORLD_DOCLING_ARTIFACTS_PATH="$PWD/shreckworld/models/docling"

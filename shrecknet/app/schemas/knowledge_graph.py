@@ -51,6 +51,15 @@ class KGDriftWarning(BaseModel):
     link_id: str | None = None
 
 
+class KGCalculatedValue(BaseModel):
+    """A value slot whose blueprint definition has a formula (Documentation/Architecture/CALCULATED_VALUES.md)."""
+    property_id: str
+    slot: str
+    calculated: bool = Field(description="`values` holds the formula's result; when false, the typed value.")
+    typed: Any = Field(default=None, description="The stored value, which counts only while `calculated` is false.")
+    problem: str | None = Field(default=None, description="Why the formula has no result.")
+
+
 class KGLinkRead(BaseModel):
     id: str
     relationship_id: str
@@ -89,7 +98,9 @@ class KGObjectRead(BaseModel):
     alias: str
     text: str = ""
     node_avatar_url: str | None = None
-    values: ObjectValues
+    values: ObjectValues = Field(description="Stored values, with the results of formulas in their slots.")
+    calculated: list[KGCalculatedValue] = Field(default_factory=list,
+                                                description="Every value slot that has a formula.")
     owner_id: int | None = None
     can_edit: bool
     revision: int

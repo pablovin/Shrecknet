@@ -3,7 +3,8 @@
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:
 every signed-in user may read a world's objects; only the owner or an admin may
-change or delete one. Blueprint drift is reported, never migrated.
+change or delete one. Blueprint drift is reported, never migrated. Values with a
+formula are calculated on every read and never stored (`knowledge_graph_formulas`).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from app.integrations.shreckworld_blueprints import fetch_blueprint
 from app.models.ontology import Ontology
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
+    KGCalculatedValue,
     KGLinkCreate,
     KGLinkRead,
     KGObjectCreate,
@@ -28,6 +30,7 @@ from app.schemas.knowledge_graph import (
     KGObjectSummary,
     KGObjectUpdate,
 )
+from app.services import knowledge_graph_formulas as formulas
 from app.services import knowledge_graph_rules as rules
 from app.services.knowledge_graph_store import (
     KnowledgeGraphStore,
@@ -113,19 +116,40 @@ class KnowledgeGraphService:
             raise KGInvalid("Object values are too large")
         return encoded
 
-    def _read(self, obj: dict[str, Any], links: list[dict[str, Any]], blueprint: rules.BlueprintView,
-              actor: User) -> KGObjectRead:
+    async def _calculate(self, ontology_id: int, obj: dict[str, Any], links: list[dict[str, Any]],
+                         blueprint: rules.BlueprintView) -> list[formulas.Result]:
+        """The object's calculated values; reads linked objects only when a formula follows a link."""
+        if not formulas.has_formulas(blueprint, obj["entity_id"]):
+            return []
+        data = formulas.KnownData(objects={obj["id"]: obj}, links={obj["id"]: links})
+        while True:  # each round loads something new; `calculate` limits how many objects it asks for
+            try:
+                return formulas.calculate(blueprint, data, obj["id"])
+            except formulas.NeedsData as needed:
+                if needed.links_of is not None:
+                    data.links[needed.links_of] = await self.store.links(ontology_id, needed.links_of)
+                else:
+                    found = await self.store.get_many(ontology_id, needed.object_ids)
+                    data.objects.update({object_id: found.get(object_id) for object_id in needed.object_ids})
+
+    async def _read(self, obj: dict[str, Any], links: list[dict[str, Any]], blueprint: rules.BlueprintView,
+                    actor: User) -> KGObjectRead:
+        results = await self._calculate(obj["ontology_id"], obj, links, blueprint)
+        values = formulas.with_results(obj["values"], results)
         outgoing = [{"id": link["id"], "relationship_id": link["relationship_id"], "name": link.get("name"),
                      "target_entity_id": link.get("object_entity_id")}
                     for link in links if link["direction"] == "outgoing"]
         return KGObjectRead(
             id=obj["id"], ontology_id=obj["ontology_id"], entity_id=obj["entity_id"],
             entity_name=blueprint.name_of(obj["entity_id"]), alias=obj["alias"], text=obj["text"],
-            node_avatar_url=obj.get("node_avatar_url"), values=obj["values"], owner_id=obj.get("owner_id"),
+            node_avatar_url=obj.get("node_avatar_url"), values=values, owner_id=obj.get("owner_id"),
+            calculated=[KGCalculatedValue(property_id=item.property_id, slot=item.slot, calculated=item.calculated,
+                                          typed=(obj["values"].get(item.property_id) or {}).get(item.slot),
+                                          problem=item.problem) for item in results],
             can_edit=self._can_edit(obj, actor), revision=obj["revision"],
             blueprint_revision=obj["blueprint_revision"], current_blueprint_revision=blueprint.revision,
             blueprint_stale=obj["blueprint_revision"] < blueprint.revision,
-            drift=rules.drift(blueprint, obj["entity_id"], obj["values"], outgoing),
+            drift=rules.drift(blueprint, obj["entity_id"], values, outgoing),
             links=[KGLinkRead(**{**link, "name": blueprint.name_of(link["relationship_id"]) or link.get("name")})
                    for link in links],
             created_at=obj.get("created_at"), updated_at=obj.get("updated_at"),
@@ -135,7 +159,7 @@ class KnowledgeGraphService:
         links = await self.store.links(ontology_id, obj["id"])
         retired = [obj["entity_id"], *obj["values"], *(link["relationship_id"] for link in links)]
         blueprint = await self._blueprint(ontology_id, token, retired)
-        return self._read(obj, links, blueprint, actor)
+        return await self._read(obj, links, blueprint, actor)
 
     # -- objects --------------------------------------------------------
     async def list_objects(self, ontology_id: int, *, token: str, entity_id: str | None = None,
@@ -176,7 +200,7 @@ class KnowledgeGraphService:
             "owner_id": actor.id, "created_by": actor.id, "updated_by": actor.id, "revision": 1,
             "blueprint_revision": blueprint.revision, "created_at": now, "updated_at": now,
         })
-        return self._read(obj, [], blueprint, actor)
+        return await self._read(obj, [], blueprint, actor)
 
     async def update_object(self, ontology_id: int, object_id: str, payload: KGObjectUpdate, *, actor: User,
                             token: str) -> KGObjectRead:
@@ -192,6 +216,10 @@ class KnowledgeGraphService:
         written, errors = rules.validate_written_values(blueprint, obj["entity_id"], payload.values)
         if errors:
             raise KGInvalid({"message": "Invalid object values", "errors": errors})
+        if any(rules.formula_slots(blueprint.properties[pid]) for pid in written):
+            links = await self.store.links(ontology_id, object_id)
+            results = await self._calculate(ontology_id, obj, links, blueprint)
+            written = formulas.keep_typed(written, obj["values"], results)
         values = dict(obj["values"])
         for pid in payload.remove_property_ids:
             values.pop(pid, None)

@@ -5,7 +5,8 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
   version it saw and a run against another version is refused (409);
 - a sheet offers a rule for a property when the object fills the rule's primary (first)
   object input and the property carries the semantic type of one of that input's property
-  inputs;
+  inputs; or for a property of an object linked to it (a weapon's damage) when the rule reads
+  it through a `linked` input of the primary one;
 - any member who can read the object sees which rules apply and its live rolls; only the
   object's owner (Shrecknet's `can_edit`, which includes administrators) or a Game Master may
   roll for it;
@@ -71,10 +72,11 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     found = []
     for entry in _runnable(entries):
         inputs = engine.sheet_inputs(entry["document"], blueprint, obj)
-        if inputs:
+        linked = engine.linked_inputs(entry["document"], blueprint, obj)
+        if inputs or linked:
             writes = engine.effect_targets(entry["document"], loader)
             found.append({"definition_id": entry["definition_id"], "name": entry["name"],
-                          "description": entry["description"], "sheet_inputs": inputs,
+                          "description": entry["description"], "sheet_inputs": inputs, "linked_inputs": linked,
                           "rule_inputs": entry["document"]["inputs"], "writes": writes,
                           "can_roll": allowed and (rules.primary_key(entry["document"]) not in writes
                                                    or bool(obj.get("can_edit"))),

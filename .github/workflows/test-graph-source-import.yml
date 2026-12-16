@@ -30,6 +30,7 @@ jobs:
             "python-jose[cryptography]>=3.3,<4" "python-dotenv>=1,<2" "PyYAML>=6"
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
+          python -m pip install -e ./shreckrules --no-deps
       - name: Compile importer and supporting sources
         run: |
           python -m compileall -q shreckworld/app/services/graph_source_import.py shreckworld/app/services/source_assets.py shreckworld/app/services/source_workspace.py shreckworld/app/schemas/sources.py

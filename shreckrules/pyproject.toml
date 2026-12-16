@@ -1,0 +1,19 @@
+[project]
+name = "shreckrules"
+version = "0.1.0"
+description = "Shared expression language of rules and calculated values: operators, dice and formulas"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["shreckrules*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -27,8 +27,10 @@ LAYOUT = {
             {"type": "portrait"}, {"type": "portrait", "property": "Arms"},
             {"type": "stats", "title": "Abilities", "group": "Ability", "roll": "Ability Roll"},
             {"type": "table", "title": "Attacks", "source": {"relationship": "owns", "entity": "Weapon"}, "columns": [
-                {"label": "Weapon", "name": True}, {"label": "Skill", "property": "Skill"},
-                {"label": "Value", "own_property_named_by": "Skill"}]}]},
+                {"label": "Weapon", "name": True, "rolls": "Value"}, {"label": "Skill", "property": "Skill"},
+                {"label": "Value", "own_property_named_by": "Skill", "roll": "Skill Roll",
+                 "then": {"column": "Damage", "on": {"success": {}, "critical": {"extra_dice": 4}}}},
+                {"label": "Damage", "property": "Damage", "roll": "Damage Roll"}]}]},
         {"width": 6, "blocks": [
             {"type": "identity", "fields": ["Class"]},
             {"type": "row", "columns": [
@@ -99,6 +101,12 @@ BLOCKS = ["pages", 0, "columns", 0, "blocks"]
     (changed([*BLOCKS, 0], {"type": "list", "group": "A", "opposite_roll": "Roll"}), "opposite_roll"),
     (changed([*BLOCKS, 0], {"type": "text", "description": True, "roll": "Roll"}), "roll"),
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon"}), "give one of 'name'"),
+    (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon", "name": True, "roll": "Skill Roll"}), "use 'rolls'"),
+    (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon", "name": True, "rolls": "Skill"}), "no column labelled 'Skill'"),
+    (changed([*BLOCKS, 3, "columns", 1], {"label": "Skill", "property": "Skill", "rolls": "Value"}), "name column"),
+    (changed([*BLOCKS, 3, "columns", 2, "then", "column"], "Harm"), "no column labelled 'Harm'"),
+    (changed([*BLOCKS, 3, "columns", 2, "then", "on"], {}), "then.on"),
+    (changed([*BLOCKS, 3, "columns", 2, "roll"], None), "'then' needs 'roll'"),
     (changed([*BLOCKS, 3, "source", "where"], {"property": "Kind"}), "either 'in' or 'not_in'"),
     (changed([*BLOCKS, 0], {"type": "reserved", "title": "x" * 121}), "title"),
 ])

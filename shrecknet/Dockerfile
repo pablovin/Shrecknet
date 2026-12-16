@@ -36,8 +36,11 @@ RUN pip install --no-deps /tmp/shreckconfig
 COPY --from=shreckdoc / /tmp/shreckdoc
 RUN pip install --no-deps /tmp/shreckdoc
 
+COPY --from=shreckrules / /tmp/shreckrules
+RUN pip install --no-deps /tmp/shreckrules
+
 RUN --mount=type=cache,target=/root/.cache/pip \
-    PIP_CACHE_DIR=/root/.cache/pip python -c 'import re, subprocess, tomllib; project = tomllib.load(open("pyproject.toml", "rb"))["project"]; requirements = [item for item in project["dependencies"] if re.match(r"^\s*([A-Za-z0-9_.-]+)", item).group(1).lower() not in {"shreckconfig", "shreckdoc"}]; subprocess.run(["pip", "install", "--prefer-binary", "--index-url", "https://pypi.org/simple", "--timeout", "120", "--retries", "10", *requirements], check=True)'
+    PIP_CACHE_DIR=/root/.cache/pip python -c 'import re, subprocess, tomllib; project = tomllib.load(open("pyproject.toml", "rb"))["project"]; requirements = [item for item in project["dependencies"] if re.match(r"^\s*([A-Za-z0-9_.-]+)", item).group(1).lower() not in {"shreckconfig", "shreckdoc", "shreckrules"}]; subprocess.run(["pip", "install", "--prefer-binary", "--index-url", "https://pypi.org/simple", "--timeout", "120", "--retries", "10", *requirements], check=True)'
 
 COPY app ./app
 COPY scripts ./scripts

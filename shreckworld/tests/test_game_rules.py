@@ -1994,6 +1994,150 @@ def test_a_list_effect_applied_twice_changes_nothing():
     assert not engine.change_entries(entries, {"op": "change", "entry_id": "a", "value": {"id": "a"}})
 
 
+# ------------------------------------------------------------------------------ bonuses (modifiers aimed at properties)
+
+SWORD, BOLD, LOVE, MODIFIERS = "p-sword", "p-bold", "p-love", "p-modifiers"
+MODIFIER_FIELDS = {"amount": {"type": "integer"}, "applies_to": {"type": "property"}, "reason": {"type": "text"}}
+
+
+def _bonus_blueprint(**modifiers) -> engine.Blueprint:
+    plain = {"entity_id": CHARACTER, "data_type": "integer", "value_schema": {}}
+    return engine.Blueprint({"entities": list(blueprint().entities.values()), "relationships": [], "properties": [
+        {**plain, "id": SWORD, "name": "Sword", "semantic_type": "Skill"},
+        {**plain, "id": BOLD, "name": "Bold", "semantic_type": "trait"},
+        {**plain, "id": LOVE, "name": "Love (Family)", "semantic_type": "Passion"},
+        {**plain, "id": MODIFIERS, "name": "Active Modifiers", "data_type": "json", "cardinality": "many",
+         "semantic_type": None, "value_schema": {"current_value": {"type": "json", "fields": MODIFIER_FIELDS}}, **modifiers}]})
+
+
+def _inspired(*modifiers) -> dict:
+    return knight(**{SWORD: {"current_value": 15}, BOLD: {"current_value": 12}, LOVE: {"current_value": 16},
+                     MODIFIERS: {"current_value": list(modifiers)}})
+
+
+def _bonus(entry_id, amount, applies_to, reason="Love (Family)") -> dict:
+    return {"id": entry_id, "amount": amount, "applies_to": applies_to, "reason": reason}
+
+
+SWING = {
+    "format": "shreck-rule/1",
+    "inputs": [KNIGHT_INPUT, {"key": "skill", "kind": "property", "label": "Skill", "object": "knight",
+                              "semantic_type": ["Skill", "Trait"]},
+               _named("modifiers", "Active Modifiers", optional=True)],
+    "steps": [{"id": "value", "op": "read", "property": "skill"},
+              {"id": "active", "op": "sum", "list": "modifiers", "field": "amount",
+               "where": {"applies_to": {"property": "skill"}}},
+              {"id": "target", "op": "compute", "expr": {"add": [{"var": "value"}, {"var": "active"}]}}],
+    "outcomes": [{"key": "done", "label": "Done"}],
+}
+INSPIRE = {
+    "format": "shreck-rule/1",
+    "inputs": [KNIGHT_INPUT, {"key": "passion", "kind": "property", "label": "Passion", "object": "knight",
+                              "semantic_type": "Passion"},
+               {"key": "skill", "kind": "property", "label": "Skill or trait", "object": "knight",
+                "semantic_type": ["Skill", "Trait"]},
+               {"key": "bonus", "kind": "number", "label": "Bonus", "default": 5}, _named("modifiers", "Active Modifiers")],
+    "outcomes": [{"key": "inspired", "label": "Inspired", "effects": [
+        {"op": "add", "list": "modifiers", "values": {"amount": {"var": "bonus"}, "applies_to": {"property": "skill"},
+                                                      "reason": {"name": "passion"}}},
+        {"op": "add", "list": "modifiers", "values": {"amount": -5, "applies_to": "Passion", "reason": "Tired"}}]}],
+}
+
+
+def _swing(obj, prop=SWORD, document=SWING, bp=None):
+    return engine.run(document, bp or _bonus_blueprint(), {"knight": obj}, {"skill": prop}, dice())
+
+
+def test_a_sum_adds_the_entries_aimed_at_the_property_or_its_semantic_type():
+    engine.validate_document(SWING)
+    record = _swing(_inspired(_bonus("a", 5, SWORD), _bonus("b", -2, "skill", ""), _bonus("c", 10, BOLD),
+                              _bonus("d", None, SWORD), _bonus("e", 3, None), _bonus("f", 4, "Sword")))
+    assert record["variables"] == {"value": 15, "active": 3, "target": 18}
+    # Each entry that counted is in the record, with its first text as the label.
+    assert record["values_read"][1:] == [
+        {"step": "active", "property_id": MODIFIERS, "name": "Active Modifiers", "entry_id": "a", "slot": "amount",
+         "value": 5, "label": "Love (Family)"},
+        {"step": "active", "property_id": MODIFIERS, "name": "Active Modifiers", "entry_id": "b", "slot": "amount", "value": -2}]
+    assert record["trace"][1] == {"type": "step", "id": "active", "op": "sum", "value": 3}
+    assert _swing(_inspired(_bonus("c", 10, BOLD)), BOLD)["variables"]["target"] == 22
+    assert _swing(_inspired())["variables"]["active"] == 0
+
+
+def test_a_sum_without_its_list_is_zero_and_a_wrong_list_is_refused():
+    horse = {"id": "obj-horse", "entity_id": HORSE, "alias": "Horse", "values": {"p-kick": {"current_value": 9}}}
+    bp = engine.Blueprint({"entities": list(blueprint().entities.values()), "relationships": [], "properties": [
+        {"id": "p-kick", "entity_id": HORSE, "name": "Kick", "semantic_type": "Skill"}]})
+    assert _swing(horse, "p-kick", bp=bp)["variables"] == {"value": 9, "active": 0, "target": 9}
+    with pytest.raises(engine.RuleRunError, match="Active Modifiers is not a list with entry fields"):
+        _swing(_inspired(), bp=_bonus_blueprint(cardinality="one"))
+    for field, message in (("depth", "have no field 'depth'"), ("reason", r"\(reason\) holds text values, not numbers")):
+        document = copy.deepcopy(SWING)
+        document["steps"][1]["field"] = field
+        with pytest.raises(engine.RuleRunError, match=message):
+            _swing(_inspired(), document=document)
+    filtered = copy.deepcopy(SWING)
+    filtered["steps"][1]["where"] = {"reason": "Tired", "applies_to": {"property": "skill"}}
+    assert _swing(_inspired(_bonus("a", 5, SWORD), _bonus("b", -5, "Skill", "Tired")),
+                  document=filtered)["variables"]["active"] == -5
+
+
+def test_a_property_input_accepts_several_semantic_types():
+    with pytest.raises(engine.RuleRunError, match=r"Love \(Family\) is not a Skill or Trait"):
+        _swing(_inspired(), LOVE)
+    offered = engine.sheet_inputs(SWING, _bonus_blueprint(), _inspired())
+    assert [(item["semantic_type"], sorted(item["property_ids"])) for item in offered] == [
+        (["Skill", "Trait"], sorted([SWORD, BOLD]))]
+    options = engine.input_options(SWING, _bonus_blueprint(), {"knight": _inspired()})["inputs"][0]["options"]
+    assert {option["property_id"] for option in options} == {SWORD, BOLD}
+    assert engine.document_warnings(SWING, _bonus_blueprint()) == []
+    unknown = copy.deepcopy(SWING)
+    unknown["inputs"][1]["semantic_type"] = ["Skill", "Spell"]
+    assert engine.document_warnings(unknown, _bonus_blueprint()) == [
+        {"path": "inputs[1].semantic_type[1]", "message": "No property in the blueprint has semantic type 'Spell'"}]
+
+
+def test_effects_write_a_propertys_id_and_name_into_an_entry():
+    engine.validate_document(INSPIRE)
+    ids = iter(["n1", "n2"])
+    record = engine.run(INSPIRE, _bonus_blueprint(), {"knight": _inspired()}, {"passion": LOVE, "skill": SWORD},
+                        dice(), numbers={"bonus": 10}, new_id=lambda: next(ids))
+    assert [e["value"] for e in record["effects"]] == [
+        _bonus("n1", 10, SWORD), _bonus("n2", -5, "Passion", "Tired")]
+    # An id goes into a property field, a name into a text one, and neither into a number.
+    for field, value in (("applies_to", {"name": "passion"}), ("reason", {"property": "passion"}),
+                         ("applies_to", 5), ("amount", {"name": "passion"})):
+        wrong = copy.deepcopy(INSPIRE)
+        wrong["outcomes"][0]["effects"][0]["values"][field] = value
+        engine.validate_document(wrong)
+        with pytest.raises(engine.RuleRunError, match="writes another kind"):
+            engine.run(wrong, _bonus_blueprint(), {"knight": _inspired()}, {"passion": LOVE, "skill": SWORD}, dice())
+
+
+def test_bonus_rule_validation():
+    document = copy.deepcopy(SWING)
+    document["inputs"] += [{**document["inputs"][1], "key": key, "semantic_type": semantic}
+                           for key, semantic in (("x1", []), ("x2", ["Skill", "skill "]), ("x3", ["Skill", 3]), ("x4", 3))]
+    document["steps"] += [
+        {"id": "s1", "op": "sum", "list": "knight", "field": "Amount"},
+        {"id": "s2", "op": "sum", "list": "modifiers"},
+        {"id": "s3", "op": "sum", "list": "modifiers", "field": "amount",
+         "where": {"applies_to": {"property": "modifiers"}, "reason": {"name": "skill"}}}]
+    document["outcomes"][0]["effects"] = [
+        {"op": "remove", "list": "modifiers", "where": {"applies_to": {"property": "skill"}}},
+        {"op": "add", "list": "skill", "values": {"reason": {"name": "knight"}, "applies_to": {"property": "modifiers"}}}]
+    errors = _errors(document)
+    for i in (3, 4, 5):
+        assert errors[f"inputs[{i}].semantic_type"].startswith("Must be a list of 1 to 10 different names")
+    assert errors["inputs[6].semantic_type"].endswith("or a list of such texts")
+    assert errors["steps[3].list"] == "Must name a property input"
+    assert errors["steps[3].field"].startswith("Must match") and errors["steps[4].field"] == "Required"
+    assert errors["steps[5].where.applies_to.property"] == "Must not be an optional property"
+    assert errors["steps[5].where.reason"].endswith('or {"property": <property input>}')
+    assert errors["outcomes[0].effects[0].where.applies_to"] == "Must be a number, true, false or text"
+    assert errors["outcomes[0].effects[1].values.reason.name"] == "Must name a property input"
+    assert errors["outcomes[0].effects[1].values.applies_to.property"] == "Must not be an optional property"
+
+
 # ------------------------------------------------------------------------------ rule packs (export/import)
 
 def _contest(client, headers, base=BASE, callee_name="Unopposed Roll"):

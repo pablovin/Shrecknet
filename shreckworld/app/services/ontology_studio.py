@@ -15,8 +15,9 @@ from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
 TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
 CARDINALITY = {"one", "many"}
-# Types of the fields of a list property's entries.
-ENTRY_FIELD_TYPES = ("text", "integer", "number", "boolean")
+# Types of the fields of a list property's entries. A `property` field names what the entry is about:
+# a property's id, or a semantic type for every property that carries it.
+ENTRY_FIELD_TYPES = ("text", "integer", "number", "boolean", "property")
 MAX_ENTRY_FIELDS = 20
 ENTRY_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 

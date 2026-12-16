@@ -183,7 +183,7 @@ class PropertyInputOptions(Strict):
     key: str
     label: str
     object: str
-    semantic_type: str
+    semantic_type: str | list[str]
     options: list[PropertyOption]
 
 
@@ -346,7 +346,7 @@ class PlayableInput(Strict):
     """A property input of a rule that a sheet's property rows can start."""
     key: str
     label: str
-    semantic_type: str
+    semantic_type: str | list[str]
     # The object's properties with this semantic type, in sheet order.
     property_ids: list[str]
 
@@ -360,7 +360,7 @@ class PlayableLinkedInput(Strict):
     """A property input that reads an object linked to the sheet's (a weapon the character owns)."""
     key: str
     label: str
-    semantic_type: str
+    semantic_type: str | list[str]
     # The `linked` input the property belongs to, and what can fill both.
     linked: str
     options: list[PlayableLinkedOption]

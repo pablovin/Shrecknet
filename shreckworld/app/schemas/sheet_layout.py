@@ -86,20 +86,34 @@ class _Block(_Strict):
     title: Label | None = None
 
 
+class NextRule(_Strict):
+    """The rule offered after an outcome, with the number inputs it sets."""
+    roll: Name
+    numbers: dict[RuleKey, int | float] = Field(default_factory=dict, max_length=20)
+
+
+NextRules = Annotated[dict[RuleKey, NextRule], Field(min_length=1, max_length=20)]
+
+
 class _FieldsOrGroup(_Block):
     """Fields by name, or every property of one `definition.sheet.group` in its order.
 
     `roll` names the rule that a click on one of them rolls. Like every name here it is not
-    checked: which rules are in play is the world's choice, not the blueprint's.
+    checked: which rules are in play is the world's choice, not the blueprint's. `then` offers
+    another rule for the same value after the outcomes it lists
+    (`{"success": {"roll": "Inspiration", "numbers": {"bonus": 5}}}`).
     """
     fields: Fields | None = None
     group: Name | None = None
     roll: Name | None = None
+    then: NextRules | None = None
 
     @model_validator(mode="after")
     def _one_selection(self):
         if (self.fields is None) == (self.group is None):
             raise ValueError("give either 'fields' or 'group'")
+        if self.then and not self.roll:
+            raise ValueError("'then' needs 'roll'")
         return self
 
 
@@ -131,7 +145,7 @@ class ListBlock(_FieldsOrGroup):
 class PairsBlock(_FieldsOrGroup):
     """Two-sided properties (`definition.opposite_name`); the right side is `total` - value.
 
-    `roll` is the left side's rule and `opposite_roll` the right side's.
+    `roll` is the left side's rule and `opposite_roll` the right side's; `then` counts for both.
     """
     type: Literal["pairs"]
     total: int = Field(ge=1, le=1000)
@@ -201,19 +215,15 @@ class TableBlock(_Block):
         return self
 
 
-class NextRule(_Strict):
-    roll: Name
-    numbers: dict[RuleKey, int | float] = Field(default_factory=dict, max_length=20)
-
-
 class RuleButton(_Strict):
-    """A button that starts a rule which chooses nothing on the sheet (a blow, a week of rest).
+    """A button that starts a rule of the whole sheet (a blow, a week of rest). A rule that chooses
+    a value opens with that choice still to make (a temporary modifier).
 
     `then` offers another rule after the outcomes it lists, with the number inputs it sets
     (`{"major": {"roll": "Characteristic Lost"}}`)."""
     roll: Name
     label: Label | None = None
-    then: dict[RuleKey, NextRule] | None = Field(default=None, min_length=1, max_length=20)
+    then: NextRules | None = None
 
 
 class ActionsBlock(_Block):

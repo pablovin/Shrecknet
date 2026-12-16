@@ -351,12 +351,15 @@ def test_fixed_dice_must_match_the_dice_of_the_value():
 def test_dice_are_checked_as_a_type_of_their_own():
     def problems(*steps, when=None):
         document = copy.deepcopy(DAMAGE)
-        document["steps"] = [document["steps"][0], *steps]
+        if steps:
+            document["steps"] = [document["steps"][0], *steps]
         if when is not None:
             document["outcomes"].insert(0, {"key": "high", "label": "High", "when": when})
         return _errors(document)
     weapon = {"var": "weapon_dice"}
-    assert problems({"id": "r", "op": "roll", "dice": {"max": [weapon, {"dice": [2, 6]}]}}) == {}
+    best = copy.deepcopy(DAMAGE)
+    best["steps"][1]["dice"] = {"max": [weapon, {"dice": [2, 6]}]}
+    engine.validate_document(best)
     assert problems({"id": "r", "op": "roll", "dice": {"add": [1, 2]}})["steps[1].dice"].startswith("Must be dice")
     assert "steps[1].count" in problems({"id": "r", "op": "roll", "dice": weapon, "count": 2})
     assert problems({"id": "c", "op": "compute", "expr": {"mul": [weapon, 2]}}) == {"steps[1].expr.mul[0]": "Must be a number"}

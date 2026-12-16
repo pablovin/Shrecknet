@@ -216,8 +216,8 @@ def world(api, monkeypatch, ids):  # noqa: F811
 
     monkeypatch.setattr("app.services.game_rules._random", FixedDice())
 
-    def call(method, path="", status=200, params=None, url=URL, **body):
-        response = client.request(method, url + path, headers=headers, params=params, json=body or None)
+    def call(verb, path="", status=200, params=None, url=URL, **body):
+        response = client.request(verb, url + path, headers=headers, params=params, json=body or None)
         assert response.status_code == status, response.text
         return response.json() if response.content else None
 

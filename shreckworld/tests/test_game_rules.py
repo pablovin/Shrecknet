@@ -1882,6 +1882,31 @@ def test_list_rule_validation():
     assert errors[f"{effects}[6].when"] == "Must be a condition (true/false)"
 
 
+def test_an_effect_copies_a_text_of_the_chosen_entry():
+    document = copy.deepcopy(FIRST_AID)
+    copied = {"op": "add", "list": "wounds", "values": {"kind": {"entry": "wound", "field": "kind"}, "damage": 1}}
+    document["outcomes"][0]["effects"] = [copied]
+    engine.validate_document(document)
+
+    def aid(wound, bp=None):
+        return engine.run(document, bp or _list_blueprint(), {"knight": _hurt(wound, hp=20)}, {"wound": "a"}, dice(),
+                          new_id=lambda: "new")
+
+    assert aid({**_wound("a", 5), "kind": "burn"})["effects"][0]["value"] == {"id": "new", "kind": "burn", "damage": 1}
+    with pytest.raises(engine.RuleRunError, match="The chosen entry of Wounds has no kind"):
+        aid({"id": "a", "damage": 5, "treatable": True})
+    for field, message in (("damage", r"Wounds \(damage\) holds no text to copy"), ("depth", "have no field 'depth'")):
+        copied["values"]["kind"] = {"entry": "wound", "field": field}
+        with pytest.raises(engine.RuleRunError, match=message):
+            aid(_wound("a", 5))
+    copied["values"] = {"damage": {"entry": "wound", "field": "kind"}}
+    with pytest.raises(engine.RuleRunError, match="writes another kind"):
+        aid(_wound("a", 5))
+    copied["values"] = {"kind": {"entry": "wounds", "field": "Kind"}}
+    errors, where = _errors(document), "outcomes[0].effects[0].values.kind"
+    assert errors[f"{where}.entry"] == "Must name an entry input" and f"{where}.field" in errors
+
+
 def test_calls_pass_entries_and_check_boxes_and_find_named_properties_themselves():
     aid = {"id": "aid", "name": "First Aid", "revision": 1, "digest": "d", "document": FIRST_AID}
     blow = {"id": "blow", "name": "Blow", "revision": 1, "digest": "d", "document": BLOW}

@@ -46,7 +46,8 @@ LAYOUT = {
         {"width": 3, "blocks": [
             {"type": "pairs", "group": "Trait", "total": 20, "roll": "Trait Roll", "opposite_roll": "Opposite Trait Roll"},
             {"type": "entries", "title": "Wounds", "property": "Wounds", "remove": True, "empty": "Unhurt", "columns": [
-                {"label": "Wound", "field": "kind"}, {"label": "DMG", "field": "damage", "roll": "First Aid"}]},
+                {"label": "Wound", "field": "kind"}, {"label": "DMG", "field": "damage", "roll": "First Aid"}],
+             "then": {"healed": {"roll": "Rest"}}},
             {"type": "actions", "buttons": [{"roll": "Week of Rest"}, {
                 "roll": "Take a Blow", "label": "Blow", "then": {"major": {"roll": "Lost", "numbers": {"dice": 1}}}}]},
             {"type": "reserved", "title": "Wounds", "columns": ["Wound", "Damage"], "rows": 4, "labels": ["Notes"]}]},
@@ -112,6 +113,8 @@ def test_a_follow_up_number_may_come_from_the_linked_object():
     (changed([*BLOCKS, 0], {"type": "text", "description": True, "roll": "Roll"}), "roll"),
     (changed([*BLOCKS, 0], {"type": "entries", "property": "Wounds", "columns": []}), "columns"),
     (changed([*BLOCKS, 0], {"type": "entries", "property": "Wounds", "columns": [{"label": "DMG"}]}), "field"),
+    (changed([*BLOCKS, 0], {"type": "entries", "property": "Wounds", "columns": [{"label": "DMG", "field": "damage"}],
+                            "then": {"healed": {"roll": "Rest"}}}), "needs a column with 'roll'"),
     (changed([*BLOCKS, 0], {"type": "actions", "buttons": [{"label": "Rest"}]}), "roll"),
     (changed([*BLOCKS, 0], {"type": "actions", "buttons": [{"roll": "Rest", "then": {"major": {}}}]}), "then.major.roll"),
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon"}), "give one of 'name'"),

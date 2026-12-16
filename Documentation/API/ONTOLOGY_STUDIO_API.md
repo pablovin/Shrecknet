@@ -119,7 +119,7 @@ name it. Format and rules: [Calculated values](../Architecture/CALCULATED_VALUES
 
 The `current_value` of a `json` property with cardinality `many` may carry `fields`: the fields that each entry of
 the list has, such as a wound's damage. `{"damage": {"type": "integer", "label": "DMG"}}`, with types `text`, `integer`,
-`number` and `boolean`. ShreckWorld checks them (HTTP 422, `Invalid fields for current_value: ...` or
+`number`, `boolean` and `property` (what the entry is about: a property's id or a semantic type). ShreckWorld checks them (HTTP 422, `Invalid fields for current_value: ...` or
 `Invalid field '<name>': ...`). Format and rules: [List properties](../Architecture/LIST_PROPERTIES.md).
 
 ### Sheet layout

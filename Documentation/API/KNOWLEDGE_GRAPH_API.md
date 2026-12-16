@@ -89,8 +89,9 @@ Validation rules, applied only to the entries being written:
 - `current_value` must match the property `data_type`. When `cardinality` is
   `many`, it must be a list of such values; when the slot also has `fields`, a list of
   entries ([List properties](../Architecture/LIST_PROPERTIES.md)): each needs its own
-  `id` (one is made when it is missing) and only the fields of the blueprint. Other slots must match their own slot
-  `type`:
+  `id` (one is made when it is missing) and only the fields of the blueprint. An entry's field of type
+  `property` takes any text that is not blank; the property it names may be gone. Other
+  slots must match their own slot `type`:
   - `text`, `image`, `reference`: a string.
   - `integer`: a whole number (booleans are rejected).
   - `number`: a finite number.

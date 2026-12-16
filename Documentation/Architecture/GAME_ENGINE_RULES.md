@@ -136,6 +136,14 @@ The wounds slice (2026-12-16) adds what a rule needs to hurt and heal a knight (
 - A `read` can take a `default` for an empty value, and read `"as": "boolean"`.
 - Any effect can have a condition of its own (`when`). A rule may have 20 inputs (10 before).
 
+The passions slice (2026-12-16) adds what a bonus needs to be given, kept and counted (decision 22):
+
+- **Several semantic types** in one property input: "a skill or a trait".
+- **Entries about a property**: a list field of type `property` says what a bonus is on, and an effect writes the id
+  or the name of a chosen property into an entry.
+- **`sum`**: a step that adds up a field of the matching entries ("all bonuses on this skill"). Every
+  entry it counts is in the log with its reason.
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -311,7 +319,7 @@ blueprint-aware pass produces `warnings[] = {path, message}`:
 | Path | Warning |
 | --- | --- |
 | `inputs[i].entity_ids[j]` | The id is not an entity type of the world's blueprint (deleted or mistyped). |
-| `inputs[i].semantic_type` | No property of the blueprint carries this semantic type (case-insensitive), or, when the object input lists `entity_ids`, none of those types (with their parents and descendants) has such a property. |
+| `inputs[i].semantic_type` (`inputs[i].semantic_type[j]` in a list) | No property of the blueprint carries this semantic type (case-insensitive), or, when the object input lists `entity_ids`, none of those types (with their parents and descendants) has such a property. |
 
 Warnings are returned on every rule response (create, update, read, list), so they appear on
 save and stay visible until the blueprint or the rule is fixed, and on each rule of the active
@@ -519,6 +527,21 @@ chooses) or a `property` (the server finds it by name, ignoring case, on the inp
 - As with relationship names (decision 13), the cost is that renaming the property breaks the rule: the save-time
   warning says "None of the accepted entity types has a property named 'Hit Points'".
 
+### 22. Bonuses are entries that the rolls add up
+
+A passion that inspires gives +5 to one skill while the situation lasts. The rule that gives the bonus doesn't
+change the skill: it adds an entry to a list on the knight (amount, what it is on, why), and every roll adds up the entries
+about the property it rolls. So:
+
+- the stored value stays the real one, and taking a bonus away is removing its entry;
+- several bonuses add up, and a roll's record names each one ("+5 Love (Family)");
+- an entry is on one property or, by its semantic type, on all of a kind
+  ([List properties](LIST_PROPERTIES.md#entries-about-a-property)).
+
+The engine doesn't know what a bonus is. It matches and adds; which rolls count which list, and whether a bonus replaces
+another, is written in each rule. A rule without the `sum` step ignores the list. How long a bonus lasts is not
+modelled: somebody removes it.
+
 ## Rule document format `shreck-rule/1`
 
 ```json
@@ -627,6 +650,23 @@ An example with the wounds slice's inputs and effects, a wound that First Aid he
 }
 ```
 
+A bonus, with the passions slice's additions. *Inspiration* writes it and *Skill Roll* counts it
+(both are shortened; `modifiers` is the property input `{"property": "Active Modifiers"}`):
+
+```json
+{"key": "statistic", "kind": "property", "label": "Skill or trait", "object": "character", "semantic_type": ["Skill", "Trait"]}
+```
+
+```json
+{"op": "add", "list": "modifiers", "values": {
+  "amount": {"var": "bonus"}, "applies_to": {"property": "statistic"}, "reason": {"name": "passion"}}}
+```
+
+```json
+{"id": "active", "op": "sum", "list": "modifiers", "field": "amount", "where": {"applies_to": {"property": "skill"}}},
+{"id": "target", "op": "compute", "expr": {"add": [{"var": "stored"}, {"var": "active"}, {"var": "modifier"}]}}
+```
+
 ### Inputs
 
 | Field | Rules |
@@ -636,7 +676,7 @@ An example with the wounds slice's inputs and effects, a wound that First Aid he
 | `label` | Required display text, at most 100 characters. |
 | `entity_ids` | `object` and `linked`, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
 | `object` | `property` and `linked`, required: the key of an `object` or `linked` input declared before it. |
-| `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry. Required unless `property` is given. |
+| `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry, at most 100 characters, or a list of 1 to 10 different ones of which it carries one. Required unless `property` is given. |
 | `property` | `property` only, instead of `semantic_type`: the name of the property, at most 200 characters, ignoring case (decision 21). |
 | `optional` | `property` found by name only, default `false`: the object may lack the property. |
 | `list` | `entry` only, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
@@ -657,6 +697,7 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 | --- | --- | --- |
 | `read` | `property` (a property input key), `slot` (default `current_value`), `as` (`number`, the default, `boolean` or `dice`), `default` | The number; a value of another kind is rejected. With `"as": "dice"`, the dice written in the value (decision 20). |
 | `read` | `entry` (an entry input key), `field`, `as`, `default` | The same for a field of the chosen entry. |
+| `sum` | `list` (a property input key), `field`, optional `where` | The sum of a number field over the entries of a [list property](LIST_PROPERTIES.md) that fit `where` (all of them without it). |
 | `roll` | `count` 1–100, `sides` 2–1000, optional `keep` `{"highest": n}` or `{"lowest": n}` | Sum of the kept dice. |
 | `roll` | `dice`: an expression that gives dice (instead of `count` and `sides`; no `keep`) | Sum of the dice plus the flat bonus. |
 | `compute` | `expr` | The expression's value. |
@@ -664,6 +705,12 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 
 `default` is an expression of the same kind as `as`, used when the value is empty. Without it, reading an
 empty value fails the run (422). It is required when the property is `optional`.
+
+In a `sum`, `where` has 1 to 20 `field: value` pairs that must all fit. A value is a literal, as in an `entry`
+input, or `{"property": "<property input key>"}`: the entry's field holds the chosen property's id or its semantic
+type. That input must not be `optional`. An entry whose `field` is empty is not counted. The sum is 0 when nothing
+fits, when the list is empty, and when the list's input is `optional` and the object lacks it. A field that doesn't hold
+numbers fails the run (422).
 
 A `call` binding is a caller input key (a string) for the callee's `object`, `linked`, `property` and
 `entry` inputs, a number expression for its `number` inputs and a condition for its `boolean` inputs. Every
@@ -708,8 +755,12 @@ when the outcome matches:
 | `change` | `entry` (an entry input key), or `list` and optionally `where`; `values` | Changes the given fields of the chosen entry, or of every entry that fits `where` (all of them without it). |
 | `remove` | `entry`, or `list` and optionally `where` | Removes the same entries. |
 
-- `values` has 1 to 20 `field: value` pairs. A value is a number or condition expression, or a literal text of at most
-  500 characters.
+- `values` has 1 to 20 `field: value` pairs. A value is a number or condition expression, a literal text of at most
+  500 characters, or one of these about a property input that is not `optional`:
+  - `{"property": "<key>"}`, its property's id, only for a field of type `property`;
+  - `{"name": "<key>"}`, its property's name, only for a `text` field.
+- In a field of type `property`, a literal text is a semantic type (`"applies_to": "Skill"`).
+- An effect's own `where` takes literals only.
 - Any effect may have `when`, a condition: the effect is skipped when it is false.
 - Effects run in order, and one on a list sees what the earlier ones did to it: a wound that `change` brings to 0
   can be removed by the next effect. Steps are not evaluated again.
@@ -718,7 +769,7 @@ when the outcome matches:
 Validation paths are `outcomes[i].effects[j].<field>`. Before a run rolls anything, the effects of every outcome are
 checked (422 otherwise). The slot of a `set` must exist on the chosen property, hold an `integer`,
 `number` or `boolean`, and not be calculated by a formula. The other effects need a list property that has
-the fields they name, with text for text fields only. The run records the evaluated values in the execution's
+the fields they name, with text only for `text` and `property` fields. The run records the evaluated values in the execution's
 `effects`; sandbox runs mark them `simulated` and never write them.
 
 ### Limits
@@ -830,6 +881,9 @@ Both forms also return `entries`, one item per `entry` input with the entries th
              "options": [{"id": "0d5c…", "kind": "major", "damage": 12, "treatable": true}]}]
 ```
 
+An item also has `names`, `{property id: name}`, for the properties that its entries are about (`{}` when there are none).
+When a property input accepts several semantic types, its `semantic_type` here is the list.
+
 `source` is the property input that holds the list. A property found by name is not in `inputs`, because
 nobody chooses it; one that the object lacks is a problem ("Sir Percival has no property named 'Hit Points'").
 
@@ -894,6 +948,15 @@ The wounds slice (2026-12-16) adds:
   optional and missing has `"property_id": null`.
 - `values_read`: `"default": true` when the value was empty and the step's `default` was used; `entry_id` when
   the value is a field of an entry (`slot` is then the field).
+
+The passions slice (2026-12-16) adds:
+
+- `values_read`: one item per entry that a `sum` counted, with the step's id, the list property, `entry_id`, `slot` (the field),
+  `value` and `label`, the entry's first non-empty text field in blueprint order (the reason of a bonus), or `null`:
+  `{"step": "active", "property_id": "<uuid>", "name": "Active Modifiers", "entry_id": "5f0a…", "slot": "amount",
+  "value": 5, "label": "Love (Family)"}`.
+- `effects` on entries: `names`, `{property id: name}`, when an entry is about a property by its id, so a log can
+  say "Sword" also after the property is deleted.
 
 Phase 4 slice 2 adds `effects` to every record (`[]` when the rule has none): the matched
 outcomes' effects with the value each would set and `"status": "simulated"` (a value that does
@@ -1098,6 +1161,9 @@ between a property chosen by semantic type and one found by its name, and a read
 The outcome table describes list effects and conditions in words. `where` filters and effects are edited in
 JSON. The sandbox has a picker per entry input and a check box per boolean input.
 
+The passions slice (2026-12-16) adds the step *Add up a list*. A property input's *Semantic type* takes several names with
+commas between them. The `where` of a `sum` is shown in words and edited in JSON.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -1129,6 +1195,9 @@ JSON. The sandbox has a picker per entry input and a check box per boolean input
 - The character sheet slice (2026-12-16) adds no table and no column. Documents that don't use dice as
   values are unchanged, but `round` now rounds halves up, in published versions too. Rolling back makes
   rules with `"as": "dice"` or a `roll` with `dice` fail validation; records of their runs stay readable.
+- The passions slice (2026-12-16) adds no table and no column, and existing documents are unchanged. Deploy ShreckWorld before
+  ShreckOS. Rolling ShreckWorld back makes rules with a `sum`, a list of semantic types or a property reference fail
+  validation, in published versions too; records of their runs stay readable.
 
 ## Later slices
 

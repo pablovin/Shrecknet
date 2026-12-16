@@ -47,6 +47,7 @@ jobs:
             "python-jose[cryptography]>=3.3,<4" "python-dotenv>=1,<2" "PyYAML>=6" "PyMuPDF>=1.24,<2" "PyPDF2>=3,<4"
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
+          python -m pip install -e ./shreckrules --no-deps
       - name: Compile Ontology Studio
         run: |
           python -m compileall -q shreckworld/app/models/ontology_studio.py \

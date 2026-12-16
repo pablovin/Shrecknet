@@ -228,3 +228,25 @@ def test_blueprint_read_omits_evidence_and_resolves_retired_names(db):
     assert retired[rides]["name"] == "rides" and retired[rides]["last_seen_revision"] == 6
     assert knight not in retired and "unknown" not in retired
     assert studio.blueprint(db, 8, [glory])["retired"] == {}  # world isolation
+
+
+def test_value_slots_may_carry_a_formula(db):
+    half = {"round": {"div": [{"property": "STR"}, 2]}}
+    hero = studio.create_entity(db, 7, {"name": "Hero"}, 0, "admin")["entities"][0]["id"]
+
+    def spec(formula, data_type="integer", **more):
+        return {"name": "Half", "data_type": data_type, **more, "value_schema": {
+            "current_value": {"type": data_type, "required": True, "formula": formula}}}
+
+    # A formula may name a property that does not exist yet: the object that uses it says so.
+    created = studio.create_property(db, 7, hero, spec(half), 1, "admin")["properties"][0]
+    assert created["value_schema"]["current_value"]["formula"] == half
+    assert studio.blueprint(db, 7)["properties"][0]["value_schema"]["current_value"]["formula"] == half
+    for bad, message in ((spec({"pow": [1, 2]}), "Invalid formula for current_value: unknown operator 'pow'"),
+                         (spec(half, "date"), "can be calculated"), (spec(half, cardinality="many"), "can be calculated")):
+        with pytest.raises(HTTPException) as error:
+            studio.create_property(db, 7, hero, bad, 2, "admin")
+        assert error.value.status_code == 422 and message in error.value.detail
+        db.rollback()
+    with pytest.raises(HTTPException, match="can be calculated"):
+        studio.update_property(db, 7, created["id"], {"cardinality": "many"}, 2, "admin")

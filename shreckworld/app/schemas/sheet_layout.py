@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 LAYOUT_FORMAT = "shreck-sheet-layout/1"
 MAX_LAYOUT_CHARS = 64_000
@@ -21,6 +21,8 @@ Name = Annotated[str, Field(min_length=1, max_length=200)]
 Label = Annotated[str, Field(min_length=1, max_length=120)]
 Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 SlotName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
+# Outcome and input keys of a rule.
+RuleKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
 
 
 class _Strict(BaseModel):
@@ -136,18 +138,50 @@ class PairsBlock(_FieldsOrGroup):
     opposite_roll: Name | None = None
 
 
+class RowNumber(_Strict):
+    """A number property of the row's linked object, and the number when it has none."""
+    property: Name
+    default: int | float
+
+
+# Told apart by shape, so an error names the mistake in the form that was meant.
+FollowUpNumber = Annotated[
+    Union[Annotated[int | float, Tag("number")], Annotated[RowNumber, Tag("property")]],
+    Discriminator(lambda value: "property" if isinstance(value, (dict, RowNumber)) else "number"),
+]
+
+
+class FollowUp(_Strict):
+    """The roll offered after this column's: `column` (a label), after the outcomes listed in `on`,
+    each with the number inputs it sets (`{"success": {}, "critical": {"extra_dice": 4}}`)."""
+    column: Label
+    on: dict[RuleKey, dict[RuleKey, FollowUpNumber]] = Field(min_length=1, max_length=20)
+
+
 class TableColumn(_Strict):
     """One value per linked object: its name, its property, or the sheet object's own property
-    whose name is written in the linked object's property (a weapon's skill -> the skill's value)."""
+    whose name is written in the linked object's property (a weapon's skill -> the skill's value).
+
+    `roll` names the rule that a click on the value rolls. A click on the name opens the linked
+    object, or rolls the column that `rolls` names (its label)."""
     label: Label
     name: Literal[True] | None = None
     property: Name | None = None
     own_property_named_by: Name | None = None
+    roll: Name | None = None
+    rolls: Label | None = None
+    then: FollowUp | None = None
 
     @model_validator(mode="after")
     def _one_value(self):
         if sum(value is not None for value in (self.name, self.property, self.own_property_named_by)) != 1:
             raise ValueError("give one of 'name', 'property' or 'own_property_named_by'")
+        if self.name and self.roll:
+            raise ValueError("a name has no value to roll: use 'rolls' with the label of another column")
+        if self.rolls and not self.name:
+            raise ValueError("'rolls' is for the name column: use 'roll' with the name of a rule")
+        if self.then and not self.roll:
+            raise ValueError("'then' needs 'roll'")
         return self
 
 
@@ -156,6 +190,15 @@ class TableBlock(_Block):
     type: Literal["table"]
     source: Source
     columns: list[TableColumn] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _known_columns(self):
+        rolling = {column.label for column in self.columns if column.roll}
+        for column in self.columns:
+            for label in (column.rolls, column.then.column if column.then else None):
+                if label is not None and label not in rolling:
+                    raise ValueError(f"no column labelled {label!r} has a 'roll'")
+        return self
 
 
 class LinkedBlock(_Block):

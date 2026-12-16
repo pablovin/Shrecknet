@@ -64,6 +64,8 @@ Narrative generation agent for converting notes/session material into polished s
 - Docker Engine with Docker Compose v2 and BuildKit support for additional build contexts.
 - `shreckdoc/` is the local shared document-algorithm package installed by the
   Shrecknet and ShreckWorld images. Compose supplies its named build context.
+- `shreckrules/` is the local shared package with the operators of rules and
+  blueprint formulas. The same images install it, also from a named build context.
 
 ### 2. Review first-start config
 

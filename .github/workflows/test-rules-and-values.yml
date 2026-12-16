@@ -1,0 +1,38 @@
+name: Rules and calculated values tests
+
+on:
+  pull_request:
+    paths:
+      - "shreckrules/**"
+      - "shreckworld/app/services/game_*.py"
+      - "shrecknet/app/services/knowledge_graph_*.py"
+      - "shrecknet/tests/test_knowledge_graph_formulas.py"
+      - ".github/workflows/test-rules-and-values.yml"
+  workflow_dispatch:
+
+jobs:
+  rules-and-values:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest
+          python -m pip install -e ./shreckrules --no-deps
+      - name: Compile
+        run: |
+          python -m compileall -q shreckrules/shreckrules shreckworld/app/services/game_rule_engine.py \
+            shreckworld/app/services/game_play.py shreckworld/app/services/game_rules.py \
+            shrecknet/app/services/knowledge_graph_rules.py shrecknet/app/services/knowledge_graph_formulas.py \
+            shrecknet/app/services/knowledge_graph_service.py shrecknet/app/services/knowledge_graph_store.py
+      - name: Expressions, dice and formulas
+        working-directory: shreckrules
+        run: python -m pytest -q
+      - name: Calculated values of objects
+        working-directory: shrecknet
+        run: python -m pytest --noconftest tests/test_knowledge_graph_formulas.py -q

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
+from shreckrules.formulas import FORMULA_TYPES, FormulaError, validate_formula
 from app.models.ontology_studio import (WorldOntology, OntologyEntity, OntologyProperty,
     OntologyRelationship, OntologyRevision, OntologyLearnRun, OntologyLearnSource,
     OntologyLearnWindow)
@@ -41,6 +42,19 @@ def validate_property_spec(data: dict) -> None:
             not isinstance(item.get("required", False), bool)
             or not isinstance(item.get("nullable", True), bool)):
             raise HTTPException(422, "Invalid instance field schema")
+        if item.get("formula") is not None:
+            _validate_slot_formula(field, item, many=field == "current_value" and data.get("cardinality") == "many")
+
+
+def _validate_slot_formula(slot: str, item: dict, many: bool) -> None:
+    """A calculated slot (CALCULATED_VALUES.md). Names the blueprint lacks are reported when an object is read."""
+    if item["type"] not in FORMULA_TYPES or many:
+        raise HTTPException(422, f"Invalid formula for {slot}: only one " + ", ".join(FORMULA_TYPES[:-1])
+                            + f" or {FORMULA_TYPES[-1]} value can be calculated")
+    try:
+        validate_formula(item["formula"])
+    except FormulaError as exc:
+        raise HTTPException(422, f"Invalid formula for {slot}: {exc}") from exc
 
 
 def validate_sheet_layout(layout: dict | None) -> None:
@@ -458,7 +472,7 @@ def update_property(session: Session, ontology_id: int, property_id: str, data: 
     if p is None:
         raise HTTPException(404, "Property not found")
     resolve_entity(session, owner, p.entity_id)
-    updated = {**{"data_type": p.data_type, "semantic_type": p.semantic_type,
+    updated = {**{"data_type": p.data_type, "semantic_type": p.semantic_type, "cardinality": p.cardinality,
                   "definition": p.definition, "value_schema": p.value_schema}, **data}
     validate_property_spec(updated)
     for k,v in data.items():

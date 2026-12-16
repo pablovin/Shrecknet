@@ -119,6 +119,14 @@ Pablo's answers to the open questions (1, 2 and 4) and one new request:
    it into any world, so packs of rules can be shared.
 4. The tile name **Game Rules** stays.
 
+## What the character sheet slice adds (2026-12-16)
+
+- **Dice are values** (decision 20): a rule can read `4D6` from a property, change it and roll it.
+- `round` rounds halves up. The operators moved to the shared package `shreckrules/`, which Shrecknet
+  also uses for [calculated values](CALCULATED_VALUES.md).
+- The template `linked-dice-roll` ("Damage Roll"): the damage of a weapon the character owns.
+- A rule can't set a value that a formula calculates.
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -204,7 +212,7 @@ Each record holds:
 | `object_id`, `object_alias` | The primary object (the first object input), for "rolls for this character". |
 | `inputs` | What each input resolved to: object id/alias/entity/revision, property id/name/semantic type. |
 | `values_read` | Each value read from the Knowledge Graph: property id, name, slot, value. |
-| `dice` | Each roll: step id, count, sides, individual rolls, kept rolls, total. |
+| `dice` | Each roll: step id, count, sides, individual rolls, kept rolls, total, and the flat `bonus` when the dice came from a value. |
 | `variables` | Every step's value after the run. |
 | `outcome` | `{key, label}` of the matched outcome. |
 | `trace` | Ordered steps and outcome checks, for the sandbox's "execution trace". |
@@ -408,7 +416,7 @@ the flow is indistinguishable from one typed as JSON.
   first: `if c then a else b`; `or`, `and`, `not`; `=`, `≠`, `<`, `≤`, `>`, `≥` (also `==`,
   `!=`, `<>`, `<=`, `>=`) and `step is k1 or k2` (the `outcome` operator); `+`, `−`/`-`; `×`/`*`,
   `÷`/`/`; a leading minus; numbers, `true`/`false`, names, `min`, `max`, `floor`, `ceil`,
-  `round`, `abs` and parentheses. Keywords are accepted in English and in the language the flow
+  `round`, `abs`, `dice(count, sides)` and parentheses. Keywords are accepted in English and in the language the flow
   is shown in, and only where an operator can stand, so a step named `e` is still a name in
   Italian. A formula is written to the document on Enter or when its field is left; text that
   does not parse leaves the document unchanged.
@@ -467,6 +475,27 @@ overwriting, with a dry run first. Rules are small, so a pack is one JSON file, 
   neither in the pack nor in the world, an invalid document) fails the whole import with 422
   and writes nothing. `dry_run` returns the same report, or the same 422, without writing.
 - Who: rule authors (decision 4), in a world they can access.
+
+### 20. Dice can come from a value
+
+A weapon's damage is data (`4D6`, `2D6+4`), so a `roll` step with a fixed `count` and `sides` can't roll
+it. A third value type, *dice*, next to numbers and true/false, closes the gap:
+
+- `read` with `"as": "dice"` reads a text such as `4D6`, or a whole number, as dice;
+- the operator `{"dice": [count, sides]}` makes dice from numbers;
+- `add` and `sub` combine dice of the same sides and whole numbers, `min` and `max` compare by average.
+  Dice can't be compared, multiplied, rounded or used as an effect's value;
+- `roll` with `"dice": <expression>` rolls them. Its value is the sum plus the flat bonus.
+
+```json
+{"steps": [{"id": "weapon_dice", "op": "read", "property": "damage", "as": "dice"},
+           {"id": "roll", "op": "roll", "dice": {"add": [{"var": "weapon_dice"},
+             {"dice": [{"var": "extra_dice"}, 6]}, {"var": "modifier"}]}}]}
+```
+
+The log keeps the text in `values_read`, writes dice in `variables` and `trace` as text, and adds the flat
+`bonus` to the `dice` entry. Fixed sandbox dice are checked when the step runs, because the number of dice
+is known only then.
 
 ## Rule document format `shreck-rule/1`
 
@@ -573,8 +602,9 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 
 | `op` | Fields | Value |
 | --- | --- | --- |
-| `read` | `property` (a property input key), `slot` (default `current_value`) | The stored number. Booleans and text are rejected. |
+| `read` | `property` (a property input key), `slot` (default `current_value`), `as` (`number`, the default, or `dice`) | The number; booleans and text are rejected. With `"as": "dice"`, the dice written in the value (decision 20). |
 | `roll` | `count` 1–100, `sides` 2–1000, optional `keep` `{"highest": n}` or `{"lowest": n}` | Sum of the kept dice. |
+| `roll` | `dice`: an expression that gives dice (instead of `count` and `sides`; no `keep`) | Sum of the dice plus the flat bonus. |
 | `compute` | `expr` | The expression's value. |
 | `call` | `rule` (a rule id of the same world), `inputs` (`{callee input key: binding}`) | The callee's outcome key; see decision 14. |
 
@@ -590,9 +620,10 @@ An expression is a number, a boolean, `{"var": "<step id>"}`, or a one-key opera
 
 | Operator | Arguments | Result |
 | --- | --- | --- |
-| `add`, `mul`, `min`, `max` | list of 2–20 expressions | number |
-| `sub`, `div` | list of exactly 2 expressions (`div` by 0 fails the run) | number |
-| `floor`, `ceil`, `round`, `abs` | one expression | number |
+| `add`, `mul`, `min`, `max` | list of 2–20 expressions | number; dice when one of them is dice (not `mul`) |
+| `sub`, `div` | list of exactly 2 expressions (`div` by 0 fails the run) | number; dice when one of them is dice (not `div`) |
+| `dice` | `[count, sides]`: 0–100 dice of 2–1000 sides | dice |
+| `floor`, `ceil`, `round`, `abs` | one expression; `round` rounds halves up (4.5 is 5) | number |
 | `eq`, `ne`, `lt`, `lte`, `gt`, `gte` | list of exactly 2 expressions | boolean |
 | `and`, `or` | list of 1–20 conditions | boolean |
 | `not` | one condition | boolean |
@@ -614,7 +645,7 @@ default), and only the last. So every run ends in exactly one outcome.
 "value": <number or condition expression>}` applied when the outcome matches. A property and slot
 appear at most once per outcome. Validation paths are `outcomes[i].effects[j].<field>`. Before a
 run rolls anything, each effect's slot must exist on the chosen property and hold an `integer`,
-`number` or `boolean` (422 otherwise). The run records the evaluated values in the execution's
+`number` or `boolean`, and must not be calculated by a formula (422 otherwise). The run records the evaluated values in the execution's
 `effects`; sandbox runs mark them `simulated` and never write them.
 
 ### Limits
@@ -745,7 +776,7 @@ response is the stored execution record (201):
   "inputs": {"character": {"kind": "object", "object_id": "<uuid>", "alias": "Sir Percival",
                            "entity_id": "<uuid>", "object_revision": 4},
              "characteristic": {"kind": "property", "property_id": "<uuid>", "name": "STR",
-                                "semantic_type": "Characteristic"}},
+                                "semantic_type": "Characteristic", "object": "character"}},
   "values_read": [{"step": "target", "property_id": "<uuid>", "name": "STR", "slot": "current_value", "value": 12}],
   "dice": [{"step": "roll", "count": 1, "sides": 20, "rolls": [5], "kept": [5], "total": 5}],
   "variables": {"target": 12, "roll": 5},
@@ -759,7 +790,8 @@ response is the stored execution record (201):
 }
 ```
 
-A die fixed through `dice` adds `"fixed": true` to its step's `dice` entry. Slice 3 adds
+A property input's `object` is the key of the input that holds the property (records stored before
+2026-12-16 don't have it). A die fixed through `dice` adds `"fixed": true` to its step's `dice` entry. Slice 3 adds
 these shapes to the record:
 
 - `inputs`: `{"kind": "number", "value": 2}` and `{"kind": "linked", "object_id", "alias",
@@ -788,7 +820,7 @@ and is not returned by the API in this slice.
 | 403 | Role is not `admin`/`world_builder`/`gm`; editing someone else's rule as a non-admin; no access to the world. |
 | 404 | Unknown rule (in this world), or the object is not in this world; an exported `rule_id` that is not in the world. |
 | 409 | Stale `expected_revision`; duplicate rule name; deleting a rule that other rules call; a pack rule's name created in the world during the import. |
-| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing or non-numeric value; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
+| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing or non-numeric value, or one that is not dice where the rule reads dice; an effect on a calculated value; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
 | 503 | Shrecknet (identity or Knowledge Graph) unavailable. |
 
 ### Rule packs (review slice)
@@ -996,6 +1028,10 @@ World Builders get the Game Rules tile in their launcher and may open its routes
   an import writes ordinary rules (revision 1, created by the importer). Rolling back removes
   the two pack endpoints and World Builder authoring; rules a World Builder created stay, and
   only an admin can then edit them.
+
+- The character sheet slice (2026-12-16) adds no table and no column. Documents that don't use dice as
+  values are unchanged, but `round` now rounds halves up, in published versions too. Rolling back makes
+  rules with `"as": "dice"` or a `roll` with `dice` fail validation; records of their runs stay readable.
 
 ## Later slices
 

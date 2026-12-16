@@ -106,6 +106,15 @@ was added read as `true`, which matches the earlier behaviour.
 Use the existing `description` field to tell both people and agents what a
 definition means and how to fill it. There is no separate agent-only description.
 
+### Formulas
+
+A slot of a property's `value_schema` may carry `formula`: how its value is calculated from other
+properties. Send it inside `value_schema` on a property's create or `PATCH`; leave it out or send `null` for a typed
+value. ShreckWorld checks the shape (HTTP 422, `Invalid formula for <slot>: <where>: <reason>`), not whether
+the names exist. Only one `integer`, `number`, `boolean` or `text` value can be calculated. Revisions, the
+member-readable blueprint and bundles include it. Renaming a property doesn't rewrite the formulas that
+name it. Format and rules: [Calculated values](../Architecture/CALCULATED_VALUES.md).
+
 ### Sheet layout
 
 An entity type may carry `sheet_layout`: a `shreck-sheet-layout/1` document that says how its

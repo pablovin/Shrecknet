@@ -10,6 +10,8 @@ Rules (see Documentation/API/KNOWLEDGE_GRAPH_API.md):
 - Saving validates only the properties being written, against the current blueprint.
 - Stored values are never rewritten or dropped because the blueprint changed;
   `drift()` reports the differences at read time instead.
+- A value slot with a `formula` is calculated when the object is read
+  (`knowledge_graph_formulas`), so `drift()` never calls it missing.
 """
 from __future__ import annotations
 
@@ -63,6 +65,11 @@ def slot_spec(prop: Mapping[str, Any]) -> dict[str, dict]:
     spec = {str(k): dict(v) for k, v in (prop.get("value_schema") or {}).items() if isinstance(v, Mapping)}
     spec.setdefault(CURRENT_VALUE, {"type": prop.get("data_type"), "required": True, "nullable": True})
     return spec
+
+
+def formula_slots(prop: Mapping[str, Any]) -> dict[str, Any]:
+    """The formulas of the property's value slots, by slot."""
+    return {slot: spec["formula"] for slot, spec in slot_spec(prop).items() if spec.get("formula") is not None}
 
 
 def _type_ok(kind: str | None, value: Any, slot: Mapping[str, Any]) -> bool:
@@ -197,7 +204,7 @@ def drift(blueprint: BlueprintView, entity_id: str, values: Mapping[str, Any],
                                      name=prop.get("name"), slot=problem.get("slot")))
     for pid, prop in allowed.items():
         stored = values.get(pid)
-        if prop.get("required") and (not isinstance(stored, Mapping) or stored.get(CURRENT_VALUE) is None):
+        if prop.get("required") and CURRENT_VALUE not in formula_slots(prop) and (not isinstance(stored, Mapping) or stored.get(CURRENT_VALUE) is None):
             warnings.append(_warning("missing_required", "Required property has no value",
                                      property_id=pid, name=prop.get("name")))
     for link in links:

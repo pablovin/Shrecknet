@@ -163,6 +163,10 @@ class FakeStore:
         node = self.nodes.get(object_id)
         return self._out(node) if node and node["ontology_id"] == ontology_id else None
 
+    async def get_many(self, ontology_id, object_ids):
+        found = {object_id: await self.get(ontology_id, object_id) for object_id in object_ids}
+        return {object_id: item for object_id, item in found.items() if item}
+
     async def list(self, ontology_id, *, entity_id, search, skip, limit):
         rows = [n for n in self.nodes.values() if n["ontology_id"] == ontology_id
                 and (entity_id is None or n["entity_definition_id"] == entity_id) and search in n["normalized_name"]]
@@ -458,3 +462,38 @@ async def test_fetch_blueprint_forwards_user_token_and_maps_failures(monkeypatch
         with pytest.raises(BlueprintUnavailable) as failure:
             await module.fetch_blueprint(7, "user-token")
         assert failure.value.status_code == expected
+
+
+# -- calculated values -----------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_calculated_values_are_read_through_links_and_never_stored(world):
+    service, store, data = world["service"], world["store"], world["blueprint"]
+    glory = next(p for p in data["properties"] if p["id"] == GLORY)
+    glory["value_schema"]["current_value"]["formula"] = {"mul": [{"property": "Sword"}, 10]}
+    sword = next(p for p in data["properties"] if p["id"] == SWORD)
+    sword["value_schema"]["best"] = {"type": "integer", "formula": {"max": [{"property": "Sword"}, 10]}}
+    next(p for p in data["properties"] if p["id"] == WEIGHT)["value_schema"]["current_value"]["formula"] = {
+        "property": "Glory", "linked": {"relationship": "owns", "direction": "incoming"}}
+    knight = await _knight(service)
+    assert knight.values[GLORY] == {"current_value": 150} and knight.values[SWORD] == {"current_value": 15, "best": 15}
+    assert knight.drift == []
+    assert json.loads(store.nodes[knight.id]["properties"]) == {SWORD: {"current_value": 15}}
+
+    weapon = await service.create_object(7, KGObjectCreate(entity_id=WEAPON, alias="Longsword", values={
+        WEIGHT: {"current_value": 3}}), actor=OWNER, token="t")
+    assert weapon.values[WEIGHT] == {"current_value": 3}                       # no owner yet: the typed value
+    assert [(c.calculated, c.typed) for c in weapon.calculated] == [(False, 3)]
+    assert "not linked" in weapon.calculated[0].problem
+    linked = await service.create_link(7, knight.id, KGLinkCreate(relationship_id=OWNS, target_object_id=weapon.id),
+                                       actor=OWNER, token="t")
+    weapon = await service.get_object(7, weapon.id, actor=OTHER, token="t")
+    assert weapon.values[WEIGHT] == {"current_value": 150} and weapon.calculated[0].typed == 3
+
+    # A client sends the whole entry back, with the slot that is calculated: only the edit is stored.
+    saved = await service.update_object(7, knight.id, KGObjectUpdate(expected_revision=linked.revision, values={
+        SWORD: {"current_value": 18, "best": 15, "improvement_mark": True}}), actor=OWNER, token="t")
+    assert saved.values[SWORD] == {"current_value": 18, "best": 18, "improvement_mark": True}
+    assert json.loads(store.nodes[knight.id]["properties"])[SWORD] == {"current_value": 18, "improvement_mark": True}
+    weapon = await service.get_object(7, weapon.id, actor=OWNER, token="t")
+    assert weapon.values[WEIGHT] == {"current_value": 180} and weapon.revision == 1

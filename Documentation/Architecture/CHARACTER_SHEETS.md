@@ -1,19 +1,20 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 and 2** (the look; click to roll). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 3** (the look; click to roll; calculated values and damage). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
-[Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet).
+[Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
+(formulas behind damage, hit points and the like).
 
 ## What it does
 
 A member opens **Character Sheets** in a world, picks a character ("My characters" or "Everyone
 else's") and sees it as a real character sheet: columns, a skill list with experience checks, trait
 pairs, an attacks table, the horses and the equipment. One click on a name (a skill, one side of a
-trait, a passion) rolls the rule in play for it, and the result and the recent rolls appear beside
-the sheet.
+trait, a passion, a weapon) rolls the rule in play for it, and the result and the recent rolls appear
+beside the sheet. A successful attack offers the weapon's damage as the next roll.
 
 The sheet is only a view:
 
@@ -52,8 +53,8 @@ the properties it uses.
 ### 3. The sheet computes nothing
 
 The one exception is the right side of a pair, which is `total` minus the stored value: the stored
-property is defined as holding both sides. Derived values (damage, movement, hit points) are still
-typed in the Ledger. Formulas are a later slice and will be evaluated by the server, so that the
+property is defined as holding both sides. Derived values (damage, movement, hit points) come from
+formulas in the blueprint that the server evaluates ([Calculated values](CALCULATED_VALUES.md)), so the
 sheet and the rules read the same number.
 
 ### 4. Linked objects are read, not copied
@@ -135,6 +136,29 @@ Far future, not planned yet: once ShreckTables replace Foundry as the place to p
 still ticks its check by itself, and a plain success sends the Game Master a notification. They decide
 whether the situation merits the check, and only then is it ticked.
 
+### 12. A table column can roll, and can offer the next roll
+
+The attacks table needs three things the other blocks don't, and each is a key of the column:
+
+- `roll` names the rule that a click on the column's value rolls. A value of the linked object itself (the
+  weapon's damage) rolls only with a `roll`: most of them, such as a price, are no roll.
+- `rolls`, on the name column, is the label of the column that a click on the *name* rolls. The weapon's
+  name then rolls its attack, and a small button beside it opens the weapon. Without `rolls` the name
+  opens the linked object, as before.
+- `then` offers one more roll on the result card: `{"column": "Damage", "on": {"success": {}, "critical":
+  {"extra_dice": 4}}}`. The keys of `on` are outcome keys of the first rule; each holds the number inputs
+  that outcome sets in the second. An outcome that is not listed offers nothing. A number can also be a
+  property of the row's object, `{"property": "Critical Dice", "default": 4}`, for a weapon that differs
+  from the rest: in Pendragon a critical punch adds 2D6, and every weapon 4D6.
+
+While the first roll is on show, a click on the same row's damage in the table rolls what the button
+would, so a critical's extra dice can't be lost. After that the cell rolls the plain damage again. An attack
+rolled from a skill list offers no damage, because it doesn't say which weapon was used.
+
+Nothing is rolled by itself: in an opposed combat only the winner rolls damage, which the sheet can't know.
+Only rolls made since the sheet was opened have the button, because the log does not say which row a roll
+came from.
+
 ## Layout document
 
 ```json
@@ -145,9 +169,10 @@ whether the situation merits the check, and only then is it ticked.
     {"width": 1, "blocks": [
       {"type": "stats", "title": "Abilities", "group": "Ability"},
       {"type": "table", "title": "Attacks", "source": {"relationship": "owns", "entity": "Weapon"}, "columns": [
-        {"label": "Weapon", "name": true},
-        {"label": "Value", "own_property_named_by": "Weapon Skill"},
-        {"label": "Damage", "property": "Damage"}]}]},
+        {"label": "Weapon", "name": true, "rolls": "Value"},
+        {"label": "Value", "own_property_named_by": "Weapon Skill", "roll": "Skill Roll",
+         "then": {"column": "Damage", "on": {"success": {}, "critical": {"extra_dice": 4}}}},
+        {"label": "Damage", "property": "Damage", "roll": "Damage Roll"}]}]},
     {"width": 2, "blocks": [
       {"type": "identity", "fields": ["Class"]},
       {"type": "list", "title": "Skills", "group": "Skill", "columns": 2, "roll": "Skill Roll"}]}]}]
@@ -193,11 +218,15 @@ three blocks that take them also take `roll`, the name of the rule a click rolls
 | `stats` | Boxes, label above value | fields or group, `roll` |
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side) |
-| `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by` |
+| `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
 | `reserved` | Empty ruled space | `columns` (headings), `rows`, `labels` |
 | `row` | Blocks side by side, nested at most twice | `columns` |
+
+In a table, `rolls` and `then.column` must be the label of a column that has a `roll`; `rolls` is only for
+the name column, and `then` needs a `roll`. The number inputs in `then` are checked by ShreckOS, which
+lists one the rule doesn't take as a layout problem.
 
 ShreckOS skips a block type it does not know and lists it as a layout problem, so an older frontend
 still shows the rest of a newer layout.
@@ -221,8 +250,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   `/home/worlds/sheets/sheets?worldId=<ontology id>&objectId=<object id>`. It lists the objects
   whose entity type has a layout. Characters are created in the Ledger.
 - The sheet loads only the linked objects its layout names.
-- **Rolling**: a name that can roll is a button with a small die. The value of an attacks row (the
-  weapon's skill) rolls too. Permissions, dice and write-back are the Ledger's, and an experience
+- **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
+  its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
   check ticked by a roll appears on the sheet at once.
 - **The tray** sits beside the sheet, or sticks to the bottom of a narrow window. It holds the
   modifier for the next roll, the result (the die, the outcome, the number rolled against, the
@@ -244,6 +273,9 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - `roll` and `opposite_roll` (slice 2) need no migration: layouts without them stay valid. An older
   ShreckWorld refuses a layout or bundle that has them (HTTP 422, unknown field), and an older
   ShreckOS ignores them. Before rolling ShreckWorld back, remove them from the layouts.
+- The column keys `roll`, `rolls` and `then` (slice 3) follow the same rule: no migration, refused by an
+  older ShreckWorld, ignored by an older ShreckOS. Formulas have their own
+  [operations notes](CALCULATED_VALUES.md#operations).
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -253,5 +285,5 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Derived values, weapons and damage, wounds and rest, guided character creation with portrait upload,
+Wounds, armour and rest, temporary modifiers, guided character creation with portrait upload,
 and procedures that run from a sheet (a yearly phase, a manor).

@@ -1783,6 +1783,7 @@ def test_a_blow_adds_a_wound_and_lowers_the_hit_points():
         ("Hit Points", None, None, 21)]
     assert record["effects"][0]["entry_id"] == "new"
     # Properties found by name are in the record; an optional one that the type lacks has no id.
+    assert record["inputs"]["hp"]["by_name"] is True
     assert record["inputs"]["hp"]["property_id"] == HP and record["inputs"]["armour"]["property_id"] is None
     assert record["inputs"]["protected"] == {"kind": "boolean", "value": True}
     # What came from a default says so.

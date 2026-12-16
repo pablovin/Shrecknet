@@ -1339,7 +1339,8 @@ class _Runner:
                     chosen[key] = prop
                 resolved[key] = {"kind": "property", "property_id": pid,
                                  "name": prop["name"] if prop else item["property"],
-                                 "semantic_type": prop.get("semantic_type") if prop else None, "object": item["object"]}
+                                 "semantic_type": prop.get("semantic_type") if prop else None, "object": item["object"],
+                                 "by_name": True}
                 continue
             pid = properties.get(key)
             prop = blueprint.entity_properties(str(obj["entity_id"])).get(pid) if pid else None

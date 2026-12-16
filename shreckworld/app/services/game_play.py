@@ -7,13 +7,16 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
   object input and the property carries the semantic type of one of that input's property
   inputs; or for a property of an object linked to it (a weapon's damage) when the rule reads
   it through a `linked` input of the primary one;
+- a rule that chooses a wound is offered on the sheet's list of wounds (`entry_inputs`), and one
+  that chooses nothing at all is an action of the whole sheet (`action`);
 - any member who can read the object sees which rules apply and its live rolls; only the
   object's owner (Shrecknet's `can_edit`, which includes administrators) or a Game Master may
   roll for it;
 - live dice are always rolled on the server (never fixed); calls resolve to entries of the same
   version; every run appends one `live` record with the world, version and definition;
 - write-back (slice 2, decisions 7-12): the matched outcomes' effects are absolute values; a rule
-  that writes is rolled only by someone who may edit every object it can write to; the record is
+  that writes is rolled only by someone who may change the values of every object it can write to
+  (its owner, a Game Master or an administrator, per Shrecknet's `can_change_values`); the record is
   stored first (the roll is final), then the effects are written through the Knowledge Graph
   with the caller's token and the revision the run read, one write per object, and each effect's
   result is stored; a repeated `idempotency_key` returns the stored record without rolling again.
@@ -73,13 +76,17 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     for entry in _runnable(entries):
         inputs = engine.sheet_inputs(entry["document"], blueprint, obj)
         linked = engine.linked_inputs(entry["document"], blueprint, obj)
-        if inputs or linked:
+        listed = engine.entry_inputs(entry["document"], blueprint, obj)
+        action = engine.is_action(entry["document"], blueprint, obj)
+        if inputs or linked or listed or action:
             writes = engine.effect_targets(entry["document"], loader)
             found.append({"definition_id": entry["definition_id"], "name": entry["name"],
                           "description": entry["description"], "sheet_inputs": inputs, "linked_inputs": linked,
+                          "entry_inputs": listed, "action": action,
+                          "rolls_dice": engine.rolls_dice(entry["document"], loader),
                           "rule_inputs": entry["document"]["inputs"], "writes": writes,
                           "can_roll": allowed and (rules.primary_key(entry["document"]) not in writes
-                                                   or bool(obj.get("can_edit"))),
+                                                   or bool(obj.get("can_change_values"))),
                           "warnings": engine.document_warnings(entry["document"], blueprint)
                           + engine.call_warnings(entry["document"], published)})
     found.sort(key=lambda rule: rule["name"].casefold())
@@ -143,9 +150,9 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
                                  "administrator can roll for it")
     for key in engine.effect_targets(entry["document"], loader):
         target = resolved.objects[key]
-        if not target.get("can_edit"):
-            raise HTTPException(403, f"This rule can change the sheet of {target['alias']}: only its owner "
-                                     "or an administrator can roll it")
+        if not target.get("can_change_values"):
+            raise HTTPException(403, f"This rule can change the sheet of {target['alias']}: only its owner, "
+                                     "a Game Master or an administrator can roll it")
     try:
         execution = rules.run_and_log(
             session, ontology_id, entry["document"], resolved, called, roll, None,
@@ -162,18 +169,29 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
     return execution, True
 
 
-def _same(left: Any, right: Any) -> bool:
-    """Equal values of the same kind (True is not 1 here)."""
-    return isinstance(left, bool) == isinstance(right, bool) and left == right
+def _apply(entry: dict[str, Any], effect: dict[str, Any]) -> bool:
+    """Put an effect into a property's stored entry; False when the entry already says so."""
+    slot = effect["slot"]
+    if "op" in effect:  # an entry of a list property: the rest of the list is kept
+        stored = entry.get(slot)
+        items = list(stored) if isinstance(stored, list) else []
+        if not engine.change_entries(items, effect):
+            return False
+        entry[slot] = items
+        return True
+    if engine.same_value(entry.get(slot), effect["value"]):
+        return False
+    entry[slot] = effect["value"]
+    return True
 
 
 def write_effects(session: Session, execution: GameExecution, objects: Iterable[dict[str, Any]],
                   ontology_id: int, token: str, write_object: ObjectWriter) -> None:
     """Write a stored live record's `pending` effects, one Knowledge Graph write per object (decision 8).
 
-    Each write sends the changed property entries (stored entry with the effects' slots replaced)
-    at the revision the run read. A slot that already holds the value is `unchanged` and needs no
-    write; a 409 marks the object's effects `conflict`, any other refusal `failed`.
+    Each write sends the changed property entries (stored entry with the effects' slots replaced
+    and their list entries added, changed or removed) at the revision the run read. An effect that
+    the sheet already shows is `unchanged` and needs no write; a 409 marks the object's effects `conflict`, any other refusal `failed`.
     """
     effects = [dict(effect) for effect in execution.effects or []]
     by_id = {str(obj["id"]): obj for obj in objects}
@@ -190,12 +208,11 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
         changed: list[int] = []
         for index in indexes:
             effect = effects[index]
-            pid, slot = effect["property_id"], effect["slot"]
+            pid = effect["property_id"]
             entry = entries.get(pid) or dict(stored.get(pid) or {})
-            if _same(entry.get(slot), effect["value"]):
+            if not _apply(entry, effect):
                 effect["status"] = "unchanged"
                 continue
-            entry[slot] = effect["value"]
             entries[pid] = entry
             changed.append(index)
         if not entries:

@@ -264,7 +264,11 @@ def primary_key(document: dict[str, Any]) -> str:
 
 
 class RunInputs:
-    """A run request resolved against its document: objects read from the Knowledge Graph."""
+    """A run request resolved against its document: objects read from the Knowledge Graph.
+
+    `properties` holds the ids chosen for property inputs (a property) and entry inputs (a list
+    entry); `numbers` the values of number and check box inputs.
+    """
 
     def __init__(self, objects: dict[str, dict[str, Any]], properties: dict[str, str], numbers: dict[str, Any],
                  primary: dict[str, Any]):
@@ -274,16 +278,16 @@ class RunInputs:
 def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str, Any], token: str,
                     read_object: ObjectReader) -> RunInputs:
     """Check a run's inputs against the document (422) and read its objects (with the caller's token)."""
-    inputs = {item["key"]: item for item in document["inputs"]}
-    optional = {key for key, item in inputs.items() if item["kind"] == "number" and "default" in item}
-    missing = sorted(set(inputs) - set(given) - optional)
+    # A property that the rule finds by its name is nobody's to choose.
+    inputs = {item["key"]: item for item in document["inputs"] if not engine.found_by_name(item)}
+    missing = sorted(key for key, item in inputs.items() if key not in given and not engine.has_default(item))
     unknown = sorted(set(given) - set(inputs))
     wrong = sorted(key for key, value in given.items() if key in inputs
-                   and isinstance(value, str) != (inputs[key]["kind"] != "number"))
+                   and engine.value_kind(value) != engine.VALUE_KINDS.get(inputs[key]["kind"]))
     if missing or unknown or wrong:
         parts = ([f"missing inputs: {', '.join(missing)}"] if missing else []) + \
                 ([f"unknown inputs: {', '.join(unknown)}"] if unknown else []) + \
-                ([f"expected an id or a number: {', '.join(wrong)}"] if wrong else [])
+                ([f"expected an id, a number or true/false: {', '.join(wrong)}"] if wrong else [])
         raise HTTPException(422, "Invalid inputs (" + "; ".join(parts) + ")")
 
     cache: dict[str, dict[str, Any]] = {}
@@ -296,7 +300,7 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
             if object_id not in cache:
                 cache[object_id] = read_object(ontology_id, object_id, token).model_dump()
             objects[key] = cache[object_id]
-        elif item["kind"] == "number":
+        elif item["kind"] in engine.VALUE_KINDS:
             if key in given:
                 numbers[key] = given[key]
         else:

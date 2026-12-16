@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 import json
+import re
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import or_, select
@@ -14,6 +15,10 @@ from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
 TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
 CARDINALITY = {"one", "many"}
+# Types of the fields of a list property's entries.
+ENTRY_FIELD_TYPES = ("text", "integer", "number", "boolean")
+MAX_ENTRY_FIELDS = 20
+ENTRY_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
 
 def validate_property_spec(data: dict) -> None:
@@ -44,6 +49,27 @@ def validate_property_spec(data: dict) -> None:
             raise HTTPException(422, "Invalid instance field schema")
         if item.get("formula") is not None:
             _validate_slot_formula(field, item, many=field == "current_value" and data.get("cardinality") == "many")
+        if "fields" in item:
+            _validate_entry_fields(field, item["fields"], data)
+
+
+def _validate_entry_fields(slot: str, fields: object, data: dict) -> None:
+    """The fields of a list property's entries (LIST_PROPERTIES.md): `{"damage": {"type": "integer", "label"?}}`."""
+    if slot != "current_value" or data.get("data_type") != "json" or data.get("cardinality") != "many":
+        raise HTTPException(422, f"Invalid fields for {slot}: only the current value of a json property with "
+                                 "cardinality many holds a list of entries")
+    if not isinstance(fields, dict) or not 1 <= len(fields) <= MAX_ENTRY_FIELDS:
+        raise HTTPException(422, f"Invalid fields for {slot}: give 1 to {MAX_ENTRY_FIELDS} fields")
+    for name, field in fields.items():
+        if not isinstance(name, str) or not ENTRY_FIELD.match(name) or name == "id":
+            raise HTTPException(422, f"Invalid field {name!r}: names are lower case letters, digits and _, and "
+                                     "'id' is taken")
+        if (not isinstance(field, dict) or set(field) - {"type", "label"} or field.get("type") not in ENTRY_FIELD_TYPES):
+            raise HTTPException(422, f"Invalid field {name!r}: give a 'type' ({', '.join(ENTRY_FIELD_TYPES)}) and "
+                                     "optionally a 'label'")
+        label = field.get("label", name)
+        if not isinstance(label, str) or not label.strip() or len(label) > 120:
+            raise HTTPException(422, f"Invalid field {name!r}: the label is text of at most 120 characters")
 
 
 def _validate_slot_formula(slot: str, item: dict, many: bool) -> None:

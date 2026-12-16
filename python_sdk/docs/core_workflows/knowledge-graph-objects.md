@@ -29,6 +29,16 @@ for item in knight.calculated:
     print(item.slot, "formula" if item.calculated else f"typed ({item.problem})")
 ```
 
-Only the owner or an admin may edit or delete an object. Stored values are kept when
+A list property (a knight's wounds) holds entries with an `id` each. Send the whole list back with its ids; a new
+entry gets one from the server:
+
+```python
+wounds = knight.values[wounds_id]["current_value"] or []
+await sdk.knowledge_graph.update(3, knight.id, expected_revision=knight.revision, values={
+    wounds_id: {"current_value": [*wounds, {"kind": "minor", "damage": 3, "treatable": True}]}})
+```
+
+Only the owner or an admin may edit or delete an object (`can_edit`). A Game Master may also
+update the `values` of any object, and nothing else of it (`can_change_values`). Stored values are kept when
 the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
 blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

@@ -9,7 +9,11 @@ import math
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
+
+from app.services.game_rule_engine import MAX_INPUTS
+
+ListEntry = dict[str, Any]  # {"id": ..., <field>: <value>}
 
 
 class Strict(BaseModel):
@@ -109,8 +113,10 @@ class RuleTemplate(Strict):
 
 class RunInputsCreate(Strict):
     # Object and linked input key -> Knowledge Graph object id; property input key -> blueprint
-    # property id; number input key -> the number (optional when the input has a default).
-    inputs: dict[str, StrictStr | StrictInt | StrictFloat] = Field(max_length=10)
+    # property id; entry input key -> the entry's id; number input key -> the number (optional when
+    # the input has a default); boolean input key -> true or false (optional). Property inputs that
+    # the rule finds by name are not sent.
+    inputs: dict[str, StrictStr | StrictBool | StrictInt | StrictFloat] = Field(max_length=MAX_INPUTS)
 
     @field_validator("inputs")
     @classmethod
@@ -150,7 +156,7 @@ class SandboxRunCreate(RunInputsCreate):
 
 class InputOptionsCreate(Strict):
     # Object input key (and optionally linked input key) -> Knowledge Graph object id.
-    inputs: dict[str, str] = Field(max_length=10)
+    inputs: dict[str, str] = Field(max_length=MAX_INPUTS)
 
     @field_validator("inputs")
     @classmethod
@@ -197,12 +203,22 @@ class LinkedInputOptions(Strict):
     selected: str | None
 
 
+class EntryInputOptions(Strict):
+    key: str
+    label: str
+    # The key of the property input that holds the list.
+    source: str
+    # The entries that can be chosen.
+    options: list[ListEntry]
+
+
 class InputOptionsRead(Strict):
     # The primary (first) object input, null until it is chosen.
     object: InputOptionObject | None
     objects: dict[str, InputOptionObject]
     linked: list[LinkedInputOptions]
     inputs: list[PropertyInputOptions]
+    entries: list[EntryInputOptions]
     problems: list[str]
 
 
@@ -350,6 +366,15 @@ class PlayableLinkedInput(Strict):
     options: list[PlayableLinkedOption]
 
 
+class PlayableEntryInput(Strict):
+    """An entry input of a rule that the rows of a list on the sheet can start (a wound)."""
+    key: str
+    label: str
+    # The object's list property and those of its entries the rule accepts now (maybe none).
+    property_id: str
+    entry_ids: list[str]
+
+
 class PlayableRule(Strict):
     definition_id: str
     name: str
@@ -358,12 +383,18 @@ class PlayableRule(Strict):
     sheet_inputs: list[PlayableInput]
     # Where the sheet starts the rule from a linked object's value.
     linked_inputs: list[PlayableLinkedInput]
+    # Where the sheet starts the rule from an entry of one of the object's lists.
+    entry_inputs: list[PlayableEntryInput]
+    # The rule chooses no property and no entry: the sheet can offer it as a button of its own.
+    action: bool
+    # False for a rule that only applies something (a week of rest).
+    rolls_dice: bool
     # The rule's declared `shreck-rule/1` inputs, as published: what a roll must collect.
     rule_inputs: list[dict[str, Any]]
     # Object and linked input keys whose objects the rule's effects can write to (calls included).
     writes: list[str]
     # The object's `can_roll`, and false when the rule writes to the object and the caller may
-    # not edit it (decision 9).
+    # not change its values (decision 9).
     can_roll: bool
     warnings: list[RuleWarning]
 

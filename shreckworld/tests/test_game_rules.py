@@ -186,7 +186,7 @@ def test_validation_reports_paths():
     assert errors["format"].startswith("Must be")
     assert errors["inputs[1].object"] == "Must name an object or linked input declared before it"
     assert errors["inputs[2].key"] == "Duplicate key"
-    assert errors["steps[0].expr.add[0].var"] == "Must name a number input or a step declared earlier"
+    assert errors["steps[0].expr.add[0].var"] == "Must name a number or check box input or a step declared earlier"
     assert "steps[2].sides" in errors and "steps[2].keep" in errors
     assert errors["outcomes[2].when"] == "Only the last outcome may omit its condition"
     assert errors["outcomes[3].when"].startswith("The last outcome is the default")
@@ -646,16 +646,16 @@ def test_call_number_bindings_are_expressions():
     (lambda d: d["steps"][0]["inputs"].update(extra="knight"), "steps[0].inputs.extra",
      "The called rule 'Unopposed Roll' has no input 'extra'"),
     (lambda d: d["steps"][0]["inputs"].update(character="modifier"), "steps[0].inputs.character",
-     "Must name an object, linked or property input of this rule (pass numbers as an expression)"),
+     "Must name an object, linked, property or entry input of this rule (pass numbers as an expression)"),
     (lambda d: d["steps"][2].update(expr={"var": "mine.nothing"}), "steps[2].expr.var",
-     "The called rule 'Unopposed Roll' has no number input or step 'nothing'"),
+     "The called rule 'Unopposed Roll' has no number or check box input or step 'nothing'"),
     (lambda d: d["steps"][2].update(expr={"var": "mine"}), "steps[2].expr.var",
      "A call step's value is its outcome: test it with {\"outcome\": [...]}"),
     (lambda d: d["outcomes"][0].update(when={"outcome": ["mine", "victory"]}), "outcomes[0].when.outcome[1]",
      "The called rule 'Unopposed Roll' has no outcome 'victory'"),
     (lambda d: d["outcomes"][0].update(when={"outcome": ["margin", "win"]}), "outcomes[0].when.outcome[0]",
      "Must name a call step declared earlier"),
-    (lambda d: d["steps"][0].update(inputs="knight"), "steps[0].inputs", "Must be an object of at most 10 bindings"),
+    (lambda d: d["steps"][0].update(inputs="knight"), "steps[0].inputs", "Must be an object of at most 20 bindings"),
 ])
 def test_call_validation(change, path, message):
     document = copy.deepcopy(CALLER)
@@ -825,17 +825,17 @@ def test_effect_slots_are_checked_before_rolling(sword, message):
 def test_effect_validation():
     document = copy.deepcopy(SKILL_CHECK)
     document["outcomes"][0]["effects"] = [
-        {"op": "add", "property": "character", "slot": "Bad Slot", "value": {"var": "nope"}, "extra": 1},
+        {"op": "grow", "property": "character", "slot": "Bad Slot", "value": {"var": "nope"}, "extra": 1},
         {"op": "set", "property": "skill", "value": True},
         {"op": "set", "property": "skill", "slot": "current_value", "value": 1},
     ]
     document["outcomes"][1]["effects"] = "mark"
     errors = _errors(document)
     assert errors["outcomes[0].effects[0].extra"] == "Unknown field"
-    assert errors["outcomes[0].effects[0].op"] == "Must be 'set'"
+    assert errors["outcomes[0].effects[0].op"] == "Must be 'set', 'add', 'change' or 'remove'"
     assert errors["outcomes[0].effects[0].property"] == "Must name a property input"
     assert errors["outcomes[0].effects[0].slot"] == "Must match ^[a-z][a-z0-9_]{0,59}$"
-    assert errors["outcomes[0].effects[0].value.var"] == "Must name a number input or a step declared earlier"
+    assert errors["outcomes[0].effects[0].value.var"] == "Must name a number or check box input or a step declared earlier"
     assert errors["outcomes[0].effects[2]"] == "skill.current_value is already set by this outcome"
     assert errors["outcomes[1].effects"] == "Must be a list of at most 10 effects"
 
@@ -909,7 +909,7 @@ def kg_objects(seeded) -> dict[str, dict]:
         "id": "obj-percival", "ontology_id": 7, "entity_id": ids["knight"], "entity_name": "Player Knight",
         "alias": "Sir Percival", "values": {ids["STR"]: {"current_value": 12}, ids["DEX"]: {"current_value": 10},
                                             ids["Sword"]: {"current_value": 15, "improvement_mark": False}},
-        "revision": 4, "can_edit": True,
+        "revision": 4, "can_edit": True, "can_change_values": True,
         "links": [{"id": "link-1", "relationship_id": ids["rides"], "direction": "outgoing",
                    "object_id": "obj-horse", "object_alias": "Bucephalus", "object_entity_id": ids["horse"]}]},
         "obj-gawain": {
@@ -1311,8 +1311,8 @@ def test_input_options_and_runs_with_linked_objects_and_numbers(world):
     default = client.post(f"{url}/sandbox-runs", headers=headers, json={"inputs": inputs})
     assert default.status_code == 201 and default.json()["variables"]["modifier"] == 0
     for payload, detail in (
-        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id or a number: modifier)"),
-        ({**inputs, "horse": 3}, "Invalid inputs (expected an id or a number: horse)"),
+        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id, a number or true/false: modifier)"),
+        ({**inputs, "horse": 3}, "Invalid inputs (expected an id, a number or true/false: horse)"),
         ({**inputs, "modifier": 25}, "Modifier must be from -20 to 20"),
         ({**inputs, "horse": "obj-gawain"}, "Sir Gawain is not linked to Sir Percival as 'rides'"),
         ({"character": "obj-percival", "characteristic": ids["horse SIZ"]}, "Invalid inputs (missing inputs: horse)"),
@@ -1426,7 +1426,8 @@ def test_playable_rules_offer_the_active_version_by_semantic_type(world):
         "options": [{"object_id": "obj-horse", "property_ids": [ids["horse SIZ"]]}]}]
     assert body["rules"] == [{"definition_id": definitions["Unopposed Roll"], "name": "Unopposed Roll",
                               "description": "d20", "warnings": [], "rule_inputs": TEMPLATE["inputs"],
-                              "writes": [], "can_roll": True, "linked_inputs": [], "sheet_inputs": [{
+                              "writes": [], "can_roll": True, "linked_inputs": [], "entry_inputs": [], "action": False,
+                              "rolls_dice": True, "sheet_inputs": [{
                                   "key": "characteristic", "label": "Characteristic",
                                   "semantic_type": "Characteristic", "property_ids": [ids["DEX"], ids["STR"]]}]}]
     # Someone else's sheet: visible, not rollable.
@@ -1647,7 +1648,7 @@ def test_live_rolls_write_their_effects_once_through_the_knowledge_graph(world, 
         [], ["failed"], ["conflict"], ["unchanged"], ["applied"]]
     assert rolls == []
 
-    # A rule that writes can't be rolled on a sheet the caller may not edit, even by a Game Master.
+    # A rule that writes is rolled by whoever may change the sheet's values: Shrecknet says who.
     _as("gm", "2")
     gawain = client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()
     assert gawain["can_roll"] is True
@@ -1655,9 +1656,16 @@ def test_live_rolls_write_their_effects_once_through_the_knowledge_graph(world, 
     denied = client.post(url, headers=headers, json={"inputs": {"character": "obj-gawain", "skill": ids["Sword"]},
                                                      "version_id": version_id})
     assert denied.status_code == 403
-    assert denied.json()["detail"] == ("This rule can change the sheet of Sir Gawain: only its owner or an "
-                                       "administrator can roll it")
+    assert denied.json()["detail"] == ("This rule can change the sheet of Sir Gawain: only its owner, a Game Master "
+                                       "or an administrator can roll it")
     assert len(client.get(f"{PLAY}/objects/obj-gawain/executions", headers=headers).json()["items"]) == 0
+    kg_objects["obj-gawain"]["can_change_values"] = True
+    gawain = client.get(f"{PLAY}/objects/obj-gawain/playable-rules", headers=headers).json()
+    assert {r["name"]: r["can_roll"] for r in gawain["rules"]} == {"Skill check": True, "Unopposed Roll": True}
+    rolls.append(3)
+    allowed = client.post(url, headers=headers, json={"inputs": {"character": "obj-gawain", "skill": ids["Sword"]},
+                                                      "version_id": version_id})
+    assert allowed.status_code == 201 and allowed.json()["effects"][0]["status"] == "applied"
 
 
 def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_value():
@@ -1692,6 +1700,298 @@ def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_va
         ("unchanged", None), ("applied", 4), ("conflict", None), ("failed", None)]
     assert execution.effects[2]["message"] == "Rival changed after the roll read it: nothing was written"
 
+
+# ------------------------------------------------------------------------------ lists of entries (wounds)
+
+HP, MAX_HP, WOUNDS, DOWN = "p-hp", "p-max", "p-wounds", "p-down"
+WOUND_FIELDS = {"damage": {"type": "integer"}, "kind": {"type": "text"}, "treatable": {"type": "boolean"}}
+LIST_PROPERTIES = [
+    {"id": HP, "name": "Hit Points", "data_type": "integer"},
+    {"id": MAX_HP, "name": "Maximum", "data_type": "integer"},
+    {"id": DOWN, "name": "Unconscious", "data_type": "boolean"},
+    {"id": WOUNDS, "name": "Wounds", "data_type": "json", "cardinality": "many",
+     "value_schema": {"current_value": {"type": "json", "required": True, "fields": WOUND_FIELDS}}},
+]
+
+
+def _named(key, name, **more):
+    return {"key": key, "kind": "property", "label": name, "object": "knight", "property": name, **more}
+
+
+KNIGHT_INPUT = {"key": "knight", "kind": "object", "label": "Knight"}
+BLOW = {
+    "format": "shreck-rule/1",
+    "inputs": [KNIGHT_INPUT, {"key": "damage", "kind": "number", "label": "Damage", "min": 0},
+               {"key": "protected", "kind": "boolean", "label": "Armour protects", "default": True},
+               _named("hp", "hit points"), _named("max", "Maximum"), _named("wounds", "Wounds"),
+               _named("down", "Unconscious"), _named("armour", "Armour", optional=True)],
+    "steps": [
+        {"id": "maximum", "op": "read", "property": "max"},
+        {"id": "current", "op": "read", "property": "hp", "default": {"var": "maximum"}},
+        {"id": "points", "op": "read", "property": "armour", "default": 4},
+        {"id": "loss", "op": "compute", "expr": {"max": [0, {"sub": [
+            {"var": "damage"}, {"if": [{"var": "protected"}, {"var": "points"}, 0]}]}]}},
+        {"id": "left", "op": "compute", "expr": {"sub": [{"var": "current"}, {"var": "loss"}]}}],
+    "outcomes": [
+        {"key": "no_harm", "label": "No harm", "when": {"eq": [{"var": "loss"}, 0]}},
+        {"key": "wound", "label": "Wounded", "effects": [
+            {"op": "add", "list": "wounds", "values": {"damage": {"var": "loss"}, "kind": "minor", "treatable": True}},
+            {"op": "set", "property": "hp", "value": {"var": "left"}},
+            {"op": "set", "property": "down", "value": True, "when": {"lt": [{"var": "left"}, 5]}}]}],
+}
+FIRST_AID = {
+    "format": "shreck-rule/1",
+    "inputs": [KNIGHT_INPUT, _named("hp", "Hit Points"), _named("wounds", "Wounds"),
+               {"key": "wound", "kind": "entry", "label": "Wound", "list": "wounds", "where": {"treatable": True}}],
+    "steps": [{"id": "current", "op": "read", "property": "hp"},
+              {"id": "damage", "op": "read", "entry": "wound", "field": "damage"},
+              {"id": "healed", "op": "compute", "expr": {"min": [3, {"var": "damage"}]}}],
+    "outcomes": [{"key": "healed", "label": "Healed", "effects": [
+        {"op": "set", "property": "hp", "value": {"add": [{"var": "current"}, {"var": "healed"}]}},
+        {"op": "change", "entry": "wound", "values": {"treatable": False, "damage": {"sub": [
+            {"var": "damage"}, {"var": "healed"}]}}},
+        {"op": "remove", "list": "wounds", "where": {"damage": 0}}]}],
+}
+
+
+def _list_blueprint(**wounds) -> engine.Blueprint:
+    properties = [{"entity_id": CHARACTER, "semantic_type": "Statistic", "value_schema": {}, **prop,
+                   **(wounds if prop["id"] == WOUNDS else {})} for prop in LIST_PROPERTIES]
+    return engine.Blueprint({"entities": list(blueprint().entities.values()), "properties": properties,
+                             "relationships": []})
+
+
+def _hurt(*wounds, hp=None) -> dict:
+    values = {MAX_HP: {"current_value": 27}, WOUNDS: {"current_value": list(wounds)}}
+    return knight(**{**values, **({HP: {"current_value": hp}} if hp is not None else {})})
+
+
+def _wound(entry_id, damage, treatable=True) -> dict:
+    return {"id": entry_id, "damage": damage, "kind": "minor", "treatable": treatable}
+
+
+def _blow(obj, document=BLOW, bp=None, **numbers):
+    return engine.run(document, bp or _list_blueprint(), {"knight": obj}, {}, dice(), numbers=numbers,
+                      new_id=lambda: "new")
+
+
+def test_a_blow_adds_a_wound_and_lowers_the_hit_points():
+    engine.validate_document(BLOW)
+    record = _blow(_hurt(_wound("old", 2)), damage=10)
+    assert [(e["name"], e.get("op"), e["previous"], e["value"]) for e in record["effects"]] == [
+        ("Wounds", "add", None, {"id": "new", "damage": 6, "kind": "minor", "treatable": True}),
+        ("Hit Points", None, None, 21)]
+    assert record["effects"][0]["entry_id"] == "new"
+    # Properties found by name are in the record; an optional one that the type lacks has no id.
+    assert record["inputs"]["hp"]["by_name"] is True
+    assert record["inputs"]["hp"]["property_id"] == HP and record["inputs"]["armour"]["property_id"] is None
+    assert record["inputs"]["protected"] == {"kind": "boolean", "value": True}
+    # What came from a default says so.
+    assert [(v["name"], v["value"], v.get("default")) for v in record["values_read"]] == [
+        ("Maximum", 27, None), ("Hit Points", 27, True), ("Armour", 4, True)]
+
+
+def test_check_boxes_and_conditional_effects():
+    assert _blow(_hurt(hp=20), damage=3)["outcome"]["key"] == "no_harm"
+    record = _blow(_hurt(hp=20), damage=17, protected=False)
+    assert [(e["name"], e["value"]) for e in record["effects"]][1:] == [("Hit Points", 3), ("Unconscious", True)]
+    with pytest.raises(engine.RuleRunError, match="Armour protects must be true or false"):
+        _blow(_hurt(hp=20), damage=3, protected=1)
+
+
+def _aid(obj, wound, document=FIRST_AID, bp=None):
+    return engine.run(document, bp or _list_blueprint(), {"knight": obj}, {"wound": wound}, dice())
+
+
+def test_a_chosen_entry_is_read_changed_and_removed():
+    engine.validate_document(FIRST_AID)
+    record = _aid(_hurt(_wound("a", 5), _wound("b", 2), hp=20), "a")
+    assert record["inputs"]["wound"]["entry"] == _wound("a", 5)
+    assert record["values_read"][1] == {"step": "damage", "property_id": WOUNDS, "name": "Wounds", "entry_id": "a",
+                                        "slot": "damage", "value": 5}
+    assert [(e.get("op"), e["value"]) for e in record["effects"]] == [
+        (None, 23), ("change", _wound("a", 2, False))]
+    # A later effect sees what an earlier one did: the wound is healed whole and leaves the list.
+    record = _aid(_hurt(_wound("a", 5), _wound("b", 2), hp=20), "b")
+    assert [(e.get("op"), e.get("entry_id"), e["value"]) for e in record["effects"]] == [
+        (None, None, 22), ("change", "b", _wound("b", 0, False)), ("remove", "b", None)]
+    for wound, message in (("gone", "The chosen Wound is not in Wounds of Sir Percival"),
+                           ("a", "This entry of Wounds can't be chosen as Wound")):
+        with pytest.raises(engine.RuleRunError, match=message):
+            _aid(_hurt(_wound("a", 5, False), hp=20), wound)
+
+
+def test_an_empty_true_false_field_counts_as_false():
+    closed = copy.deepcopy(FIRST_AID)
+    closed["inputs"][-1]["where"] = {"treatable": False}
+    assert _aid(_hurt({"id": "a", "damage": 1}, hp=20), "a", closed)["outcome"]["key"] == "healed"
+
+
+@pytest.mark.parametrize(("wounds", "message"), [
+    ({"cardinality": "one"}, "Wounds is not a list with entry fields"),
+    ({"value_schema": {"current_value": {"type": "json", "fields": {"damage": {"type": "integer"}}}}},
+     "The entries of Wounds have no field 'kind'"),
+    ({"value_schema": {"current_value": {"type": "json", "fields": {**WOUND_FIELDS, "kind": {"type": "integer"}}}}},
+     r"Wounds \(kind\) holds integer values"),
+])
+def test_lists_are_checked_before_anything_is_rolled(wounds, message):
+    with pytest.raises(engine.RuleRunError, match=message):
+        _blow(_hurt(hp=20), bp=_list_blueprint(**wounds), damage=9)
+
+
+def test_an_entry_value_that_does_not_fit_fails_alone():
+    document = copy.deepcopy(BLOW)
+    document["outcomes"][1]["effects"][0]["values"]["damage"] = {"div": [{"var": "loss"}, 4]}
+    added, points = _blow(_hurt(hp=20), document, damage=9)["effects"]
+    assert (added["status"], added["message"]) == ("failed", "Wounds (damage) needs a whole number")
+    assert points["status"] == "pending"
+
+
+def test_list_rule_validation():
+    document = copy.deepcopy(BLOW)
+    document["inputs"] += [
+        {"key": "x1", "kind": "entry", "label": "X", "list": "armour", "where": {}},
+        {"key": "x2", "kind": "boolean", "label": "X", "default": 1},
+        {**_named("x3", "Glory"), "semantic_type": "Statistic"},
+        {"key": "x4", "kind": "entry", "label": "X", "list": "knight", "where": {"damage": [1]}}]
+    document["steps"] += [
+        {"id": "s1", "op": "read", "property": "armour"},
+        {"id": "s2", "op": "read", "property": "down", "as": "boolean", "default": 0},
+        {"id": "s3", "op": "read", "entry": "wounds", "field": "damage"}]
+    document["outcomes"][1]["effects"] += [
+        {"op": "set", "property": "armour", "value": 1},
+        {"op": "add", "list": "wounds"},
+        {"op": "change", "entry": "x1", "list": "wounds", "values": {"id": "mine"}},
+        {"op": "remove", "list": "wounds", "values": {"damage": 1}, "when": 3}]
+    errors = _errors(document)
+    assert errors["inputs[8].list"] == "Must not be an optional property"
+    assert errors["inputs[8].where"] == "Must be an object of 1 to 20 fields"
+    assert errors["inputs[9].default"] == "Must be true or false"
+    assert errors["inputs[10].semantic_type"] == "Unknown field"
+    assert errors["inputs[11].list"] == "Must name a property input"
+    assert errors["inputs[11].where.damage"] == "Must be a number, true, false or text"
+    assert errors["steps[5].default"] == "Required: the property is optional"
+    assert errors["steps[6].default"] == "Must be a boolean"
+    assert errors["steps[7].entry"] == "Must name an entry input"
+    effects = "outcomes[1].effects"
+    assert errors[f"{effects}[3].property"] == "Must not be an optional property"
+    assert errors[f"{effects}[4].values"] == "Required"
+    assert errors[f"{effects}[5].list"] == "Unknown field"
+    assert errors[f"{effects}[5].values.id"].endswith("and not be 'id'")
+    assert errors[f"{effects}[6].values"] == "Unknown field"
+    assert errors[f"{effects}[6].when"] == "Must be a condition (true/false)"
+
+
+def test_calls_pass_entries_and_check_boxes_and_find_named_properties_themselves():
+    aid = {"id": "aid", "name": "First Aid", "revision": 1, "digest": "d", "document": FIRST_AID}
+    blow = {"id": "blow", "name": "Blow", "revision": 1, "digest": "d", "document": BLOW}
+    caller = {"format": "shreck-rule/1", "inputs": FIRST_AID["inputs"],
+              "steps": [{"id": "hit", "op": "call", "rule": "blow",
+                         "inputs": {"knight": "knight", "damage": 1, "protected": {"gt": [1, 2]}}},
+                        {"id": "aid", "op": "call", "rule": "aid", "inputs": {"knight": "knight", "wound": "wound"}}],
+              "outcomes": [{"key": "done", "label": "Done"}]}
+    engine.validate_document(caller, loader(aid, blow))
+    assert engine.effect_targets(caller, loader(aid, blow)) == ["knight"]
+    record = engine.run(caller, _list_blueprint(), {"knight": _hurt(_wound("a", 2), hp=20)}, {"wound": "a"}, dice(),
+                        rules={"aid": aid, "blow": blow}, new_id=lambda: "new")
+    # Both rules write to the same list: the second sees the wound that the first one added.
+    assert [(e["outcome"], e.get("op"), e.get("entry_id")) for e in record["effects"]] == [
+        ("hit.wound", "add", "new"), ("hit.wound", None, None), ("aid.healed", None, None),
+        ("aid.healed", "change", "a"), ("aid.healed", "remove", "a")]
+    wrong = copy.deepcopy(caller)
+    wrong["steps"][0]["inputs"].update(protected=1, hp="hp")
+    wrong["steps"][1]["inputs"]["wound"] = "wounds"
+    errors = _errors(wrong, loader(aid, blow))
+    assert errors["steps[0].inputs.protected"] == "Must be true or false"
+    assert errors["steps[0].inputs.hp"] == "The called rule 'Blow' finds this property by its name"
+    assert errors["steps[1].inputs.wound"] == "Must name an entry input of this rule"
+
+
+def test_options_and_warnings_of_named_properties_and_entries():
+    obj = _hurt(_wound("a", 2), _wound("b", 3, False))
+    options = engine.input_options(FIRST_AID, _list_blueprint(), {"knight": obj})
+    assert options["inputs"] == [] and options["problems"] == []
+    assert options["entries"] == [{"key": "wound", "label": "Wound", "source": "wounds", "options": [_wound("a", 2)]}]
+    assert engine.input_options(FIRST_AID, _list_blueprint(), {"knight": _hurt()})["problems"] == [
+        "Sir Percival has nothing to choose for 'Wound'"]
+    assert engine.input_options(FIRST_AID, blueprint(), {"knight": obj})["problems"] == [
+        "Sir Percival has no property named 'Hit Points'", "Sir Percival has no property named 'Wounds'"]
+    assert engine.document_warnings(FIRST_AID, _list_blueprint()) == []
+    assert {"path": "inputs[1].property", "message": "No property in the blueprint is named 'Hit Points'"} in (
+        engine.document_warnings(FIRST_AID, blueprint()))
+
+
+def test_a_sheet_offers_actions_and_rules_for_an_entry():
+    bp, obj = _list_blueprint(), _hurt(_wound("a", 2), _wound("b", 3, False))
+    assert engine.is_action(BLOW, bp, obj) and not engine.is_action(FIRST_AID, bp, obj)
+    assert engine.entry_inputs(BLOW, bp, obj) == []
+    assert engine.entry_inputs(FIRST_AID, bp, obj) == [
+        {"key": "wound", "label": "Wound", "property_id": WOUNDS, "entry_ids": ["a"]}]
+    assert engine.entry_inputs(FIRST_AID, bp, _hurt())[0]["entry_ids"] == []
+    # A type without the properties that the rule finds by name is not offered the rule.
+    assert not engine.is_action(BLOW, blueprint(), obj) and engine.entry_inputs(FIRST_AID, blueprint(), obj) == []
+    assert engine.rolls_dice(TEMPLATE, loader()) and not engine.rolls_dice(BLOW, loader())
+
+
+def test_a_live_blow_writes_the_list_and_the_number_together(world, kg_objects, kg_writes):
+    from app.db.session import session_factory
+    from app.services import ontology_studio as studio
+    client, headers, ids, _ = world
+    calls, _ = kg_writes
+    with session_factory()() as db:
+        revision = studio.blueprint(db, 7)["revision"]
+        for index, prop in enumerate(LIST_PROPERTIES):
+            g = studio.create_property(db, 7, ids["character"], {
+                "name": prop["name"], "data_type": prop["data_type"], "cardinality": prop.get("cardinality", "one"),
+                "value_schema": prop.get("value_schema") or {"current_value": {"type": prop["data_type"],
+                                                                               "required": True}}},
+                revision + index, "1")
+            ids[prop["name"]] = next(p["id"] for p in g["properties"] if p["name"] == prop["name"])
+        db.commit()
+    percival = kg_objects["obj-percival"]
+    percival["values"].update({ids["Maximum"]: {"current_value": 27},
+                               ids["Wounds"]: {"current_value": [_wound("a", 2)]}})
+    version_id, definitions = _publish(client, headers, _create(client, headers, "Blow", BLOW),
+                                       _create(client, headers, "First Aid", FIRST_AID))
+    _as("player", "3")
+    offered = {r["name"]: r for r in client.get(f"{PLAY}/objects/obj-percival/playable-rules",
+                                                headers=headers).json()["rules"]}
+    assert (offered["Blow"]["action"], offered["Blow"]["rolls_dice"], offered["Blow"]["can_roll"]) == (True, False, True)
+    assert offered["First Aid"]["entry_inputs"] == [
+        {"key": "wound", "label": "Wound", "property_id": ids["Wounds"], "entry_ids": ["a"]}]
+    options = client.post(f"{PLAY}/rules/{definitions['First Aid']}/input-options", headers=headers,
+                          json={"inputs": {"knight": "obj-percival"}})
+    assert options.status_code == 200 and options.json()["entries"][0]["options"] == [_wound("a", 2)]
+
+    def play(name, **inputs):
+        return client.post(f"{PLAY}/rules/{definitions[name]}/runs", headers=headers,
+                           json={"inputs": {"knight": "obj-percival", **inputs}, "version_id": version_id})
+
+    run = play("Blow", damage=10, protected=False)
+    assert run.status_code == 201, run.text
+    assert [e["status"] for e in run.json()["effects"]] == ["applied", "applied"]
+    added = run.json()["effects"][0]["value"]
+    assert calls == [("obj-percival", 4, {ids["Wounds"]: {"current_value": [_wound("a", 2), added]},
+                                          ids["Hit Points"]: {"current_value": 17}})]
+    assert play("First Aid", wound=added["id"]).status_code == 201
+    stored = percival["values"]
+    assert stored[ids["Hit Points"]] == {"current_value": 20}
+    assert stored[ids["Wounds"]] == {"current_value": [_wound("a", 2), {**added, "damage": 7, "treatable": False}]}
+    for inputs, message in (({"damage": True}, "expected an id, a number or true/false: damage"),
+                            ({"damage": 1, "hp": ids["Hit Points"]}, "unknown inputs: hp")):
+        refused = play("Blow", **inputs)
+        assert refused.status_code == 422 and message in refused.json()["detail"]
+
+
+def test_a_list_effect_applied_twice_changes_nothing():
+    added = {"op": "add", "entry_id": "n", "value": {"id": "n", "damage": 1}}
+    entries = [{"id": "a"}]
+    assert engine.change_entries(entries, added) and not engine.change_entries(entries, added)
+    removed = {"op": "remove", "entry_id": "a", "value": None}
+    assert engine.change_entries(entries, removed) and not engine.change_entries(entries, removed)
+    assert entries == [{"id": "n", "damage": 1}]
+    # A change to an entry that is no longer there does not bring it back.
+    assert not engine.change_entries(entries, {"op": "change", "entry_id": "a", "value": {"id": "a"}})
 
 
 # ------------------------------------------------------------------------------ rule packs (export/import)

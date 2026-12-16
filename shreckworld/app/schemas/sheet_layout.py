@@ -201,6 +201,46 @@ class TableBlock(_Block):
         return self
 
 
+class NextRule(_Strict):
+    roll: Name
+    numbers: dict[RuleKey, int | float] = Field(default_factory=dict, max_length=20)
+
+
+class RuleButton(_Strict):
+    """A button that starts a rule which chooses nothing on the sheet (a blow, a week of rest).
+
+    `then` offers another rule after the outcomes it lists, with the number inputs it sets
+    (`{"major": {"roll": "Characteristic Lost"}}`)."""
+    roll: Name
+    label: Label | None = None
+    then: dict[RuleKey, NextRule] | None = Field(default=None, min_length=1, max_length=20)
+
+
+class ActionsBlock(_Block):
+    """Buttons that start rules of the whole sheet."""
+    type: Literal["actions"]
+    buttons: list[RuleButton] = Field(min_length=1, max_length=12)
+
+
+class EntryColumn(_Strict):
+    """One field of the entries. `roll` names the rule that a click on an entry's value starts."""
+    label: Label
+    field: RuleKey
+    roll: Name | None = None
+
+
+class EntriesBlock(_Block):
+    """One row per entry of a list property (wounds), in the order they were added.
+
+    `remove` lets whoever may change the values take an entry out by hand; `empty` is the text
+    of an empty list."""
+    type: Literal["entries"]
+    property: Name
+    columns: list[EntryColumn] = Field(min_length=1, max_length=8)
+    remove: bool = False
+    empty: Label | None = None
+
+
 class LinkedBlock(_Block):
     """A card per linked object with some of its values; the name opens its own sheet."""
     type: Literal["linked"]
@@ -239,7 +279,7 @@ class RowBlock(_Block):
 
 
 Block = Annotated[Union[IdentityBlock, PortraitBlock, StatsBlock, ListBlock, PairsBlock, TableBlock,
-                        LinkedBlock, TextBlock, ReservedBlock, RowBlock], Field(discriminator="type")]
+                        EntriesBlock, ActionsBlock, LinkedBlock, TextBlock, ReservedBlock, RowBlock], Field(discriminator="type")]
 
 
 class Column(_Strict):

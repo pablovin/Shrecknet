@@ -20,7 +20,7 @@ Owners:
 - **ShreckWorld's Game Engine** reads objects to run rules and, for rules whose outcomes have
   effects (such as marking an experience check), writes them back through `PATCH
   /objects/{object_id}` below with the rolling user's own token and the revision the roll read.
-  These writes follow the same validation and "owner or administrator edits" rule as a sheet
+  These writes follow the same validation and [access rules](#access) as a sheet
   save; see [Game Engine play](../Architecture/GAME_ENGINE_PLAY.md), decisions 7-12.
 
 ## Graph model
@@ -87,7 +87,9 @@ Validation rules, applied only to the entries being written:
 - Every slot must exist in the property's `value_schema`. `current_value` always
   exists, even on legacy properties without a `value_schema`.
 - `current_value` must match the property `data_type`. When `cardinality` is
-  `many`, it must be a list of such values. Other slots must match their own slot
+  `many`, it must be a list of such values; when the slot also has `fields`, a list of
+  entries ([List properties](../Architecture/LIST_PROPERTIES.md)): each needs its own
+  `id` (one is made when it is missing) and only the fields of the blueprint. Other slots must match their own slot
   `type`:
   - `text`, `image`, `reference`: a string.
   - `integer`: a whole number (booleans are rejected).
@@ -169,6 +171,11 @@ converters or rename-by-mapping, are out of scope.
 - Any signed-in user can create an object and becomes its `owner_id`.
 - Only the owner or an admin can edit or delete an object, or add and remove
   its outgoing links. `can_edit` in the response reports this for the caller.
+- A Game Master (`gm` role) may also change the **values** of any object, in any world:
+  a `PATCH` that holds only `expected_revision` and `values`. With any other field
+  (`alias`, `text`, `node_avatar_url`, `remove_property_ids`, `drop_retired_values`)
+  it returns 403 for someone else's object, even if the field repeats the stored
+  value. `can_change_values` reports this: true for the owner, admins and Game Masters.
 - `ai_generation_allowed` on blueprint definitions is advisory. Every write here
   is a human edit. A future object-creating agent must respect the flag.
 
@@ -211,7 +218,7 @@ They appear as `missing_required` drift.
   "id": "<object uuid>", "ontology_id": 3, "entity_id": "<entity uuid>",
   "entity_name": "Player Knight", "alias": "Sir Percival", "text": "...",
   "node_avatar_url": null, "values": {"<property uuid>": {"current_value": 15}},
-  "calculated": [], "owner_id": 12, "can_edit": true, "revision": 4,
+  "calculated": [], "owner_id": 12, "can_edit": true, "can_change_values": true, "revision": 4,
   "blueprint_revision": 135, "current_blueprint_revision": 136, "blueprint_stale": true,
   "drift": [{"code": "retired_property", "message": "Property was removed from the blueprint",
              "property_id": "<uuid>", "name": "Glory"}],
@@ -266,7 +273,7 @@ the same world. The response is the source object.
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token |
-| 403 | Caller isn't the owner or an admin; or ShreckWorld refused blueprint access |
+| 403 | Caller isn't the owner or an admin (or a Game Master sending only `values`); or ShreckWorld refused blueprint access |
 | 404 | Unknown world, object, target object or link |
 | 409 | Stale `expected_revision`, duplicate link, or link cardinality exceeded |
 | 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |

@@ -86,6 +86,34 @@ def test_written_values_are_validated_by_slot_type_and_cardinality():
                            (WEIGHT, None), (NAME_P, None)}
 
 
+def _wounds():
+    prop = _prop("p-wounds", KNIGHT, "Wounds", "json", cardinality="many")
+    prop["value_schema"]["current_value"]["fields"] = {
+        "damage": {"type": "integer"}, "treatable": {"type": "boolean"}, "description": {"type": "text"}}
+    return prop
+
+
+def test_entries_of_a_list_property_are_checked_by_field_and_get_an_id():
+    value, errors = rules.check_property_value(_wounds(), {"current_value": [
+        {"id": "a", "damage": 5, "treatable": True, "description": None}, {"damage": 2}]})
+    first, second = value["current_value"]
+    assert errors == [] and first == {"id": "a", "damage": 5, "treatable": True, "description": None}
+    assert second["damage"] == 2 and isinstance(second["id"], str) and second["id"] != "a"
+    assert rules.check_property_value(_wounds(), {"current_value": None}) == ({"current_value": None}, [])
+    for entries, message in (
+            ({"damage": 1}, "Expected a list of entries"), ([3], "Entry 1 must be an object"),
+            ([{"id": "a"}, {"id": "a"}], "Entry 2 needs an id of its own"),
+            ([{"id": 7}], "Entry 1 needs an id of its own"), ([{"depth": 1}], "Entry 1: unknown field 'depth'"),
+            ([{"damage": True}], "Entry 1: 'damage' expects a value of type integer"),
+            ([{"description": "x" * 2001}], "Entry 1: 'description' has at most 2000 characters"),
+            ([{}] * 201, "A list holds at most 200 entries")):
+        value, errors = rules.check_property_value(_wounds(), {"current_value": entries})
+        assert value is None and [e["message"] for e in errors] == [message]
+    # A json list without `fields` still holds anything.
+    plain = _prop("p-notes", KNIGHT, "Notes", "json", cardinality="many")
+    assert rules.check_property_value(plain, {"current_value": [1, {"x": 2}]})[1] == []
+
+
 def test_inherited_properties_apply_to_child_entity_types():
     bp = rules.BlueprintView(blueprint_data())
     assert set(bp.entity_properties(WEAPON)) == {WEIGHT}
@@ -235,6 +263,7 @@ class FakeSQL:
 OWNER = SimpleNamespace(id=1, role=UserRole.PLAYER)
 OTHER = SimpleNamespace(id=2, role=UserRole.PLAYER)
 ADMIN = SimpleNamespace(id=3, role=UserRole.ADMIN)
+GAME_MASTER = SimpleNamespace(id=4, role=UserRole.GM)
 
 
 @pytest.fixture
@@ -289,6 +318,29 @@ async def test_create_rejects_unknown_entity_type_and_invalid_values(world):
         await _knight(service, **{SWORD: {"current_value": "fifteen"}})
     assert bad.value.detail["errors"][0]["property_id"] == SWORD
     assert world["store"].nodes == {}
+
+
+@pytest.mark.asyncio
+async def test_a_game_master_changes_the_values_of_any_object_and_nothing_else(world):
+    service = world["service"]
+    obj = await _knight(service)
+    seen = {actor.id: await service.get_object(7, obj.id, actor=actor, token="t")
+            for actor in (OWNER, OTHER, ADMIN, GAME_MASTER)}
+    assert {key: (read.can_edit, read.can_change_values) for key, read in seen.items()} == {
+        1: (True, True), 2: (False, False), 3: (True, True), 4: (False, True)}
+    updated = await service.update_object(7, obj.id, KGObjectUpdate(
+        expected_revision=1, values={GLORY: {"current_value": 5}}), actor=GAME_MASTER, token="t")
+    assert updated.values[GLORY] == {"current_value": 5} and updated.owner_id == 1 and not updated.can_edit
+    for change in ({"alias": "Mordred"}, {"text": "..."}, {"node_avatar_url": None},
+                   {"remove_property_ids": [SWORD]}, {"drop_retired_values": True}):
+        with pytest.raises(KGForbidden, match="only the values"):
+            await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=2, **change),
+                                        actor=GAME_MASTER, token="t")
+    with pytest.raises(KGForbidden):
+        await service.create_link(7, obj.id, KGLinkCreate(relationship_id=RIDES, target_object_id=obj.id),
+                                  actor=GAME_MASTER, token="t")
+    with pytest.raises(KGForbidden):
+        await service.delete_object(7, obj.id, actor=GAME_MASTER)
 
 
 @pytest.mark.asyncio

@@ -102,7 +102,8 @@ class KGObjectRead(BaseModel):
     calculated: list[KGCalculatedValue] = Field(default_factory=list,
                                                 description="Every value slot that has a formula.")
     owner_id: int | None = None
-    can_edit: bool
+    can_edit: bool = Field(description="The caller may change everything: the object's owner or an admin.")
+    can_change_values: bool = Field(description="The caller may change `values`: also any Game Master.")
     revision: int
     blueprint_revision: int = Field(description="Blueprint revision the object was last saved against.")
     current_blueprint_revision: int

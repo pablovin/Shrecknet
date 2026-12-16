@@ -19,10 +19,13 @@ import math
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from typing import Any
+from uuid import uuid4
 
 SCALAR_TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
 SLOT_TYPES = SCALAR_TYPES | {"array", "object", "reference", "enum"}
 CURRENT_VALUE = "current_value"
+MAX_ENTRIES = 200
+MAX_ENTRY_TEXT = 2000
 
 
 class BlueprintView:
@@ -105,11 +108,52 @@ def _type_ok(kind: str | None, value: Any, slot: Mapping[str, Any]) -> bool:
     return False
 
 
+def entry_fields(prop: Mapping[str, Any]) -> dict[str, Mapping[str, Any]] | None:
+    """The fields of a list property's entries (Documentation/Architecture/LIST_PROPERTIES.md), or None."""
+    fields = slot_spec(prop)[CURRENT_VALUE].get("fields")
+    if prop.get("cardinality") != "many" or not isinstance(fields, Mapping) or not fields:
+        return None
+    return {str(name): field for name, field in fields.items() if isinstance(field, Mapping)}
+
+
+def _check_entries(fields: Mapping[str, Mapping[str, Any]], items: Any) -> tuple[list[Any], str | None]:
+    """The list with an id on every entry, and the first thing wrong with it."""
+    if not isinstance(items, list):
+        return [], "Expected a list of entries"
+    if len(items) > MAX_ENTRIES:
+        return [], f"A list holds at most {MAX_ENTRIES} entries"
+    entries: list[Any] = []
+    ids: set[str] = set()
+    for number, item in enumerate(items, start=1):
+        if not isinstance(item, Mapping):
+            return [], f"Entry {number} must be an object"
+        entry = dict(item)
+        entry_id = entry.get("id")
+        if entry_id is None:
+            entry["id"] = entry_id = str(uuid4())
+        if not isinstance(entry_id, str) or not 1 <= len(entry_id) <= 64 or entry_id in ids:
+            return [], f"Entry {number} needs an id of its own"
+        ids.add(entry_id)
+        for name, value in entry.items():
+            if name == "id":
+                continue
+            if name not in fields:
+                return [], f"Entry {number}: unknown field '{name}'"
+            kind = fields[name].get("type")
+            if value is not None and not _type_ok(kind, value, fields[name]):
+                return [], f"Entry {number}: '{name}' expects a value of type {kind}"
+            if isinstance(value, str) and len(value) > MAX_ENTRY_TEXT:
+                return [], f"Entry {number}: '{name}' has at most {MAX_ENTRY_TEXT} characters"
+        entries.append(entry)
+    return entries, None
+
+
 def check_property_value(prop: Mapping[str, Any], value: Any) -> tuple[dict | None, list[dict]]:
     """Validate one stored/written property entry. Returns the normalized entry and errors.
 
     Each error is `{"property_id", "slot", "message"}`.
-    Normalization only fills a missing required, nullable slot with `null`.
+    Normalization only fills a missing required, nullable slot with `null` and gives an id to the
+    entries of a list property that have none.
     """
     pid = str(prop.get("id"))
     if not isinstance(value, Mapping):
@@ -137,7 +181,14 @@ def check_property_value(prop: Mapping[str, Any], value: Any) -> tuple[dict | No
                 errors.append(dict(property_id=pid, slot=slot, message="Slot must not be null"))
             continue
         kind = prop.get("data_type") if slot == CURRENT_VALUE else rule.get("type")
-        if slot == CURRENT_VALUE and prop.get("cardinality") == "many":
+        fields = entry_fields(prop) if slot == CURRENT_VALUE else None
+        if fields is not None:
+            entries, problem = _check_entries(fields, item)
+            if problem:
+                errors.append(dict(property_id=pid, slot=slot, message=problem))
+            else:
+                normalized[slot] = entries
+        elif slot == CURRENT_VALUE and prop.get("cardinality") == "many":
             if not isinstance(item, list) or not all(_type_ok(kind, entry, rule) for entry in item):
                 errors.append(dict(property_id=pid, slot=slot,
                                                message=f"Expected a list of {kind} values"))

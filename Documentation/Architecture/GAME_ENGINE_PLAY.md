@@ -37,7 +37,7 @@ sheet reloads with Sword's check marked; "Rolls for Sir Percival" lists the roll
 - **Effects belong to outcomes.** An outcome may list `effects`, such as
   `{"op": "set", "property": "skill", "slot": "improvement_mark", "value": true}`. The run applies
   the effects of the outcome that matched, and those of the outcomes that matched in the rules it
-  called. `set` is the only operation for now.
+  called. `set` was the only operation in this slice; decision 7 lists today's.
 - **Writes go through the Knowledge Graph** with the caller's token and the object revision the
   run read, so Shrecknet's validation and "owner and administrators edit" rule apply unchanged,
   and a sheet changed during the roll is never overwritten.
@@ -48,8 +48,18 @@ sheet reloads with Sword's check marked; "Rolls for Sir Percival" lists the roll
 - **The sandbox shows the effects without writing them** (`simulated`).
 
 Not in slice 2: increments as stored operations (a rule computes the new value and sets it),
-creating objects, changing links, applying a failed effect again, and GMs writing to sheets they
-can't edit (open question 4).
+creating objects, changing links, and applying a failed effect again.
+
+## What the wounds slice adds (2026-12-16)
+
+A knight takes a blow: the player opens *Take a Blow* on the play sheet, types the damage, and the rule
+subtracts the armour, lowers the hit points and adds the wound to the knight's list. Later a click on that
+wound rolls First Aid for it.
+
+- **Effects on list entries**: `add`, `change` and `remove` next to `set` (decision 7).
+- **Rules that start from a list entry or from no value at all**: `entry_inputs` and `action` in the playable
+  rules (decision 2).
+- **Game Masters roll rules that write**, on every sheet (decision 9).
 
 ## Decisions
 
@@ -79,6 +89,15 @@ A rule can also start from a value of a **linked object** (2026-12-16): when a p
 `linked` input of the primary one, the sheet may start the rule from that object's property. The knight's
 play sheet rolls the damage of a weapon they own this way. The knight is still the primary object, so the
 roll is the knight's, and the same people may make it.
+
+Since the wounds slice (2026-12-16) a rule can also start from:
+
+- **an entry of a list property** (`entry_inputs`): an `entry` input whose list the rule finds by name on the
+  primary object. The sheet starts the rule with that entry chosen: First Aid on one wound;
+- **the sheet itself** (`action`): a rule that chooses no property and no entry, because it finds what it needs by
+  name (*Take a Blow*, *Week of Rest*). The play sheet offers it as a button.
+
+A rule that finds properties by name is offered only on sheets whose type has them (those marked `optional` aside).
 
 Consequences: the Unopposed Roll appears on every characteristic of a knight and of a horse (the
 template accepts any type); the Horse Roll is offered to a knight with a linked horse, for the horse's
@@ -132,9 +151,15 @@ An outcome's `effects` (at most 10) are applied when that outcome matches. Each 
 - `value` is a number or condition expression over the rule's variables (`true`,
   `{"sub": [{"var": "hit_points"}, {"var": "damage"}]}`).
 
+Since 2026-12-16 three more operations write the entries of a [list property](LIST_PROPERTIES.md): `add` (with
+`values`), `change` and `remove` (on the chosen `entry`, or on the entries of a `list` that fit `where`). Any effect
+may have a condition, `when`. The fields are in the [rules page](GAME_ENGINE_RULES.md#outcomes).
+
 The value is computed during the run and recorded as an absolute value, never as "add 1". Applying
 the same effect twice therefore gives the same sheet, which is what makes a retried request safe.
 A rule that wants "minus damage" reads the current value, computes the new one and sets it.
+List effects keep the same promise: each one is recorded with the entry's id and the whole entry before and after, and a
+new entry gets its id during the run. Writing such a record again finds the entry by its id and changes nothing.
 
 A called rule's effects count too: when the Unopposed Roll with a check is called by a bigger
 rule, its matched outcome's effects are applied with the caller's objects. Effects are listed in
@@ -151,8 +176,8 @@ condition for a number slot, 2.5 for an integer slot) fails only that effect, af
 ShreckWorld applies the effects through Shrecknet's
 `PATCH /knowledge-graph/ontologies/{ontology_id}/objects/{object_id}`, one request per object,
 with the caller's own token, `expected_revision` = the revision the run read, and for each
-changed property its stored entry with the effect's slots replaced (the API replaces entries
-wholesale). So:
+changed property its stored entry with the effect's slots replaced and its list entries added, changed or removed
+(the API replaces entries wholesale). So a blow's lost hit points and its wound are one write: both are saved, or neither. And:
 
 - Shrecknet validates the written values against the current blueprint, as for a sheet save;
 - a sheet saved by someone else between the read and the write gives 409: the effect is recorded
@@ -164,18 +189,21 @@ wholesale). So:
 Effects on different objects are separate writes: one can succeed while another conflicts. The
 record says which.
 
-### 9. A rule that writes can only be rolled by someone who may edit what it writes
+### 9. A rule that writes can only be rolled by someone who may change what it writes
 
 The slice 1 rule still holds (owner, Game Master or administrator of the primary object). In
-addition, a rule with effects can only be rolled when the caller may edit (Shrecknet's
-`can_edit`: the owner or an administrator) **every object its effects can write to**, whatever
-the outcome turns out to be. This is checked before rolling (403, nothing logged). A rule that
-may mark the opponent's skill can't be rolled against someone else's knight; a Game Master can
-roll a rule that writes only on sheets they can edit (open question 4).
+addition, a rule with effects can only be rolled when the caller may change the values (Shrecknet's
+`can_change_values`: the owner, a Game Master or an administrator) of **every object its effects can
+write to**, whatever the outcome turns out to be. This is checked before rolling (403, nothing logged). So a
+player can't roll a rule that may mark the opponent's skill against someone else's knight; a Game Master can.
+
+Until 2026-12-16 the check used `can_edit`, and a Game Master could roll such rules only on their own
+sheets. Manuel decided that Game Masters may change values on any sheet, and the Knowledge Graph now allows them
+[exactly that](../API/KNOWLEDGE_GRAPH_API.md#access): `values`, and not the name, the text, the portrait, the links or deleting.
 
 The playable rules response tells the sheet in advance: `writes` lists the input keys whose
 objects the rule can write to, and `can_roll` is false when the primary object is among them and
-the caller may not edit it.
+the caller may not change its values.
 
 ### 10. Rolled once, logged first, written after
 
@@ -233,11 +261,11 @@ GET /api/v1/game-engine/worlds/<world id>/objects/<Sir Percival>/playable-rules
   "rules": [{"definition_id": "<uuid>", "name": "Unopposed Roll", "description": "d20 against a characteristic.",
              "sheet_inputs": [{"key": "characteristic", "label": "Characteristic", "semantic_type": "Characteristic",
                                "property_ids": ["<DEX>", "<STR>"]}],
-             "linked_inputs": [],
+             "linked_inputs": [], "entry_inputs": [], "action": false, "rolls_dice": true,
              "rule_inputs": [{"key": "character", "kind": "object", "label": "Character"},
                              {"key": "characteristic", "kind": "property", "label": "Characteristic",
                               "object": "character", "semantic_type": "Characteristic"}],
-             "warnings": []}]
+             "writes": [], "can_roll": true, "warnings": []}]
 }
 ```
 
@@ -248,7 +276,7 @@ collect (players can't read rule documents through the authoring API). `warnings
 blueprint and call warnings of the rules page (decision 10 there). `writes` (slice 2) lists the
 object and linked input keys whose objects the rule's effects can write to, called rules
 included; `can_roll` (per rule) is the object's `can_roll`, and false when `writes` contains the
-primary input and the caller may not edit the object (decision 9). Rules whose document is not a
+primary input and the caller may not change the object's values (decision 9). Rules whose document is not a
 valid `shreck-rule/1` document are left out. 404 when the object is not in the world's ontology.
 
 An entry of `linked_inputs` names the property input, the `linked` input it belongs to, and the linked
@@ -259,7 +287,20 @@ objects that can fill both:
  "options": [{"object_id": "<Arming Sword>", "property_ids": ["<Weapon Damage>"]}]}
 ```
 
-A rule is listed when it has `sheet_inputs` or `linked_inputs`.
+An entry of `entry_inputs` names the `entry` input, the object's list property and the entries the rule accepts now:
+
+```json
+{"key": "wound", "label": "Wound", "property_id": "<Wounds>", "entry_ids": ["0d5c…"]}
+```
+
+It is listed with an empty `entry_ids` when no entry fits, so a sheet can tell "nothing left to treat" from "this rule
+is not in play".
+
+`action` is true when the rule chooses no property and no entry: the sheet can offer it as a button. `rolls_dice` is
+false for a rule that, with the rules it calls, has no `roll` step: it only applies something, so ShreckOS
+says *Apply* instead of *Roll* and never runs it on one click.
+
+A rule is listed when it has `sheet_inputs`, `linked_inputs` or `entry_inputs`, or is an `action`.
 
 ### Live run
 
@@ -269,7 +310,8 @@ POST /api/v1/game-engine/worlds/<world id>/rules/<definition id>/runs
 ```
 
 `inputs` follows the sandbox (an object id per object and linked input, a property id per
-property input, a number per number input that has no default). The response is the execution
+property input chosen by semantic type, an entry id per entry input, a number per number input that has no
+default, optionally `true` or `false` per boolean input). The response is the execution
 record of the rules page with `mode: "live"` and
 
 ```json
@@ -283,6 +325,17 @@ record of the rules page with `mode: "live"` and
 "effects": [{"outcome": "success", "input": "skill", "object_id": "<Sir Percival>", "object_alias": "Sir Percival",
              "property_id": "<Sword>", "name": "Sword", "slot": "improvement_mark",
              "previous": false, "value": true, "status": "applied", "object_revision": 7}]
+```
+
+An effect on a list entry (2026-12-16) also has `op` and `entry_id`, and `previous` and `value` are the whole entry
+before and after: `previous` is `null` for an `add`, `value` is `null` for a `remove`. An effect with `where` gives one item per
+entry it changes. `set` effects have no `op`.
+
+```json
+{"outcome": "major", "input": "wounds", "object_id": "<Sir Percival>", "object_alias": "Sir Percival",
+ "property_id": "<Wounds>", "name": "Wounds", "slot": "current_value", "op": "add", "entry_id": "0d5c…",
+ "previous": null, "value": {"id": "0d5c…", "kind": "major", "damage": 12, "treatable": true},
+ "status": "applied", "object_revision": 8}
 ```
 
 `outcome` and `input` are prefixed with the call step inside called rules (`"mine.success"`,
@@ -301,7 +354,7 @@ record back with 200.
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token. |
-| 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object the caller may not edit (slice 2); no access to the world. |
+| 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
 | 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
 | 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
@@ -346,7 +399,7 @@ Slice 2:
 Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start the same live runs with
 one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
 opens only when the rule needs more. Decision 12 there adds the rolls of an attacks table, which use
-`linked_inputs`.
+`linked_inputs`, and decisions 13 and 14 lists of entries (`entry_inputs`) and buttons (`action`).
 
 ## Operations
 
@@ -365,6 +418,10 @@ opens only when the rule needs more. Decision 12 there adds the rolls of an atta
   `outcomes[i].effects`) and must be edited; sheet values already written stay; records keep
   their `effects` (older code does not return them).
 
+- The wounds slice (2026-12-16) needs no migration. ShreckWorld reads `can_change_values` from Shrecknet: deploy
+  Shrecknet first, or every rule that writes is refused, because a missing value counts as false. Rollback: rules
+  that use the new inputs or effects fail validation in older code.
+
 ## Later slices
 
 - Next: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
@@ -380,9 +437,9 @@ opens only when the rule needs more. Decision 12 there adds the rolls of an atta
    the primary one. A rule still can't start from its second `object` input (the opponent).
 3. **Several worlds per ontology**: the sheet asks which world's rules to use. Should an object
    instead belong to one world?
-4. **Game Masters and write-back** (slice 2, decision 9): effects are written with the caller's
-   token, so a Game Master can't roll a rule that writes to a player's sheet. Should the
-   Knowledge Graph let a Game Master edit the sheets of their world (or only through rules)?
+4. **Game Masters and write-back**: answered by Manuel (2026-12-16): a Game Master may change the values of any
+   sheet, and nothing else of it (decision 9). The role is not limited to one world, so this holds in every
+   world the Game Master can open (see question 1).
 5. **Effects that were not written** (slice 2, decision 10): a conflict or a failure is shown and
    kept in the record, but there is no "apply again". Is that needed, or does the player mark the
    check by hand?

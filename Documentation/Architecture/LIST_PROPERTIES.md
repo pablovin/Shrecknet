@@ -1,7 +1,7 @@
 # List properties: entries with fields
 
 A **list property** holds a list of small records on one Knowledge Graph object: a knight's wounds,
-each with a kind, its damage and whether First Aid may still be tried. This page is the canonical
+each with a kind, its damage, whether First Aid may still be tried and a description. This page is the canonical
 contract of the blueprint definition, the stored value and its validation.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where the property is defined),
@@ -27,7 +27,8 @@ A property with `data_type: "json"`, `cardinality: "many"` and `fields` in the s
   "value_schema": {"current_value": {"type": "json", "required": true, "nullable": true, "fields": {
     "kind": {"type": "text", "label": "Wound"},
     "damage": {"type": "integer", "label": "DMG"},
-    "treatable": {"type": "boolean", "label": "First Aid possible"}}}}
+    "treatable": {"type": "boolean", "label": "First Aid possible"},
+    "description": {"type": "text", "label": "Description"}}}}
 }
 ```
 
@@ -73,7 +74,11 @@ which is refused until the field is gone from its entries.
   `entry` input) and read its fields.
 - **By hand**: an `entries` block with `"remove": true` lets whoever may change the object's values take
   an entry out.
-- **In the Ledger**, which still shows the list as raw JSON. It has no table editor yet.
+- **In the Ledger**, the owner and administrators edit the list as a table, with a column per field. It is the
+  place to type a text such as a wound's description: rules can't ask for text. A list the table can't show
+  completely (an entry with a field the blueprint no longer has) is edited as raw JSON there.
+
+A rule's `change` keeps the fields it doesn't name, so treating a wound keeps its description.
 
 ## Operations
 

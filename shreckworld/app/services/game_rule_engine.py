@@ -823,6 +823,13 @@ def _object_entries(obj: Mapping[str, Any], property_id: str) -> list[dict[str, 
         if isinstance(stored, list) else []
 
 
+def entry_names(blueprint: Blueprint, prop: Mapping[str, Any], entries: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """`{property id: name}` for the properties that entries aim at by id, so an entry can be shown."""
+    aims = [name for name, field in (entry_fields(prop) or {}).items() if field.get("type") == "property"]
+    ids = {entry[name] for entry in entries for name in aims if isinstance(entry.get(name), str)}
+    return {pid: blueprint.properties[pid].get("name") for pid in sorted(ids) if pid in blueprint.properties}
+
+
 def same_value(left: Any, right: Any) -> bool:
     """Equal values of the same kind (True is not 1 here)."""
     return isinstance(left, bool) == isinstance(right, bool) and left == right
@@ -907,7 +914,8 @@ def input_options(document: Mapping[str, Any], blueprint: Blueprint,
                 if source else []
             if source and not choices:
                 problems.append(f"{source[0]['alias']} has nothing to choose for {item['label']!r}")
-            entries.append({"key": item["key"], "label": item["label"], "source": item["list"], "options": choices})
+            entries.append({"key": item["key"], "label": item["label"], "source": item["list"], "options": choices,
+                            "names": entry_names(blueprint, blueprint.properties[source[1]], choices) if source else {}})
         if item["kind"] != "property":
             continue
         obj = objects.get(item["object"])
@@ -1506,6 +1514,9 @@ class _Runner:
             after = None if effect["op"] == "remove" else {**(before or {"id": self.new_id()}), **values}
             record = {**target, "slot": CURRENT_VALUE, "op": effect["op"], "entry_id": (after or before)["id"],
                       "previous": before, "value": after, "status": "pending"}
+            names = entry_names(self.blueprint, prop, [entry for entry in (before, after) if entry])
+            if names:
+                record["names"] = names
             if problem:
                 record.update(status="failed", message=problem)
             else:
@@ -1597,7 +1608,7 @@ class _Runner:
             prefix: str) -> int | float:
         """Add up a field of the stored entries that match; each one counted is in `values_read`.
 
-        The record's `label` is the entry's first text (the reason of a bonus), when it has one.
+        The record's `label` is the entry's first text (the reason of a bonus), or None.
         """
         key, field, where = step["list"], step["field"], step.get("where") or {}
         if key not in chosen:
@@ -1620,7 +1631,7 @@ class _Runner:
             label = next((entry[name] for name, spec in fields.items() if spec.get("type") == "text" and entry.get(name)), None)
             self.values_read.append({"step": prefix + step["id"], "property_id": found["property_id"],
                                      "name": found["name"], "entry_id": entry["id"], "slot": field,
-                                     "value": entry[field], **({"label": label} if label else {})})
+                                     "value": entry[field], "label": label})
         return total
 
     def throw(self, count: int, sides: int, full_id: str) -> list[int]:

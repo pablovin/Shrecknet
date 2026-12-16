@@ -1911,7 +1911,8 @@ def test_options_and_warnings_of_named_properties_and_entries():
     obj = _hurt(_wound("a", 2), _wound("b", 3, False))
     options = engine.input_options(FIRST_AID, _list_blueprint(), {"knight": obj})
     assert options["inputs"] == [] and options["problems"] == []
-    assert options["entries"] == [{"key": "wound", "label": "Wound", "source": "wounds", "options": [_wound("a", 2)]}]
+    assert options["entries"] == [{"key": "wound", "label": "Wound", "source": "wounds", "options": [_wound("a", 2)],
+                                   "names": {}}]
     assert engine.input_options(FIRST_AID, _list_blueprint(), {"knight": _hurt()})["problems"] == [
         "Sir Percival has nothing to choose for 'Wound'"]
     assert engine.input_options(FIRST_AID, blueprint(), {"knight": obj})["problems"] == [
@@ -2057,7 +2058,7 @@ def test_a_sum_adds_the_entries_aimed_at_the_property_or_its_semantic_type():
     assert record["values_read"][1:] == [
         {"step": "active", "property_id": MODIFIERS, "name": "Active Modifiers", "entry_id": "a", "slot": "amount",
          "value": 5, "label": "Love (Family)"},
-        {"step": "active", "property_id": MODIFIERS, "name": "Active Modifiers", "entry_id": "b", "slot": "amount", "value": -2}]
+        {"step": "active", "property_id": MODIFIERS, "name": "Active Modifiers", "entry_id": "b", "slot": "amount", "value": -2, "label": None}]
     assert record["trace"][1] == {"type": "step", "id": "active", "op": "sum", "value": 3}
     assert _swing(_inspired(_bonus("c", 10, BOLD)), BOLD)["variables"]["target"] == 22
     assert _swing(_inspired())["variables"]["active"] == 0
@@ -2103,6 +2104,8 @@ def test_effects_write_a_propertys_id_and_name_into_an_entry():
                         dice(), numbers={"bonus": 10}, new_id=lambda: next(ids))
     assert [e["value"] for e in record["effects"]] == [
         _bonus("n1", 10, SWORD), _bonus("n2", -5, "Passion", "Tired")]
+    # The record names the property behind an id, so a log can show the entry.
+    assert [e.get("names") for e in record["effects"]] == [{SWORD: "Sword"}, None]
     # An id goes into a property field, a name into a text one, and neither into a number.
     for field, value in (("applies_to", {"name": "passion"}), ("reason", {"property": "passion"}),
                          ("applies_to", 5), ("amount", {"name": "passion"})):

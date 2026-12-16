@@ -210,6 +210,8 @@ class EntryInputOptions(Strict):
     source: str
     # The entries that can be chosen.
     options: list[ListEntry]
+    # The names of the properties that those entries aim at by id.
+    names: dict[str, str | None] = {}
 
 
 class InputOptionsRead(Strict):

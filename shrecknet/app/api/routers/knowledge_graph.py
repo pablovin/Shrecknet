@@ -10,6 +10,8 @@ from app.graph.neo4j import get_neo4j_session
 from app.integrations.shreckworld_blueprints import BlueprintUnavailable
 from app.models import User
 from app.schemas.knowledge_graph import (
+    KGBatchCreate,
+    KGBatchRead,
     KGLinkCreate,
     KGObjectCreate,
     KGObjectPage,
@@ -60,6 +62,22 @@ async def create_object(
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGObjectRead:
     return await _call(service.create_object(ontology_id, payload, actor=user, token=token))
+
+
+@router.post("/objects/batch", response_model=KGBatchRead, status_code=status.HTTP_201_CREATED,
+             responses={200: {"description": "A dry run, or what an earlier request with the same key made"}})
+async def create_batch(
+    ontology_id: int,
+    payload: KGBatchCreate,
+    response: Response,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGBatchRead:
+    result = await _call(service.create_batch(ontology_id, payload, actor=user, token=token))
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return result
 
 
 @router.get("/objects/{object_id}", response_model=KGObjectRead)

@@ -1,4 +1,4 @@
-"""Neo4j persistence for Knowledge Graph objects (`:KGObject` and `[:KG_RELATES]`).
+"""Neo4j persistence for Knowledge Graph objects (`:KGObject`, `[:KG_RELATES]` and the `:KGBatch` marks).
 
 Cypher only; business rules live in `knowledge_graph_service`. The labels are
 deliberately separate from `:EntityInstance` so Elder, retrieval, Architect and
@@ -10,6 +10,7 @@ ones CharacterAgent code reads on `:EntityInstance` (`entity_instance_id`,
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from neo4j import AsyncSession as AsyncNeo4jSession
@@ -34,6 +35,36 @@ class LinkRejected(Exception):
     def __init__(self, reason: str):
         super().__init__(reason)
         self.reason = reason
+
+
+@dataclass(frozen=True)
+class StoredBatch:
+    """The mark a batch leaves: the digest of its request and the ids of its new objects, by `ref`."""
+    digest: str
+    object_ids: dict[str, str]
+
+
+@dataclass(frozen=True)
+class BatchLink:
+    source_id: str
+    target_id: str
+    link: dict[str, Any]
+    single: bool
+
+
+@dataclass(frozen=True)
+class BatchChange:
+    object_id: str
+    expected_revision: int
+    changes: dict[str, Any]
+
+
+def _batch_key(ontology_id: int, key: str) -> str:
+    return f"{ontology_id}:{key}"
+
+
+def _stored_batch(row: Any) -> StoredBatch | None:
+    return StoredBatch(row["digest"], dict(zip(row["refs"], row["object_ids"]))) if row else None
 
 
 def _object(row: Any) -> dict[str, Any]:
@@ -114,22 +145,25 @@ class KnowledgeGraphStore:
     async def update(self, ontology_id: int, object_id: str, expected_revision: int,
                      changes: dict[str, Any]) -> dict[str, Any] | None:
         """Apply `changes` and bump `revision`; None when the object is gone."""
-        async def work(tx):
-            # Take the node's write lock before comparing revisions.
-            locked = await (await tx.run(
-                """MATCH (o:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})
-                SET o._kg_lock = true RETURN o.revision AS revision""",
-                id=object_id, ontology_id=ontology_id)).single()
-            if locked is None:
-                return None
-            if int(locked["revision"] or 0) != expected_revision:
-                raise RevisionConflict()
-            result = await tx.run(
-                f"""MATCH (o:KGObject {{entity_instance_id:$id, ontology_id:$ontology_id}})
-                SET o += $changes, o.revision = o.revision + 1 REMOVE o._kg_lock
-                RETURN {_OBJECT_FIELDS}""", id=object_id, ontology_id=ontology_id, changes=changes)
-            return _object(await result.single())
-        return await self.session.execute_write(work)
+        return await self.session.execute_write(self._update, ontology_id, object_id, expected_revision, changes)
+
+    @staticmethod
+    async def _update(tx, ontology_id: int, object_id: str, expected_revision: int,
+                      changes: dict[str, Any]) -> dict[str, Any] | None:
+        # Take the node's write lock before comparing revisions.
+        locked = await (await tx.run(
+            """MATCH (o:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})
+            SET o._kg_lock = true RETURN o.revision AS revision""",
+            id=object_id, ontology_id=ontology_id)).single()
+        if locked is None:
+            return None
+        if int(locked["revision"] or 0) != expected_revision:
+            raise RevisionConflict()
+        result = await tx.run(
+            f"""MATCH (o:KGObject {{entity_instance_id:$id, ontology_id:$ontology_id}})
+            SET o += $changes, o.revision = o.revision + 1 REMOVE o._kg_lock
+            RETURN {_OBJECT_FIELDS}""", id=object_id, ontology_id=ontology_id, changes=changes)
+        return _object(await result.single())
 
     async def delete(self, ontology_id: int, object_id: str) -> bool:
         async def work(tx):
@@ -142,28 +176,31 @@ class KnowledgeGraphStore:
     async def create_link(self, ontology_id: int, source_id: str, target_id: str, link: dict[str, Any],
                           *, single: bool) -> None:
         """Create `(source)-[:KG_RELATES]->(target)`; raises LinkRejected."""
-        async def work(tx):
-            # Lock the source so concurrent cardinality checks serialize.
-            row = await (await tx.run(
-                """MATCH (s:KGObject {entity_instance_id:$source, ontology_id:$ontology_id})
-                MATCH (t:KGObject {entity_instance_id:$target, ontology_id:$ontology_id})
-                SET s._kg_lock = true
-                RETURN EXISTS { (s)-[:KG_RELATES {relationship_id:$rel}]->(t) } AS duplicate,
-                       COUNT { (s)-[:KG_RELATES {relationship_id:$rel}]->(:KGObject) } AS existing""",
-                source=source_id, target=target_id, ontology_id=ontology_id,
-                rel=link["relationship_id"])).single()
-            if row is None:
-                raise LinkRejected("missing")
-            if row["duplicate"]:
-                raise LinkRejected("duplicate")
-            if single and row["existing"]:
-                raise LinkRejected("cardinality")
-            await tx.run(
-                """MATCH (s:KGObject {entity_instance_id:$source, ontology_id:$ontology_id})
-                MATCH (t:KGObject {entity_instance_id:$target, ontology_id:$ontology_id})
-                CREATE (s)-[r:KG_RELATES]->(t) SET r = $link REMOVE s._kg_lock""",
-                source=source_id, target=target_id, ontology_id=ontology_id, link=link)
-        await self.session.execute_write(work)
+        await self.session.execute_write(self._create_link, ontology_id, source_id, target_id, link, single)
+
+    @staticmethod
+    async def _create_link(tx, ontology_id: int, source_id: str, target_id: str, link: dict[str, Any],
+                           single: bool) -> None:
+        # Lock the source so concurrent cardinality checks serialize.
+        row = await (await tx.run(
+            """MATCH (s:KGObject {entity_instance_id:$source, ontology_id:$ontology_id})
+            MATCH (t:KGObject {entity_instance_id:$target, ontology_id:$ontology_id})
+            SET s._kg_lock = true
+            RETURN EXISTS { (s)-[:KG_RELATES {relationship_id:$rel}]->(t) } AS duplicate,
+                   COUNT { (s)-[:KG_RELATES {relationship_id:$rel}]->(:KGObject) } AS existing""",
+            source=source_id, target=target_id, ontology_id=ontology_id,
+            rel=link["relationship_id"])).single()
+        if row is None:
+            raise LinkRejected("missing")
+        if row["duplicate"]:
+            raise LinkRejected("duplicate")
+        if single and row["existing"]:
+            raise LinkRejected("cardinality")
+        await tx.run(
+            """MATCH (s:KGObject {entity_instance_id:$source, ontology_id:$ontology_id})
+            MATCH (t:KGObject {entity_instance_id:$target, ontology_id:$ontology_id})
+            CREATE (s)-[r:KG_RELATES]->(t) SET r = $link REMOVE s._kg_lock""",
+            source=source_id, target=target_id, ontology_id=ontology_id, link=link)
 
     async def delete_link(self, ontology_id: int, object_id: str, link_id: str) -> bool:
         async def work(tx):
@@ -171,4 +208,41 @@ class KnowledgeGraphStore:
                 """MATCH (:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})-[r:KG_RELATES {id:$link}]->(:KGObject)
                 DELETE r RETURN count(*) AS deleted""", id=object_id, ontology_id=ontology_id, link=link_id)).single()
             return bool(row and row["deleted"])
+        return await self.session.execute_write(work)
+
+    # -- several objects at once -------------------------------------------
+    async def batch(self, ontology_id: int, key: str) -> StoredBatch | None:
+        """What an earlier batch with this key made."""
+        result = await self.session.run(
+            "MATCH (b:KGBatch {key:$key}) RETURN b.digest AS digest, b.refs AS refs, b.object_ids AS object_ids",
+            key=_batch_key(ontology_id, key))
+        return _stored_batch(await result.single())
+
+    async def create_batch(self, ontology_id: int, key: str, batch: StoredBatch, nodes: list[dict[str, Any]],
+                           links: list[BatchLink], change: BatchChange | None, created_at: str) -> StoredBatch | None:
+        """Create the objects, then their links, then write the change: all of it or nothing.
+
+        Returns the stored batch, having written nothing, when another request with this key was
+        faster. Raises LinkRejected, RevisionConflict, or LookupError when the changed object is gone.
+        """
+        async def work(tx):
+            # The unique key makes a second request with it wait here until the first has ended.
+            row = await (await tx.run(
+                """MERGE (b:KGBatch {key:$key})
+                ON CREATE SET b.ontology_id = $ontology_id, b.digest = $digest, b.refs = $refs,
+                              b.object_ids = $object_ids, b.created_at = $created_at, b._new = true
+                WITH b, coalesce(b._new, false) AS new
+                REMOVE b._new
+                RETURN new, b.digest AS digest, b.refs AS refs, b.object_ids AS object_ids""",
+                key=_batch_key(ontology_id, key), ontology_id=ontology_id, digest=batch.digest,
+                refs=list(batch.object_ids), object_ids=list(batch.object_ids.values()), created_at=created_at)).single()
+            if not row["new"]:
+                return _stored_batch(row)
+            await tx.run("UNWIND $nodes AS node CREATE (o:KGObject) SET o = node", nodes=nodes)
+            for link in links:
+                await self._create_link(tx, ontology_id, link.source_id, link.target_id, link.link, link.single)
+            if change is not None and await self._update(
+                    tx, ontology_id, change.object_id, change.expected_revision, change.changes) is None:
+                raise LookupError(change.object_id)
+            return None
         return await self.session.execute_write(work)

@@ -13,8 +13,8 @@ from app.api.deps import get_current_user
 from app.api.routers import knowledge_graph as kg_router
 from app.graph.neo4j import ensure_knowledge_graph_constraints
 from app.integrations.shreckworld_blueprints import BlueprintUnavailable
-from app.models.user import UserRole
-from app.schemas.knowledge_graph import KGLinkCreate, KGObjectCreate, KGObjectUpdate
+from app.models.user import User, UserRole
+from app.schemas.knowledge_graph import KGBatchCreate, KGLinkCreate, KGObjectCreate, KGObjectUpdate
 from app.services import knowledge_graph_rules as rules
 from app.services.knowledge_graph_service import (
     KGConflict,
@@ -180,6 +180,7 @@ class FakeStore:
     def __init__(self):
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
+        self.batches: dict[tuple[int, str], object] = {}
 
     def _out(self, node):
         values = json.loads(node["properties"])
@@ -251,6 +252,27 @@ class FakeStore:
             raise LinkRejected("cardinality")
         self.edges.append({**link, "source": source_id, "target": target_id})
 
+    async def batch(self, ontology_id, key):
+        return self.batches.get((ontology_id, key))
+
+    async def create_batch(self, ontology_id, key, batch, nodes, links, change, _created_at):
+        if (ontology_id, key) in self.batches:
+            return self.batches[(ontology_id, key)]
+        before = copy.deepcopy((self.nodes, self.edges))
+        try:
+            self.batches[(ontology_id, key)] = batch
+            for node in nodes:
+                await self.create(node)
+            for link in links:
+                await self.create_link(ontology_id, link.source_id, link.target_id, link.link, single=link.single)
+            if change and await self.update(ontology_id, change.object_id, change.expected_revision, change.changes) is None:
+                raise LookupError(change.object_id)
+        except Exception:
+            self.nodes, self.edges = before
+            del self.batches[(ontology_id, key)]
+            raise
+        return None
+
     async def delete_link(self, ontology_id, object_id, link_id):
         before = len(self.edges)
         self.edges = [e for e in self.edges if not (e["id"] == link_id and e["source"] == object_id)]
@@ -258,8 +280,10 @@ class FakeStore:
 
 
 class FakeSQL:
-    async def get(self, _model, ontology_id):
-        return object() if ontology_id == 7 else None
+    """Ontology 7 and the users below exist."""
+
+    async def get(self, model, key):
+        return object() if key in ((1, 2, 3, 4) if model is User else (7,)) else None
 
 
 OWNER = SimpleNamespace(id=1, role=UserRole.PLAYER)
@@ -551,3 +575,154 @@ async def test_calculated_values_are_read_through_links_and_never_stored(world):
     assert json.loads(store.nodes[knight.id]["properties"])[SWORD] == {"current_value": 18, "improvement_mark": True}
     weapon = await service.get_object(7, weapon.id, actor=OWNER, token="t")
     assert weapon.values[WEIGHT] == {"current_value": 180} and weapon.revision == 1
+
+
+# -- several objects at once --------------------------------------------------------
+
+def _outfit(key="make-1", **changes):
+    """A knight with a horse and a weapon of their own."""
+    return KGBatchCreate.model_validate({
+        "idempotency_key": key,
+        "objects": [{"ref": "knight", "entity_id": KNIGHT, "alias": " Dame Enid ", "values": {SWORD: {"current_value": 12}}},
+                    {"ref": "horse", "entity_id": HORSE, "alias": "Grey"},
+                    {"ref": "sword", "entity_id": WEAPON, "alias": "Sword", "values": {WEIGHT: {"current_value": 3}}}],
+        "links": [{"relationship_id": RIDES, "source": {"ref": "knight"}, "target": {"ref": "horse"}},
+                  {"relationship_id": OWNS, "source": {"ref": "knight"}, "target": {"ref": "sword"}}], **changes})
+
+
+@pytest.mark.asyncio
+async def test_a_batch_creates_objects_and_links_once_per_key(world):
+    service, store = world["service"], world["store"]
+    made = await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+    assert made.created and [item.ref for item in made.objects] == ["knight", "horse", "sword"]
+    knight = made.objects[0].object
+    assert knight.alias == "Dame Enid" and knight.owner_id == 1 and knight.revision == 1
+    assert {(link.name, link.direction, link.object_alias) for link in knight.links} == {
+        ("rides", "outgoing", "Grey"), ("owns", "outgoing", "Sword")}
+    assert await service.get_object(7, knight.id, actor=OWNER, token="t") == knight      # what a read says
+    again = await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+    assert not again.created and [item.object.id for item in again.objects] == [item.object.id for item in made.objects]
+    assert len(store.nodes) == 3 and len(store.edges) == 2
+    with pytest.raises(KGConflict, match="already used"):
+        await service.create_batch(7, _outfit(objects=[{"ref": "x", "entity_id": HORSE, "alias": "X"}], links=[]),
+                                   actor=OWNER, token="t")
+    # Another user's request with the same key would make their own objects: it is another request.
+    with pytest.raises(KGConflict, match="already used"):
+        await service.create_batch(7, _outfit(), actor=OTHER, token="t")
+    await service.delete_object(7, again.objects[1].object.id, actor=OWNER)
+    left = await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+    assert [item.ref for item in left.objects] == ["knight", "sword"]
+
+
+@pytest.mark.asyncio
+async def test_only_game_masters_and_admins_create_for_another_user(world):
+    service = world["service"]
+    with pytest.raises(KGForbidden, match="for another user"):
+        await service.create_batch(7, _outfit(owner_id=2), actor=OWNER, token="t")
+    with pytest.raises(KGInvalid, match="not a user"):
+        await service.create_batch(7, _outfit(owner_id=99), actor=GAME_MASTER, token="t")
+    assert world["store"].nodes == {}
+    for key, actor in (("a", GAME_MASTER), ("b", ADMIN)):
+        made = await service.create_batch(7, _outfit(key, owner_id=1), actor=actor, token="t")
+        assert {item.object.owner_id for item in made.objects} == {1}
+        assert world["store"].nodes[made.objects[0].object.id]["created_by"] == actor.id
+    assert (await service.create_batch(7, _outfit("c", owner_id=1), actor=OWNER, token="t")).created   # oneself
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_calculates_everything_and_stores_nothing(world):
+    service, data = world["service"], world["blueprint"]
+    next(p for p in data["properties"] if p["id"] == WEIGHT)["value_schema"]["current_value"]["formula"] = {
+        "property": "Sword", "linked": {"relationship": "owns", "direction": "incoming"}}
+    tried = await service.create_batch(7, _outfit(dry_run=True), actor=OWNER, token="t")
+    assert not tried.created and world["store"].nodes == {} and world["store"].batches == {}
+    assert tried.objects[2].object.values[WEIGHT] == {"current_value": 12}          # through the link of this batch
+    made = await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+    assert made.created and made.objects[2].object.values == tried.objects[2].object.values
+
+
+@pytest.mark.asyncio
+async def test_a_batch_links_to_and_changes_a_stored_object_or_does_nothing(world):
+    service, store = world["service"], world["store"]
+    knight = await _knight(service)
+
+    def purchase(key, revision=1, **changes):
+        return KGBatchCreate.model_validate({
+            "idempotency_key": key, "objects": [{"ref": "horse", "entity_id": HORSE, "alias": "Bought"}],
+            "links": [{"relationship_id": RIDES, "source": {"object_id": knight.id}, "target": {"ref": "horse"}}],
+            "change": {"object_id": knight.id, "expected_revision": revision, "values": {GLORY: {"current_value": 7}}},
+            **changes})
+
+    with pytest.raises(KGForbidden):
+        await service.create_batch(7, purchase("k"), actor=OTHER, token="t")
+    with pytest.raises(KGConflict, match="revision"):
+        await service.create_batch(7, purchase("k", revision=5), actor=OWNER, token="t")
+    with pytest.raises(KGInvalid):
+        await service.create_batch(7, purchase("k", change={"object_id": knight.id, "expected_revision": 1, "values": {
+            GLORY: {"current_value": "much"}}}), actor=OWNER, token="t")
+    with pytest.raises(KGNotFound):
+        await service.create_batch(7, purchase("k", change=None, links=[{
+            "relationship_id": RIDES, "source": {"ref": "horse"}, "target": {"object_id": "gone"}}]), actor=OWNER, token="t")
+    assert len(store.nodes) == 1 and store.edges == []
+
+    bought = await service.create_batch(7, purchase("k"), actor=OWNER, token="t")
+    assert bought.changed.revision == 2 and bought.changed.values[GLORY] == {"current_value": 7}
+    assert bought.changed == await service.get_object(7, knight.id, actor=OWNER, token="t")
+    repeated = await service.create_batch(7, purchase("k"), actor=OWNER, token="t")      # its revision is old by now
+    assert not repeated.created and repeated.changed.revision == 2 and repeated.objects[0].object.alias == "Bought"
+    with pytest.raises(KGConflict, match="only one link"):                                # rides is cardinality one
+        await service.create_batch(7, purchase("k2", revision=2), actor=OWNER, token="t")
+    assert len(store.nodes) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_race_in_the_store_undoes_the_batch(world):
+    service, store = world["service"], world["store"]
+    real = store.create_batch
+
+    async def refused(*args):
+        raise LinkRejected("cardinality")
+
+    store.create_batch = refused
+    with pytest.raises(KGConflict, match="only one link"):
+        await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+
+    async def overtaken(*args):
+        store.create_batch = real
+        await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+        return await real(*args)
+
+    store.create_batch = overtaken
+    late = await service.create_batch(7, _outfit(), actor=OWNER, token="t")
+    assert not late.created and len(store.nodes) == 3
+
+
+@pytest.mark.parametrize("changes", [
+    {"objects": []},
+    {"objects": [{"ref": "a", "entity_id": HORSE, "alias": "A"}, {"ref": "a", "entity_id": HORSE, "alias": "B"}]},
+    {"links": [{"relationship_id": RIDES, "source": {"ref": "nobody"}, "target": {"ref": "horse"}}]},
+    {"links": [{"relationship_id": RIDES, "source": {}, "target": {"ref": "horse"}}]},
+    {"change": {"object_id": "x", "expected_revision": 1, "values": {}}},
+])
+def test_batches_with_a_wrong_shape_are_refused(changes):
+    with pytest.raises(ValueError):
+        _outfit(**changes)
+
+
+@pytest.mark.asyncio
+async def test_the_batch_route_tells_new_from_repeated_and_names_the_bad_object(world):
+    app = FastAPI()
+    app.include_router(kg_router.router)
+    app.dependency_overrides[get_current_user] = lambda: OWNER
+    app.dependency_overrides[kg_router.get_knowledge_graph_service] = lambda: world["service"]
+    headers, url = {"Authorization": "Bearer user-token"}, "/knowledge-graph/ontologies/7/objects/batch"
+    body = _outfit().model_dump(mode="json", exclude_none=True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post(url, headers=headers, json={**body, "dry_run": True})).status_code == 200
+        assert (await client.post(url, headers=headers, json=body)).status_code == 201
+        assert (await client.post(url, headers=headers, json=body)).status_code == 200
+        body = {**body, "idempotency_key": "other"}
+        body["objects"][2]["values"] = {WEIGHT: {"current_value": "heavy"}}
+        bad = await client.post(url, headers=headers, json=body)
+        assert bad.status_code == 422 and bad.json()["detail"]["ref"] == "sword"
+        assert (await client.post(url, headers=headers, json={**body, "owner_id": 2})).status_code == 403

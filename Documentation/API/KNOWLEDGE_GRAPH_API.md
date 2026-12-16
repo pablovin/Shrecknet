@@ -107,6 +107,28 @@ Validation rules, applied only to the entries being written:
   out the sheet.
 - The serialized values may be at most 512,000 characters.
 
+### Calculated values
+
+A value slot may have a `formula` in the blueprint. Its value is calculated on every read, from this object
+and the objects linked to it, and is never stored. `values` holds the result, and `calculated` lists every
+slot with a formula:
+
+```json
+"calculated": [
+  {"property_id": "<Damage>", "slot": "current_value", "calculated": true, "typed": null, "problem": null},
+  {"property_id": "<Healing Rate>", "slot": "current_value", "calculated": false, "typed": 3,
+   "problem": "Sir Percival has no value for CON"}]
+```
+
+- `calculated: true`: `values` holds the formula's result.
+- `calculated: false`: the formula has no result, `problem` says why (in English), and `values` holds the
+  typed value, if there is one.
+- `typed` is the stored value in both cases.
+
+An object's `revision` doesn't change when a calculated value does: a weapon's damage follows its owner's
+STR. A client that caches objects should read those with `calculated` entries again after any write.
+Format and rules: [Calculated values](../Architecture/CALCULATED_VALUES.md).
+
 ## Blueprint drift
 
 Rule: **keep the data, report the drift, and never migrate automatically.**
@@ -126,7 +148,7 @@ Rule: **keep the data, report the drift, and never migrate automatically.**
 | `retired_property` | The object stores a value for a deleted property. `name` holds the old name, for example "removed property: Glory". |
 | `detached_property` | The property still exists but no longer applies to this entity type, for example after a `parent_id` change. |
 | `invalid_value` | The stored entry no longer passes validation, for example after a `data_type` change or a removed slot. `slot` names the field. |
-| `missing_required` | A `required` property has no `current_value`. |
+| `missing_required` | A `required` property has no `current_value`. Never reported when a formula calculates it. |
 | `retired_relationship` | An outgoing link uses a deleted blueprint relationship. |
 | `invalid_link` | A link's entity types no longer match its relationship's source and target. |
 
@@ -189,7 +211,7 @@ They appear as `missing_required` drift.
   "id": "<object uuid>", "ontology_id": 3, "entity_id": "<entity uuid>",
   "entity_name": "Player Knight", "alias": "Sir Percival", "text": "...",
   "node_avatar_url": null, "values": {"<property uuid>": {"current_value": 15}},
-  "owner_id": 12, "can_edit": true, "revision": 4,
+  "calculated": [], "owner_id": 12, "can_edit": true, "revision": 4,
   "blueprint_revision": 135, "current_blueprint_revision": 136, "blueprint_stale": true,
   "drift": [{"code": "retired_property", "message": "Property was removed from the blueprint",
              "property_id": "<uuid>", "name": "Glory"}],
@@ -218,6 +240,7 @@ PATCH /knowledge-graph/ontologies/3/objects/<id>
 
 - `values` entries replace the stored entry for that property **wholesale**.
   Send every slot you want to keep. Entries you don't send stay unchanged.
+  A slot that is calculated now is ignored and keeps its typed value.
 - Omitted `alias`, `text` and `node_avatar_url` stay unchanged. Send
   `node_avatar_url: null` to clear the portrait.
 - A property listed in both `values` and `remove_property_ids` returns 422.

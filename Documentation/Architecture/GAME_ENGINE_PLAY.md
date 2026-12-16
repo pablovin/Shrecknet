@@ -75,9 +75,14 @@ read the primary input. The button starts the rule with the object and the prope
 chosen; everything else (other objects, linked objects, numbers, other properties) is collected
 in the roll panel, as in the sandbox.
 
+A rule can also start from a value of a **linked object** (2026-12-16): when a property input reads a
+`linked` input of the primary one, the sheet may start the rule from that object's property. The knight's
+play sheet rolls the damage of a weapon they own this way. The knight is still the primary object, so the
+roll is the knight's, and the same people may make it.
+
 Consequences: the Unopposed Roll appears on every characteristic of a knight and of a horse (the
-template accepts any type); the Horse Roll does not appear on the knight's rows, because it reads
-a property of the linked horse, not of the knight; an opposed roll appears on the character's
+template accepts any type); the Horse Roll is offered to a knight with a linked horse, for the horse's
+characteristics, and the Ledger shows no dice button for it, because its rows are the knight's own properties; an opposed roll appears on the character's
 skills, with the opponent chosen in the panel.
 
 ### 3. The owner, Game Masters and administrators roll; everyone sees the rolls
@@ -228,6 +233,7 @@ GET /api/v1/game-engine/worlds/<world id>/objects/<Sir Percival>/playable-rules
   "rules": [{"definition_id": "<uuid>", "name": "Unopposed Roll", "description": "d20 against a characteristic.",
              "sheet_inputs": [{"key": "characteristic", "label": "Characteristic", "semantic_type": "Characteristic",
                                "property_ids": ["<DEX>", "<STR>"]}],
+             "linked_inputs": [],
              "rule_inputs": [{"key": "character", "kind": "object", "label": "Character"},
                              {"key": "characteristic", "kind": "property", "label": "Characteristic",
                               "object": "character", "semantic_type": "Characteristic"}],
@@ -237,13 +243,23 @@ GET /api/v1/game-engine/worlds/<world id>/objects/<Sir Percival>/playable-rules
 
 `version` is `null` and `rules` empty when the world has no active version. `sheet_inputs` lists,
 per property input of the primary input, the object's properties with that semantic type in
-sheet order. `rule_inputs` are the published document's inputs, so the panel knows what else to
+sheet order. `linked_inputs` lists the same for property inputs of a linked object (below). `rule_inputs` are the published document's inputs, so the panel knows what else to
 collect (players can't read rule documents through the authoring API). `warnings` are the
 blueprint and call warnings of the rules page (decision 10 there). `writes` (slice 2) lists the
 object and linked input keys whose objects the rule's effects can write to, called rules
 included; `can_roll` (per rule) is the object's `can_roll`, and false when `writes` contains the
 primary input and the caller may not edit the object (decision 9). Rules whose document is not a
 valid `shreck-rule/1` document are left out. 404 when the object is not in the world's ontology.
+
+An entry of `linked_inputs` names the property input, the `linked` input it belongs to, and the linked
+objects that can fill both:
+
+```json
+{"key": "damage", "label": "Damage", "semantic_type": "Damage", "linked": "weapon",
+ "options": [{"object_id": "<Arming Sword>", "property_ids": ["<Weapon Damage>"]}]}
+```
+
+A rule is listed when it has `sheet_inputs` or `linked_inputs`.
 
 ### Live run
 
@@ -288,11 +304,11 @@ record back with 200.
 | 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object the caller may not edit (slice 2); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
 | 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
-| 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot. |
+| 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
+| 503 | Shrecknet unavailable. |
 
 A write that fails after the roll is not an HTTP error: the run answers 201 and the effect's
 `status` says what happened.
-| 503 | Shrecknet unavailable. |
 
 ## Frontend (ShreckOS)
 
@@ -329,7 +345,8 @@ Slice 2:
 
 Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start the same live runs with
 one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
-opens only when the rule needs more. Nothing changes in this API.
+opens only when the rule needs more. Decision 12 there adds the rolls of an attacks table, which use
+`linked_inputs`.
 
 ## Operations
 
@@ -359,9 +376,8 @@ opens only when the rule needs more. Nothing changes in this API.
 ## Open questions for review
 
 1. **Who rolls**: owner, GMs and admins. Should a GM be limited to the worlds or tables they run?
-2. **Rules offered by primary input**: a rule whose sheet property is not on its first object
-   input (the Horse Roll from the knight's sheet) is not offered on that sheet. Should rules be
-   able to name the input a sheet starts from?
+2. **Rules offered by primary input**: answered by `linked_inputs` (2026-12-16) for objects linked to
+   the primary one. A rule still can't start from its second `object` input (the opponent).
 3. **Several worlds per ontology**: the sheet asks which world's rules to use. Should an object
    instead belong to one world?
 4. **Game Masters and write-back** (slice 2, decision 9): effects are written with the caller's

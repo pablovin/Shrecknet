@@ -21,6 +21,14 @@ await sdk.knowledge_graph.create(3, entity_id=knight_id, alias="Sir Percival",
     values={sword_id: {"current_value": 15, "improvement_mark": False}})
 ```
 
+A value with a blueprint formula is calculated by the server. `values` holds the result and
+`calculated` says which slots, with the typed value and, when the formula has no result, why:
+
+```python
+for item in knight.calculated:
+    print(item.slot, "formula" if item.calculated else f"typed ({item.problem})")
+```
+
 Only the owner or an admin may edit or delete an object. Stored values are kept when
 the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
 blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

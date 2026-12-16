@@ -122,10 +122,15 @@ class KnowledgeGraphAPI:
                      alias: str | None = None, text: str | None = None, values: ObjectValues | None = None,
                      remove_property_ids: list[str] | None = None,
                      drop_retired_values: bool = False) -> KnowledgeGraphObject:
-        """Edit an object; each `values` entry replaces that property's stored entry wholesale."""
-        payload: dict[str, Any] = {"expected_revision": expected_revision, "values": values or {},
-                                   "remove_property_ids": remove_property_ids or [],
-                                   "drop_retired_values": drop_retired_values}
+        """Edit an object; each `values` entry replaces that property's stored entry wholesale.
+
+        Only what is given is sent: a Game Master may send `values` and nothing else for someone else's object.
+        """
+        payload: dict[str, Any] = {"expected_revision": expected_revision, "values": values or {}}
+        if remove_property_ids:
+            payload["remove_property_ids"] = remove_property_ids
+        if drop_retired_values:
+            payload["drop_retired_values"] = True
         if alias is not None:
             payload["alias"] = alias
         if text is not None:

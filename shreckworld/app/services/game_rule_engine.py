@@ -1023,7 +1023,7 @@ class _Runner:
                 raise RuleRunError(f"{prop['name']} is not a {item['semantic_type']}")
             chosen[key] = prop
             resolved[key] = {"kind": "property", "property_id": pid, "name": prop["name"],
-                             "semantic_type": prop.get("semantic_type")}
+                             "semantic_type": prop.get("semantic_type"), "object": item["object"]}
         return resolved, chosen, variables
 
     def check_effect_slots(self, document: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]],

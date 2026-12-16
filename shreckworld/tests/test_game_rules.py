@@ -91,7 +91,8 @@ def test_run_records_inputs_values_dice_and_trace():
     assert result["inputs"] == {
         "character": {"kind": "object", "object_id": "obj-percival", "alias": "Sir Percival",
                       "entity_id": KNIGHT, "object_revision": 4},
-        "characteristic": {"kind": "property", "property_id": STR, "name": "STR", "semantic_type": "Characteristic"},
+        "characteristic": {"kind": "property", "property_id": STR, "name": "STR", "semantic_type": "Characteristic",
+                           "object": "character"},
     }
     assert result["values_read"] == [{"step": "target", "property_id": STR, "name": "STR",
                                       "slot": "current_value", "value": 12}]

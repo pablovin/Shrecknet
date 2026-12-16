@@ -646,7 +646,7 @@ def test_call_number_bindings_are_expressions():
     (lambda d: d["steps"][0]["inputs"].update(extra="knight"), "steps[0].inputs.extra",
      "The called rule 'Unopposed Roll' has no input 'extra'"),
     (lambda d: d["steps"][0]["inputs"].update(character="modifier"), "steps[0].inputs.character",
-     "Must name an object, linked or property input of this rule (pass numbers as an expression)"),
+     "Must name an object, linked, property or entry input of this rule (pass numbers as an expression)"),
     (lambda d: d["steps"][2].update(expr={"var": "mine.nothing"}), "steps[2].expr.var",
      "The called rule 'Unopposed Roll' has no number or check box input or step 'nothing'"),
     (lambda d: d["steps"][2].update(expr={"var": "mine"}), "steps[2].expr.var",
@@ -655,7 +655,7 @@ def test_call_number_bindings_are_expressions():
      "The called rule 'Unopposed Roll' has no outcome 'victory'"),
     (lambda d: d["outcomes"][0].update(when={"outcome": ["margin", "win"]}), "outcomes[0].when.outcome[0]",
      "Must name a call step declared earlier"),
-    (lambda d: d["steps"][0].update(inputs="knight"), "steps[0].inputs", "Must be an object of at most 10 bindings"),
+    (lambda d: d["steps"][0].update(inputs="knight"), "steps[0].inputs", "Must be an object of at most 20 bindings"),
 ])
 def test_call_validation(change, path, message):
     document = copy.deepcopy(CALLER)
@@ -1311,8 +1311,8 @@ def test_input_options_and_runs_with_linked_objects_and_numbers(world):
     default = client.post(f"{url}/sandbox-runs", headers=headers, json={"inputs": inputs})
     assert default.status_code == 201 and default.json()["variables"]["modifier"] == 0
     for payload, detail in (
-        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id or a number: modifier)"),
-        ({**inputs, "horse": 3}, "Invalid inputs (expected an id or a number: horse)"),
+        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id, a number or true/false: modifier)"),
+        ({**inputs, "horse": 3}, "Invalid inputs (expected an id, a number or true/false: horse)"),
         ({**inputs, "modifier": 25}, "Modifier must be from -20 to 20"),
         ({**inputs, "horse": "obj-gawain"}, "Sir Gawain is not linked to Sir Percival as 'rides'"),
         ({"character": "obj-percival", "characteristic": ids["horse SIZ"]}, "Invalid inputs (missing inputs: horse)"),

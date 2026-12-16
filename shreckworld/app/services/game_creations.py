@@ -200,7 +200,7 @@ def start(session: Session, world: WorldScope, payload: CreationStart, principal
         raise HTTPException(409, f"You have {MAX_OPEN_DRAFTS} open drafts here. Finish or abandon one first.")
     row = GameCreation(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=entity.id,
                        entity_name=entity.name, document=entity.creation, method="", created_by=principal.user_id,
-                       player_id=player)
+                       player_id=player, created_at=now())  # with microseconds, as the list's cursor compares it
     document = _document(row)
     row.method = _method(document, payload.method)
     row.name = _name(document, row.method, {}, {})

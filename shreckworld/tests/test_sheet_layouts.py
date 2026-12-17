@@ -43,6 +43,7 @@ LAYOUT = {
                      "label": "Armour", "join": " + "}]}]}]},
             {"type": "linked", "source": {"relationship": "rides", "where": {"property": "Kind", "in": ["Charger"]}},
              "subtitle": "Kind", "fields": ["Speed"]},
+            {"type": "linked", "source": {"relationship": "owns", "entity": "Item", "exact": True}},
             {"type": "text", "description": True}]},
         {"width": 3, "blocks": [
             {"type": "pairs", "group": "Trait", "total": 20, "roll": "Trait Roll", "opposite_roll": "Opposite Trait Roll"},
@@ -137,6 +138,7 @@ def test_a_follow_up_number_may_come_from_the_linked_object():
     (changed([*BLOCKS, 3, "columns", 2, "roll"], None), "'then' needs 'roll'"),
     (changed([*BLOCKS, 3, "columns", 2, "then", "on", "critical", "extra_dice"], {"property": "Critical Dice"}), "default"),
     (changed([*BLOCKS, 3, "source", "where"], {"property": "Kind"}), "either 'in' or 'not_in'"),
+    (changed([*BLOCKS, 3, "source"], {"relationship": "owns", "exact": True}), "'exact' needs 'entity'"),
     (changed([*BLOCKS, 0], {"type": "reserved", "title": "x" * 121}), "title"),
 ])
 def test_invalid_layouts_are_refused_with_the_place_and_reason(document, message):

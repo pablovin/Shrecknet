@@ -442,10 +442,12 @@ class Total(_Strict):
 
 
 class Check(_Strict):
-    """A requirement the finished object must meet. `message` says what is wrong when it doesn't."""
+    """A requirement the finished object must meet. `message` says what is wrong when it doesn't.
+    With `applies`, only while that is true; otherwise the draft does not list it."""
     key: Key
     label: Label
     when: Expression
+    applies: Expression | None = None
     message: Label | None = None
 
 

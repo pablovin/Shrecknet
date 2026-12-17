@@ -571,6 +571,8 @@ class _Evaluation:
             if value is not None and most is not None and value > most:
                 problems.append({"total": total.key, "message": f"{total.label} adds up to {value}: at most {most}"})
         for check in self.document.checks:
+            if check.applies is not None and self.final(check.applies) is not True:
+                continue
             passed = self.final(check.when) is True
             checks.append({"key": check.key, "label": check.label, "passed": passed})
             if finished and not passed:  # until then the open steps are the problem

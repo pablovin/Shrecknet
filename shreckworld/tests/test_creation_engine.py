@@ -80,6 +80,8 @@ def give(**values):
     ([{"key": "a", "kind": "form", "fields": [{"key": "x", "label": "X", "object": "name"}]}], {},
      "exactly one form field must fill the object's name"),
     ([], {"checks": [{"key": "c", "label": "C", "when": {"var": "none"}}]}, "no step fills the var 'none'"),
+    ([], {"checks": [{"key": "c", "label": "C", "when": {"eq": [1, 1]}, "applies": {"chosen": ["none", "x"]}}]},
+     "unknown step or option: none, x"),
     ([], {"format": "shreck-creation/2"}, "shreck-creation/1"),
 ])
 def test_the_schema_refuses(steps, more, message):
@@ -425,6 +427,15 @@ def test_checks_count_only_when_every_step_is_done():
     hot = evaluate(doc, {"kind": {"option": "cook"}})
     assert hot["problems"] == [] and hot["checks"][0]["passed"]
     assert hot["record"] == {"list": "Notes", "field": "text", "values": {"heat": 3, "by": "hand"}}
+
+
+def test_a_check_counts_only_for_what_it_applies_to():
+    doc = document(CHOICE, checks=[{"key": "hot", "label": "Hot enough", "when": {"gte": [{"property": "Heat"}, 3]},
+                                    "applies": {"chosen": ["kind", "cook"]}}])
+    assert evaluate(doc)["checks"] == []
+    guard = evaluate(doc, {"kind": {"option": "guard"}})
+    assert guard["checks"] == [] and guard["problems"] == []
+    assert evaluate(doc, {"kind": {"option": "cook"}})["checks"] == [{"key": "hot", "label": "Hot enough", "passed": True}]
 
 
 # ------------------------------------------------------------------------------------- answers

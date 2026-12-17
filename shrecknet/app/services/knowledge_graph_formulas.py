@@ -22,7 +22,7 @@ from shreckrules import expressions as ex
 from shreckrules.dice import Dice, parse_dice
 from shreckrules.formulas import FormulaError, NoValue, evaluate_formula, validate_formula
 
-from app.services.knowledge_graph_rules import CURRENT_VALUE, BlueprintView, formula_slots, slot_spec
+from app.services.knowledge_graph_rules import CURRENT_VALUE, BlueprintView, formula_slots, same_name, slot_spec
 
 # Linked objects one calculation may read, all formulas of the object together.
 MAX_LINKED_OBJECTS = 200
@@ -58,10 +58,6 @@ class Result:
 
 class _Cycle(Exception):
     """Formulas that depend on each other were found and marked; start again."""
-
-
-def _same(left: Any, right: Any) -> bool:
-    return isinstance(left, str) and isinstance(right, str) and left.strip().casefold() == right.strip().casefold()
 
 
 def has_formulas(blueprint: BlueprintView, entity_id: str) -> bool:
@@ -221,9 +217,7 @@ class _Calculator:
         entity_id = self.data.objects[object_id]["entity_id"]
         key = (entity_id, name.strip().casefold())
         if key not in self.names:
-            lineage = self.blueprint.lineage(entity_id)
-            found = [p for p in self.blueprint.entity_properties(entity_id).values() if _same(p.get("name"), name)]
-            self.names[key] = min(found, key=lambda p: lineage.index(p["entity_id"]), default=None)
+            self.names[key] = self.blueprint.property_named(entity_id, name)
         return self.names[key]
 
     def property(self, object_id: str, name: str) -> Mapping[str, Any]:
@@ -265,13 +259,13 @@ class _Calculator:
         entity = None
         if source.get("entity"):
             entity = next((eid for eid, item in self.blueprint.entities.items()
-                           if _same(item.get("name"), source["entity"])), None)
+                           if same_name(item.get("name"), source["entity"])), None)
             if entity is None:
                 raise ex.ExpressionError(f"there is no entity type named {source['entity']!r}")
         found = [link for link in self.data.links[object_id]
                  if link["direction"] == source.get("direction", "outgoing")
-                 and _same(self.blueprint.name_of(str(link["relationship_id"])) or link.get("name"),
-                           source["relationship"])
+                 and same_name(self.blueprint.name_of(str(link["relationship_id"])) or link.get("name"),
+                              source["relationship"])
                  and (entity is None or self.blueprint.is_a(str(link.get("object_entity_id")), entity))]
         found.sort(key=lambda link: link.get("created_at") or "")
         ids = list(dict.fromkeys(str(link["object_id"]) for link in found))
@@ -289,6 +283,6 @@ class _Calculator:
         prop = self.find(object_id, where["property"])
         value = self.raw(object_id, prop, CURRENT_VALUE) if prop else None
         wanted = where.get("in")
-        listed = any(_same(str(value), item) for item in (wanted if wanted is not None else where["not_in"]))
+        listed = any(same_name(str(value), item) for item in (wanted if wanted is not None else where["not_in"]))
         listed = listed and value is not None
         return listed if wanted is not None else not listed

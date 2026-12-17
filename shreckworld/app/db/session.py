@@ -93,6 +93,11 @@ def create_schema() -> None:
                 for name in ("sheet_layout", "creation"):
                     if table == "shreckworld_ontology_entities" and name not in columns:
                         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} JSON"))
+                # Until someone says otherwise, what a relationship points at belongs to its source.
+                if table == "shreckworld_ontology_relationships" and "shared" not in columns:
+                    connection.execute(text(
+                        f"ALTER TABLE {table} ADD COLUMN shared BOOLEAN NOT NULL DEFAULT 0"
+                    ))
         if "shreckworld_ontology_runs" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_ontology_runs")}
             for name, definition in {

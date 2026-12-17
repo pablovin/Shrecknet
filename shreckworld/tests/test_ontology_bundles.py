@@ -219,6 +219,24 @@ def test_reimporting_the_same_bundle_changes_nothing(db):
     assert len(again["unchanged"]["properties"]) == 3 and not again["conflicts"]
 
 
+def test_shared_relationships_travel_and_need_version_3(db):
+    g = pendragon(db, 7)
+    assert [r["shared"] for r in g["relationships"]] == [False]
+    owns = g["relationships"][0]["id"]
+    g = studio.update_relationship(db, 7, owns, {"shared": True}, g["revision"], "admin")
+    document = bundles.build_bundle(g, "Pendragon")
+    assert document["format_version"] == 3 and document["relationships"][0]["shared"] is True
+    made = bundles.import_bundle(db, 8, bundles.read_bundle(zipped(document)), 0, "admin")
+    assert [r["shared"] for r in made["graph"]["relationships"]] == [True]
+
+    other = studio.update_relationship(db, 8, made["graph"]["relationships"][0]["id"], {"shared": False},
+                                       made["revision"], "admin")
+    kept = bundles.import_bundle(db, 8, bundles.read_bundle(zipped(document)), other["revision"], "admin")
+    assert kept["conflicts"] == [{"kind": "relationship", "entity": "Player Knight", "name": "owns",
+                                  "reason": "shared_differs", "existing": False, "incoming": True}]
+    assert [r["shared"] for r in kept["graph"]["relationships"]] == [False]
+
+
 def test_a_soft_deleted_type_with_the_same_name_is_replaced(db):
     data = exported(db)
     g = studio.create_entity(db, 8, {"name": "Weapon", "description": "old"}, 0, "admin")

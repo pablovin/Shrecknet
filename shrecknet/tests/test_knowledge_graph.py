@@ -198,6 +198,15 @@ class FakeStore:
         found = {object_id: await self.get(ontology_id, object_id) for object_id in object_ids}
         return {object_id: item for object_id, item in found.items() if item}
 
+    async def named(self, ontology_id, wanted):
+        found = {}
+        for node in sorted(self.nodes.values(), key=lambda n: (n["created_at"], n["entity_instance_id"])):
+            pair = (node["entity_definition_id"], node["normalized_name"])
+            if node["ontology_id"] == ontology_id and pair in set(wanted):
+                found.setdefault(pair, []).append({"id": node["entity_instance_id"], "alias": node["alias"],
+                                                   "owner_id": node["owner_id"]})
+        return found
+
     async def list(self, ontology_id, *, entity_id, search, skip, limit):
         rows = [n for n in self.nodes.values() if n["ontology_id"] == ontology_id
                 and (entity_id is None or n["entity_definition_id"] == entity_id) and search in n["normalized_name"]]
@@ -280,10 +289,10 @@ class FakeStore:
 
 
 class FakeSQL:
-    """Ontology 7 and the users below exist."""
+    """Ontologies 7 and 9 and the users below exist."""
 
     async def get(self, model, key):
-        return object() if key in ((1, 2, 3, 4) if model is User else (7,)) else None
+        return object() if key in ((1, 2, 3, 4) if model is User else (7, 9)) else None
 
 
 OWNER = SimpleNamespace(id=1, role=UserRole.PLAYER)
@@ -298,7 +307,7 @@ def world():
 
     async def loader(ontology_id, token, retired_ids=()):
         state["calls"].append((ontology_id, token, list(retired_ids)))
-        data = copy.deepcopy(state["blueprint"])
+        data = copy.deepcopy(state.get(f"blueprint {ontology_id}") or state["blueprint"])
         data["retired"] = {k: v for k, v in state.get("retired", {}).items() if k in set(retired_ids)}
         return data
 

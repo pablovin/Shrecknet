@@ -80,10 +80,12 @@ def build_bundle(graph: dict, name: str, description: str = "",
         "description": r.get("description") or "", "cardinality": r.get("cardinality", "many"),
         "inverse_name": r.get("inverse_name"),
         "ai_generation_allowed": r.get("ai_generation_allowed", True),
+        **({"shared": True} if r.get("shared") else {}),
     } for r in graph["relationships"] if r["source_id"] in names and r["target_id"] in names),
         key=lambda r: (r["source"].casefold(), r["name"].casefold(), r["target"].casefold()))
-    # Older readers reject unknown fields, so a bundle is written as the lowest version that has its documents.
-    version = max([1, *(number for field, (_, number, _) in DOCUMENTS.items() if any(field in b for b in blueprints))])
+    # Older readers reject unknown fields, so a bundle is written as the lowest version that has its fields.
+    version = max([1, *(number for field, (_, number, _) in DOCUMENTS.items() if any(field in b for b in blueprints)),
+                   *(3 for r in relationships if "shared" in r)])
     return {"format": BUNDLE_FORMAT, "format_version": version,
             "name": name, "description": description or "",
             "exported_at": exported_at or datetime.now(timezone.utc).isoformat(),
@@ -278,11 +280,16 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
                                           "name": match["name"], "reason": "data_type_differs",
                                           "existing": match["data_type"], "incoming": prop.data_type})
     relations = {(names_by_id.get(r["source_id"], "").casefold(), r["name"].casefold(),
-                  names_by_id.get(r["target_id"], "").casefold()) for r in graph["relationships"]}
+                  names_by_id.get(r["target_id"], "").casefold()): bool(r.get("shared"))
+                 for r in graph["relationships"]}
     for relation in bundle.relationships:
         item = {"source": relation.source, "name": relation.name, "target": relation.target}
         key = (relation.source.casefold(), relation.name.casefold(), relation.target.casefold())
         plan["unchanged" if key in relations else "created"]["relationships"].append(item)
+        if relations.get(key, relation.shared) != relation.shared:
+            plan["conflicts"].append({"kind": "relationship", "entity": relation.source, "name": relation.name,
+                                      "reason": "shared_differs", "existing": relations[key],
+                                      "incoming": relation.shared})
     return plan
 
 
@@ -346,7 +353,7 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
                 root_id=owner.id, source_id=rows[relation.source.casefold()].id,
                 target_id=rows[relation.target.casefold()].id, name=relation.name,
                 description=relation.description, cardinality=relation.cardinality,
-                inverse_name=relation.inverse_name,
+                inverse_name=relation.inverse_name, shared=relation.shared,
                 ai_generation_allowed=relation.ai_generation_allowed))
     studio.snapshot(session, owner, author)
     session.commit()

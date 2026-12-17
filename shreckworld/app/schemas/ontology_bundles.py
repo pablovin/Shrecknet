@@ -1,7 +1,8 @@
 """Portable Ontology Studio blueprint bundle contract (format versions 1 to 3).
 
-Version 2 adds `sheet_layout` to a blueprint and version 3 adds `creation`. A bundle is written as the
-lowest version that has its documents, so older servers keep importing what they can read.
+Version 2 adds `sheet_layout` to a blueprint; version 3 adds `creation` to a blueprint and `shared` to a
+relationship. A bundle is written as the lowest version that has its fields, so older servers keep
+importing what they can read.
 
 A bundle is self-contained: parents and relationship ends refer to blueprints in the
 same bundle by name. It carries no world-local ids, revisions, review state or source
@@ -68,6 +69,7 @@ class BundleRelationship(_Strict):
     description: str = ""
     cardinality: Literal["one", "many"] = "many"
     inverse_name: str | None = Field(default=None, max_length=200)
+    shared: bool = False
     ai_generation_allowed: bool = True
 
     _names = field_validator("name", "source", "target")(_clean_name)

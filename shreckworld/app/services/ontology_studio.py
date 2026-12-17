@@ -266,7 +266,8 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             id=relation["id"], root_id=owner.id, source_id=relation["source_id"],
             target_id=relation["target_id"], name=relation["name"],
             description=relation.get("description", ""), cardinality=relation.get("cardinality", "many"),
-            inverse_name=relation.get("inverse_name"), evidence=relation.get("evidence", []),
+            inverse_name=relation.get("inverse_name"), shared=relation.get("shared", False),
+            evidence=relation.get("evidence", []),
             ai_generation_allowed=relation.get("ai_generation_allowed", True),
         ))
     snapshot(db, owner, author)
@@ -348,7 +349,7 @@ def graph(session: Session, ontology_id: int) -> dict:
                         "evidence": p.evidence, "ai_generation_allowed": p.ai_generation_allowed} for p in props],
         "relationships": [{"id": r.id, "source_id": r.source_id, "target_id": r.target_id,
                            "name": r.name, "description": r.description, "cardinality": r.cardinality,
-                           "inverse_name": r.inverse_name, "evidence": r.evidence,
+                           "inverse_name": r.inverse_name, "shared": r.shared, "evidence": r.evidence,
                            "ai_generation_allowed": r.ai_generation_allowed} for r in rels
                           if r.source_id in entity_ids and r.target_id in entity_ids]}
 

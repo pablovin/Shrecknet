@@ -10,6 +10,7 @@ ones CharacterAgent code reads on `:EntityInstance` (`entity_instance_id`,
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -102,6 +103,22 @@ class KnowledgeGraphStore:
             f"""MATCH (o:KGObject {{ontology_id:$ontology_id}}) WHERE o.entity_instance_id IN $ids
             RETURN {_OBJECT_FIELDS}""", ids=object_ids, ontology_id=ontology_id)
         return {row["id"]: _object(row) async for row in result}
+
+    async def named(self, ontology_id: int, wanted: Iterable[tuple[str, str]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+        """The stored objects of these `(entity type id, normalized name)` pairs, the oldest first."""
+        pairs = [{"entity_id": entity_id, "name": name} for entity_id, name in dict.fromkeys(wanted)]
+        result = await self.session.run(
+            """UNWIND $pairs AS pair
+            MATCH (o:KGObject {ontology_id:$ontology_id, normalized_name:pair.name})
+            WHERE o.entity_definition_id = pair.entity_id
+            RETURN pair.entity_id AS entity_id, pair.name AS name, o.entity_instance_id AS id, o.alias AS alias,
+                   o.owner_id AS owner_id ORDER BY o.created_at, o.entity_instance_id""",
+            pairs=pairs, ontology_id=ontology_id)
+        found: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        async for row in result:
+            found.setdefault((row["entity_id"], row["name"]), []).append(
+                {"id": row["id"], "alias": row["alias"], "owner_id": row["owner_id"]})
+        return found
 
     async def list(self, ontology_id: int, *, entity_id: str | None, search: str,
                    skip: int, limit: int) -> tuple[list[dict[str, Any]], int]:

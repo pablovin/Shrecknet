@@ -8,6 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # Value entries: {"<blueprint property id>": {"<value slot>": value}}
 ObjectValues = dict[str, dict[str, Any]]
 
+# One batch, and so one import, creates at most this many at once.
+MAX_BATCH_OBJECTS = 200
+MAX_BATCH_LINKS = 1000
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -149,8 +153,8 @@ class KGBatchCreate(_Strict):
     owner_id: int | None = Field(default=None, description="Owner of the new objects; the caller when omitted. "
                                                            "Only Game Masters and admins may name someone else.")
     dry_run: bool = Field(default=False, description="Check and calculate everything and store nothing.")
-    objects: list[KGBatchObject] = Field(min_length=1, max_length=50)
-    links: list[KGBatchLink] = Field(default_factory=list, max_length=200)
+    objects: list[KGBatchObject] = Field(min_length=1, max_length=MAX_BATCH_OBJECTS)
+    links: list[KGBatchLink] = Field(default_factory=list, max_length=MAX_BATCH_LINKS)
     change: KGBatchChange | None = None
 
     @model_validator(mode="after")

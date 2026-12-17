@@ -6,7 +6,8 @@ every signed-in user may read a world's objects; only the owner or an admin may
 change or delete one, except that a Game Master may change the values of any and may create objects for
 another user. Blueprint drift is reported, never migrated. Values with a formula are calculated on every
 read and never stored (`knowledge_graph_formulas`). A batch creates several objects and their links in one
-transaction, once per idempotency key.
+transaction, once per idempotency key. An object can be exported with what belongs to it and imported into
+another world (`knowledge_graph_transfer`); an import is one batch.
 """
 from __future__ import annotations
 
@@ -25,6 +26,9 @@ from app.integrations.shreckworld_blueprints import fetch_blueprint
 from app.models.ontology import Ontology
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
+    MAX_BATCH_LINKS,
+    MAX_BATCH_OBJECTS,
+    KGBatchChange,
     KGBatchCreate,
     KGBatchObjectRead,
     KGBatchRead,
@@ -37,8 +41,17 @@ from app.schemas.knowledge_graph import (
     KGObjectSummary,
     KGObjectUpdate,
 )
+from app.schemas.knowledge_graph_transfer import (
+    TRANSFER_FORMAT_VERSION,
+    KGImportCreate,
+    KGImportMatch,
+    KGImportObject,
+    KGImportRead,
+    KGTransferFile,
+)
 from app.services import knowledge_graph_formulas as formulas
 from app.services import knowledge_graph_rules as rules
+from app.services import knowledge_graph_transfer as transfer
 from app.services.knowledge_graph_store import (
     BatchChange,
     BatchLink,
@@ -350,12 +363,17 @@ class KnowledgeGraphService:
         """
         await self._require_ontology(ontology_id)
         owner_id = await self._batch_owner(payload.owner_id, actor)
-        digest = self._batch_digest(payload, owner_id)
+        digest = self._digest(payload, owner_id)
         if not payload.dry_run:
             done = await self.store.batch(ontology_id, payload.idempotency_key)
             if done is not None:
-                return await self._repeated_batch(ontology_id, payload, done, digest, actor, token)
-        blueprint = await self._blueprint(ontology_id, token)
+                return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
+        return await self._make_batch(ontology_id, payload, owner_id, digest, await self._blueprint(ontology_id, token),
+                                      actor, token)
+
+    async def _make_batch(self, ontology_id: int, payload: KGBatchCreate, owner_id: int, digest: str,
+                          blueprint: rules.BlueprintView, actor: User, token: str) -> KGBatchRead:
+        """Check, calculate and (unless it is a dry run) store a batch that was not stored before."""
         nodes, new = [], {}
         for item in payload.objects:
             try:
@@ -411,7 +429,7 @@ class KnowledgeGraphService:
             except LookupError as exc:
                 raise KGNotFound("Object not found") from exc
             if faster is not None:
-                return await self._repeated_batch(ontology_id, payload, faster, digest, actor, token)
+                return await self._repeated_batch(ontology_id, payload.change, faster, digest, actor, token)
 
         async def read(obj: dict[str, Any]) -> KGObjectRead:
             return await self._read(obj, data.links[obj["id"]], blueprint, actor, data)
@@ -431,9 +449,9 @@ class KnowledgeGraphService:
         return owner_id
 
     @staticmethod
-    def _batch_digest(payload: KGBatchCreate, owner_id: int) -> str:
+    def _digest(payload: KGBatchCreate | KGImportCreate, owner_id: int) -> str:
         """What a repeated request must have in common with the first one."""
-        content = {**payload.model_dump(mode="json", exclude={"idempotency_key", "dry_run"}), "owner_id": owner_id}
+        content = {**payload.model_dump(mode="json", exclude={"idempotency_key", "dry_run", "preview"}), "owner_id": owner_id}
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     @staticmethod
@@ -461,14 +479,129 @@ class KnowledgeGraphService:
             links[obj["id"]].append({**common, "direction": direction, "object_id": other["id"],
                                      "object_alias": other["alias"], "object_entity_id": other["entity_id"]})
 
-    async def _repeated_batch(self, ontology_id: int, payload: KGBatchCreate, done: StoredBatch, digest: str,
+    async def _repeated_batch(self, ontology_id: int, change: KGBatchChange | None, done: StoredBatch, digest: str,
                               actor: User, token: str) -> KGBatchRead:
         """What the first request with this key made, as it is now; objects deleted since are left out."""
         if done.digest != digest:
             raise KGConflict("This idempotency key was already used for another request")
-        wanted = {**done.object_ids, **({None: payload.change.object_id} if payload.change else {})}
+        wanted = {**done.object_ids, **({None: change.object_id} if change else {})}
         found = await self.store.get_many(ontology_id, list(wanted.values()))
         reads = {key: await self._full_read(ontology_id, found[object_id], actor, token)
                  for key, object_id in wanted.items() if object_id in found}
         return KGBatchRead(created=False, changed=reads.pop(None, None),
                            objects=[KGBatchObjectRead(ref=ref, object=read) for ref, read in reads.items()])
+
+    # -- export and import -------------------------------------------------
+    async def export_object(self, ontology_id: int, object_id: str, *, token: str) -> KGTransferFile:
+        """The object and what belongs to it as a file of names (`knowledge_graph_transfer`)."""
+        await self._require_ontology(ontology_id)
+        root = await self._object(ontology_id, object_id)
+        blueprint = await self._blueprint(ontology_id, token)
+        if root["entity_id"] not in blueprint.entities:
+            raise KGInvalid("The object's entity type was removed from the blueprint")
+        objects, links, followed, waiting = {object_id: root}, {}, set(), [object_id]
+        while waiting:
+            source_id = waiting.pop(0)
+            if source_id in followed or source_id not in objects:
+                continue
+            followed.add(source_id)
+            targets = []
+            for link in await self.store.links(ontology_id, source_id):
+                ends = [(source_id, objects[source_id]["alias"]), (link["object_id"], link["object_alias"])]
+                (start, start_alias), (end, end_alias) = ends if link["direction"] == "outgoing" else ends[::-1]
+                links[link["id"]] = {"relationship_id": link["relationship_id"], "name": link["name"],
+                                     "source_id": start, "source": start_alias, "target_id": end, "target": end_alias}
+                relationship = blueprint.relationships.get(link["relationship_id"])
+                if link["direction"] != "outgoing" or relationship is None:
+                    continue
+                if link["object_entity_id"] not in blueprint.entities:
+                    pass  # listed by `build_file`; nothing is reached through it
+                elif not transfer.is_shared(relationship):
+                    waiting.append(end)
+                elif (blueprint.is_a(link["object_entity_id"], root["entity_id"])
+                      or blueprint.is_a(root["entity_id"], link["object_entity_id"])):
+                    continue  # another character, who is not this one's own
+                targets.append(end)
+            objects.update(await self.store.get_many(ontology_id, [i for i in targets if i not in objects]))
+            if len(objects) > MAX_BATCH_OBJECTS or len(links) > MAX_BATCH_LINKS:
+                raise KGInvalid(f"More than {MAX_BATCH_OBJECTS} objects or {MAX_BATCH_LINKS} links belong to "
+                                f"{root['alias']}: too many for one file")
+        current = {*blueprint.entities, *blueprint.properties, *blueprint.relationships}
+        retired = {*(pid for obj in objects.values() for pid in obj["values"]),
+                   *(link["relationship_id"] for link in links.values())} - current
+        if retired:  # once more, for the names of what was removed
+            blueprint = await self._blueprint(ontology_id, token, sorted(retired))
+        return transfer.build_file(blueprint, object_id, objects, links.values())
+
+    async def import_objects(self, ontology_id: int, payload: KGImportCreate, *, actor: User,
+                             token: str) -> KGImportRead:
+        """Create the objects of a file in one batch. Storing needs the `preview` of a dry run that still holds."""
+        await self._require_ontology(ontology_id)
+        if payload.file.format_version > TRANSFER_FORMAT_VERSION:
+            raise KGInvalid(f"The file's format version {payload.file.format_version} is newer than this server "
+                            f"supports ({TRANSFER_FORMAT_VERSION})")
+        owner_id = await self._batch_owner(payload.owner_id, actor)
+        digest = self._digest(payload, owner_id)
+        if not payload.dry_run:
+            done = await self.store.batch(ontology_id, payload.idempotency_key)
+            if done is not None:
+                return self._import_read(payload, await self._repeated_batch(ontology_id, None, done, digest, actor, token))
+        blueprint = await self._blueprint(ontology_id, token)
+        plan = await self._import_plan(ontology_id, payload, blueprint)
+        decided = {"file": digest, "blueprint": blueprint.revision,
+                   "objects": [item.model_dump(include={"ref", "action", "object_id"}) for item in plan.objects]}
+        preview = hashlib.sha256(json.dumps(decided, sort_keys=True).encode()).hexdigest()
+        if not payload.dry_run and payload.preview != preview:
+            raise KGConflict("The world, the file or the choices are not those of the preview; look at a new one first"
+                             if payload.preview else "Ask for a preview (dry_run) first and send its `preview`")
+        linked = {item.ref: item.object_id for item in plan.objects if item.action == "link"}
+
+        def end(ref: str) -> dict[str, str]:
+            return {"object_id": linked[ref]} if ref in linked else {"ref": ref}
+
+        batch = await self._make_batch(ontology_id, KGBatchCreate.model_validate({
+            "idempotency_key": payload.idempotency_key, "dry_run": payload.dry_run,
+            "objects": [{"ref": item.ref, "entity_id": plan.entity_ids[item.ref], "alias": item.alias, "text": item.text,
+                         "node_avatar_url": item.node_avatar_url, "values": plan.values[item.ref]}
+                        for item in payload.file.objects if item.ref in plan.values],
+            "links": [{"relationship_id": link["relationship_id"], "source": end(link["source"]),
+                       "target": end(link["target"])} for link in plan.links]}),
+            owner_id, digest, blueprint, actor, token)
+        return self._import_read(payload, batch, plan, preview if payload.dry_run else None)
+
+    async def _import_plan(self, ontology_id: int, payload: KGImportCreate,
+                           blueprint: rules.BlueprintView) -> transfer.ImportPlan:
+        """Find what the world already has and let `knowledge_graph_transfer` decide."""
+        file = payload.file
+        types = {item.ref: blueprint.entity_named(item.entity) for item in file.objects}
+        entity_ids = {ref: str(entity["id"]) for ref, entity in types.items() if entity is not None}
+        root = next(item for item in file.objects if item.ref == file.root)
+        if root.ref not in entity_ids:
+            raise KGInvalid(f"This world's blueprint has no type named {root.entity!r}")
+        if unknown := set(payload.use) - (set(entity_ids) - {file.root}):
+            raise KGInvalid(f"`use` can't decide about {sorted(unknown)}: the imported object itself is always new, and "
+                            "the others must be in the file and have a type that this world knows")
+        chosen = await self.store.get_many(ontology_id, [i for i in payload.use.values() if i is not None])
+        for ref, object_id in payload.use.items():
+            if object_id is not None and (object_id not in chosen or not blueprint.is_a(
+                    chosen[object_id]["entity_id"], entity_ids[ref])):
+                raise KGInvalid(f"`use` names no object of the type of {ref!r} in this world")
+        names = {item.ref: (entity_ids[item.ref], _normalized_name(item.alias))
+                 for item in file.objects if item.ref in entity_ids}
+        found = await self.store.named(ontology_id, names.values())
+        matches = {ref: [KGImportMatch(**match) for match in found.get(name, [])] for ref, name in names.items()}
+        return transfer.plan_import(blueprint, file, entity_ids, matches, payload.use)
+
+    @staticmethod
+    def _import_read(payload: KGImportCreate, batch: KGBatchRead, plan: transfer.ImportPlan | None = None,
+                     preview: str | None = None) -> KGImportRead:
+        """The answer to an import; without a plan, or when another request was faster, what was made before."""
+        made = {item.ref: item.object for item in batch.objects}
+        if plan is None or not (batch.created or payload.dry_run):
+            objects = [KGImportObject(ref=item.ref, entity=item.entity, alias=item.alias, action="create",
+                                      object_id=made[item.ref].id) for item in payload.file.objects if item.ref in made]
+            return KGImportRead(created=False, object=made.get(payload.file.root), objects=objects)
+        objects = [item.model_copy(update={"object_id": made[item.ref].id})
+                   if batch.created and item.ref in made else item for item in plan.objects]
+        return KGImportRead(created=batch.created, preview=preview, object=made[payload.file.root], objects=objects,
+                            left_out=plan.left_out)

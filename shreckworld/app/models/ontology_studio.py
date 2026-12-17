@@ -66,6 +66,9 @@ class OntologyRelationship(Base):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     cardinality: Mapped[str] = mapped_column(String(16), default="many", nullable=False)
     inverse_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The target is not the source's own (a manor, not a sword): a copy of the source links to it instead of
+    # copying it, see Documentation/Architecture/KNOWLEDGE_GRAPH_TRANSFER.md.
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     evidence: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     # Admin policy for future instance agents: may an agent create or fill this? Advisory today.
     ai_generation_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

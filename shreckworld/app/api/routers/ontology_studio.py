@@ -82,6 +82,7 @@ class RelationshipCreate(Versioned):
     description: str = ""
     cardinality: str = "many"
     inverse_name: str | None = None
+    shared: bool = False
     ai_generation_allowed: bool = True
 
 class RelationshipPatch(Versioned):
@@ -92,6 +93,7 @@ class RelationshipPatch(Versioned):
     cardinality: str | None = None
     inverse_name: str | None = None
     ai_generation_allowed: bool | None = None
+    shared: bool | None = None
 
 class LearnRequest(Strict):
     idempotency_key: str = Field(min_length=1, max_length=128)

@@ -54,6 +54,53 @@ The initial entity-discovery model target is `openrouter/deepseek/deepseek-v4.1-
 
 The legacy table routes retain historical records. Their creation route returns 410. The current ShreckTables API creates tables using the world, and the Game Engine selects rules on the world itself. See the [world identity contract](SHRECKWORLD_IDENTITY_API.md). No cross-database foreign key is created. Ontology checks run server-side on every scoped request; frontend visibility is not an authorization boundary. Participant links do not grant action authority. Game time/state, embodiments, event execution, delegated Companion authority, and Foundry synchronization are not implemented in Phase 1.
 
+## Creation drafts
+
+Make a new Knowledge Graph object with the guided steps of its entity type. The contract of the steps, the answers and the
+`draft` state is [Character creation](../Architecture/CHARACTER_CREATION.md); this table is the transport.
+
+Base path: `/api/v1/game-engine/worlds/{world_id}/creations`. Every route is open to any signed-in user who can open the world. A draft can be
+opened and changed by who made it, who it is for, Game Masters and administrators (others `403`; a draft of another world `404`).
+
+| Method and path | Request | Response / behavior |
+| --- | --- | --- |
+| `GET /types` | — | The entity types with a creation document: `[{entity_id, entity_name, title, text, methods}]`. |
+| `GET ?status=&limit=25&cursor=` | — | `{items: [CreationSummary], next_cursor}`, newest first; `limit` 1–100. Game Masters and administrators see every draft of the world, others those they made or that are for them, without abandoned ones. `status`: `draft`, `finishing`, `finished`, `abandoned`. |
+| `POST` | `{entity_id, method?, player_id?}` | `201 CreationRead`. `method` defaults to the document's first one. `player_id` is the user who will own the object, by default the caller; someone else needs a Game Master or administrator (`403`). `404` when the type has no document; `409` with 20 open drafts. |
+| `GET /{id}` | — | `CreationRead`. |
+| `PATCH /{id}` | `{expected_revision, method?, answers?}` | `CreationRead`. `answers` is `{step: answer}`: each replaces that step's answer, `null` clears it, and steps that are not named keep theirs. `422` for an answer the step can't take, `403` for an option of a Game Master. Numbers that don't add up are no error but `problems` of the draft. |
+| `POST /{id}/rolls` | `{expected_revision, step}` | `CreationRead`. Rolls the dice of one step on the server. Repeating it rolls again, which is kept and counted. `422` when the step has no dice or is waiting for an earlier one, `409` after 50 rolls. |
+| `POST /{id}/restart` | `{expected_revision, method?}` | `CreationRead`. Clears answers and rolls; the rolls move to `past`. `409` after 50 times. |
+| `POST /{id}/finish` | `{expected_revision, accept_problems?}` | `CreationRead` with `status: "finished"` and `object_id`. Safe to repeat, also without knowing how the first try ended. |
+| `DELETE /{id}?expected_revision={n}` | — | `204`. Gives the draft up (`abandoned`); it is never deleted. |
+
+`CreationSummary` has `id`, `entity_id`, `entity_name`, `name`, `method`, `status`, `revision`, `created_by`, `player_id`, `object_id`, `created_at`,
+`updated_at`, and the counts `rerolls` (rolls beyond the first of a step, started-over drafts included), `rerolls_needed` (those of them
+that an earlier choice had made necessary) and `restarts`.
+
+`CreationRead` adds:
+
+- `document`, the draft's copy of the creation document, and `answers`, as they are stored;
+- `rolls`: `{step: [{dice, by, at, needed}]}`, the last one counting, and `past`: `[{method, rolls, by, at}]`;
+- `abandoned`: how many other drafts of this type were given up for the same player in this world;
+- `game_master`: whether the caller may choose the options of a Game Master and accept problems;
+- `draft`: the state so far ([What it looks like](../Architecture/CHARACTER_CREATION.md#what-it-looks-like));
+- `calculated`: `[{property_id, name, slot, value, problem}]`, the blueprint's formulas for the object so far. It is empty when Shrecknet
+  can't work them out, with the reason in `calculation_problem`, and always for a draft that is not in status `draft`.
+
+Errors of `finish`:
+
+| Status | Meaning |
+| --- | --- |
+| `403` | `accept_problems` from a player. |
+| `409` | Another revision, or the draft was abandoned. |
+| `422` | No name, or something is still wrong: `detail` is `{message, errors: [{message}]}`. Game Masters and administrators can repeat it with `accept_problems: true`. |
+| another `4xx` | Shrecknet refused the objects, with its message. Nothing was created and the draft can be edited again. |
+| `503` | No clear answer from Shrecknet. The draft stays `finishing`: finish it again. |
+
+While a draft is `finishing`, changes, rolls, restarts and giving up answer `409`. A `409` about the revision means that the draft changed
+meanwhile: read it again.
+
 ## Compatibility and operations
 
 New SQL tables are created additively by ShreckWorld's existing `create_schema` startup path. Existing `shreckworlds`, library items, source routes, read-only rule review, and ontology IDs are unchanged. The current ShreckWorld database and media are included in the existing `shreckworlds` backup category; restore should retain registry rows and must not reconcile dangling references by display name. Deploy ShreckWorld API/worker before the ShreckOS UI. Rollback may hide the app/disable new routes but must retain persisted drafts, runs, versions, and tables.

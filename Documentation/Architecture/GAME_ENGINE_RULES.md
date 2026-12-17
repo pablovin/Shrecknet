@@ -144,6 +144,9 @@ The passions slice (2026-12-16) adds what a bonus needs to be given, kept and co
 - **`sum`**: a step that adds up a field of the matching entries ("all bonuses on this skill"). Every
   entry it counts is in the log with its reason.
 
+The creation slice (2026-12-16) adds **texts of a chosen entry**: a knight's own passions are entries of a list, so a
+bonus they inspire takes its reason from the entry that was rolled (`{"entry": "passion", "field": "name"}`).
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -756,9 +759,13 @@ when the outcome matches:
 | `remove` | `entry`, or `list` and optionally `where` | Removes the same entries. |
 
 - `values` has 1 to 20 `field: value` pairs. A value is a number or condition expression, a literal text of at most
-  500 characters, or one of these about a property input that is not `optional`:
-  - `{"property": "<key>"}`, its property's id, only for a field of type `property`;
-  - `{"name": "<key>"}`, its property's name, only for a `text` field.
+  500 characters, or one of these about another input:
+  - `{"property": "<property input key>"}`, its property's id, only for a field of type `property`;
+  - `{"name": "<property input key>"}`, its property's name, only for a `text` field;
+  - `{"entry": "<entry input key>", "field": "<field>"}`, a text of the chosen entry as it was before the run, only for a
+    `text` field. The entry's field must be of type `text` and filled in.
+
+  The first two need a property input that is not `optional`.
 - In a field of type `property`, a literal text is a semantic type (`"applies_to": "Skill"`).
 - An effect's own `where` takes literals only.
 - Any effect may have `when`, a condition: the effect is skipped when it is false.
@@ -1198,6 +1205,7 @@ commas between them. The `where` of a `sum` is shown in words and edited in JSON
 - The passions slice (2026-12-16) adds no table and no column, and existing documents are unchanged. Deploy ShreckWorld before
   ShreckOS. Rolling ShreckWorld back makes rules with a `sum`, a list of semantic types or a property reference fail
   validation, in published versions too; records of their runs stay readable.
+- The same holds for the creation slice (2026-12-16) and rules with an `{"entry": ..., "field": ...}` value.
 
 ## Later slices
 

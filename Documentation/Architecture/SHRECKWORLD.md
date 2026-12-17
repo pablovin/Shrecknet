@@ -97,6 +97,16 @@ its bound ontologies, and only the resolution rules of the world's active
 version (`app/services/world_rules.py`) count in play. Design, format and API:
 [Game Engine rules](GAME_ENGINE_RULES.md).
 
+## Creation drafts
+
+An entity type can carry a creation document: the guided steps that make a new
+object of it. ShreckWorld keeps one draft per object in the making
+(`game_engine_creations`), rolls its dice and works it out from the start on
+every request (`app/services/creation_engine.py`, pure). Finishing sends the
+object with everything that belongs to it to Shrecknet's Knowledge Graph as one
+batch, with the caller's token (`app/services/game_creations.py`). Design, format
+and API: [Character creation](CHARACTER_CREATION.md).
+
 ## Structured indexing pipeline
 
 Indexing attempts (including retries) force fresh source parsing before structural

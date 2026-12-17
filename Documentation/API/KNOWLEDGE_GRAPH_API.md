@@ -64,7 +64,7 @@ Design decisions (open to review):
 
 Startup creates the constraint and indexes idempotently
 (`ensure_knowledge_graph_constraints`): `kg_object_id_unique`,
-`kg_object_scope_idx`, `kg_object_name_idx` and `kg_relates_id_idx`.
+`kg_object_scope_idx`, `kg_object_name_idx`, `kg_relates_id_idx` and `kg_batch_key_unique`.
 
 ### Values
 
@@ -334,8 +334,9 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
   and existing `:EntityInstance` data is untouched.
 - Shrecknet must reach ShreckWorld at `shreckworld_base_url`
   (`SHRECKNET_SHRECKWORLD_BASE_URL`; Compose default `http://shreckworld_api:8120`).
-- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` drops
-  the data, and dropping the four `kg_*` schema items removes the schema.
+- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` and
+  `MATCH (b:KGBatch) DELETE b` drop the data, and dropping the five `kg_*` schema
+  items removes the schema.
 
 Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md),
 [Export and import](../Architecture/KNOWLEDGE_GRAPH_TRANSFER.md),

@@ -48,6 +48,7 @@ Neo4j 5 Community has a single user database, so this graph is isolated by label
 | `revision` | Object revision; starts at 1 and increases by one on every edit. |
 | `blueprint_revision` | `WorldOntology.revision` the object was last saved against. |
 | `created_at`, `updated_at`, `created_by`, `updated_by` | Audit fields. |
+| `let_go_at` | Only on something that was sold or lost: when ([Let-go objects](#let-go-objects)). |
 
 Design decisions (open to review):
 
@@ -178,6 +179,9 @@ converters or rename-by-mapping, are out of scope.
   (`alias`, `text`, `node_avatar_url`, `remove_property_ids`, `drop_retired_values`)
   it returns 403 for someone else's object, even if the field repeats the stored
   value. `can_change_values` reports this: true for the owner, admins and Game Masters.
+- In a [batch](#several-objects-at-once) a Game Master may also give any object something **new** (a link from a stored
+  object to an object of the same batch) and let its things go (`release`). Links between two stored objects stay with the owner
+  and admins. This is what lets them [buy and sell](../Architecture/MARKET.md) for a player's character.
 - `ai_generation_allowed` on blueprint definitions is advisory. Every write here
   is a human edit. A future object-creating agent must respect the flag.
 
@@ -230,16 +234,17 @@ They appear as `missing_required` drift.
   "links": [{"id": "<link uuid>", "relationship_id": "<uuid>", "name": "rides",
              "direction": "outgoing", "object_id": "<horse uuid>", "object_alias": "Bucephalus",
              "object_entity_id": "<Horse entity uuid>", "created_at": "..."}],
-  "created_at": "...", "updated_at": "..."
+  "created_at": "...", "updated_at": "...", "let_go_at": null, "deleted_after": null
 }
 ```
 
+`let_go_at` and `deleted_after` are for [let-go objects](#let-go-objects).
 `links` lists both outgoing and incoming links. A link's `name` is the
 relationship's current blueprint name, or its stored name once the
 relationship is deleted. The list response returns `{items, total,
 blueprint_revision}`; each item carries `id`, `ontology_id`, `entity_id`,
 `alias`, `node_avatar_url`, `owner_id`, `revision`, `blueprint_revision`,
-`drift_count` and `updated_at`.
+`drift_count`, `updated_at` and `let_go_at`.
 
 ### Edit
 
@@ -275,8 +280,8 @@ the same world. The response is the source object.
 
 ### Several objects at once
 
-`POST /objects/batch` creates up to 200 objects and up to 1000 links between them, or to objects that exist, and can
-write the values of one stored object. All of it happens in one transaction or nothing does.
+`POST /objects/batch` creates up to 200 objects and up to 1000 links between them, or to objects that exist, can let up to
+200 things go, and can write the values of one stored object. All of it happens in one transaction or nothing does.
 
 ```json
 POST /knowledge-graph/ontologies/3/objects/batch
@@ -285,6 +290,7 @@ POST /knowledge-graph/ontologies/3/objects/batch
   "objects": [{"ref": "knight", "entity_id": "<Player Knight id>", "alias": "Dame Enid", "values": {}},
               {"ref": "horse", "entity_id": "<Horse id>", "alias": "Grey"}],
   "links": [{"relationship_id": "<rides id>", "source": {"ref": "knight"}, "target": {"ref": "horse"}}],
+  "release": [{"object_id": "<object id>", "link_id": "<link id>"}],
   "change": {"object_id": "<object id>", "expected_revision": 4, "values": {"<Money property id>": {"current_value": 240}}}
 }
 ```
@@ -293,14 +299,37 @@ POST /knowledge-graph/ontologies/3/objects/batch
   Objects, links and values follow the same rules as in the single requests above; a wrong object is named in
   `detail.ref`.
 - `owner_id` is the caller when omitted. Only Game Masters and admins may name another user (403).
-- A link **from** a stored object needs the right to edit it. `change` (optional) needs `can_change_values` and the
-  current revision (409).
+- A link **from** a stored object needs the right to edit it, or a Game Master and a new object at the other end. `change` (optional)
+  needs `can_change_values` and the current revision (409).
+- `release` (optional) removes links, in either direction, and starts the deletion of the things at their other end
+  ([Let-go objects](#let-go-objects)). It needs `can_change_values` on `object_id`; a link that is gone returns 404. A batch needs
+  `objects` or `release`.
 - `idempotency_key` belongs to the world. Repeating a request with its key makes nothing new and returns the objects of
-  the first one that still exist (200). The same key with other content, or from another user, returns 409. The mark is a
-  `:KGBatch` node (`kg_batch_key_unique`).
+  the first one that still exist (200), also when both arrive at the same time. The same key with other content, or from another user,
+  returns 409. The mark is a `:KGBatch` node (`kg_batch_key_unique`). A refusal (4xx) therefore means that no request with this key
+  has done anything.
 - `dry_run: true` checks and calculates everything and stores nothing (200).
 
 The response is `{created, objects: [{ref, object}], changed}`, with 201 when `created` is true.
+
+### Let-go objects
+
+What a character sells or loses leaves the character but stays in the world for a while. `release` in a batch sets the thing's
+`let_go_at`. After `knowledge_graph_let_go_days` (90) it is deleted **if nothing links to it**, in either direction.
+
+- Only `release` starts this. A link removed in the Ledger (`DELETE .../links/{link_id}`) leaves the thing as it is, for good.
+- A new link to or from the thing ends it: somebody has it again. Any link keeps a thing, also one that isn't possession, such as a
+  foal's link to its sire.
+- A thing that something else still links to when it is let go waits. When that link is removed, or that object deleted, the days
+  start again.
+- `deleted_after` says when the thing may be deleted. It is `null` while something links to it, and when the setting is 0.
+- The mark is only set by somebody who may change the thing's values. Someone else's thing also leaves the character, but
+  stays in the world.
+- The API process sweeps when it starts and every 6 hours, at most 500 objects each time. It deletes without `DETACH`, so a link that is being made
+  at the same moment wins.
+
+The setting is in the `knowledge_graph` group of `GET /config/schema` and changed with `PUT /config`: 0 to 3650 days, 0 keeps everything. A lower number also
+counts for what was let go before.
 
 ### Export and import
 
@@ -322,7 +351,7 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token |
-| 403 | Caller isn't the owner or an admin (or a Game Master sending only `values`); or ShreckWorld refused blueprint access |
+| 403 | Caller isn't the owner or an admin (or a Game Master doing what [Access](#access) allows); or ShreckWorld refused blueprint access |
 | 404 | Unknown world, object, target object or link |
 | 409 | Stale `expected_revision`, duplicate link, link cardinality exceeded, an idempotency key used for another request, or an import whose preview is missing or no longer holds |
 | 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |
@@ -334,10 +363,14 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
   and existing `:EntityInstance` data is untouched.
 - Shrecknet must reach ShreckWorld at `shreckworld_base_url`
   (`SHRECKNET_SHRECKWORLD_BASE_URL`; Compose default `http://shreckworld_api:8120`).
-- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` and
+- `release` needs no migration: `let_go_at` is set when it is first used. Rolling back to a version without it stops the sweep and
+  keeps every let-go object, with a mark that nothing reads. Before going forward again, such marks can be removed with
+  `MATCH (o:KGObject) WHERE o.let_go_at IS NOT NULL REMOVE o.let_go_at`: the older version doesn't end them when a thing is linked again, though a
+  linked thing is never deleted.
+- Removing the whole feature: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` and
   `MATCH (b:KGBatch) DELETE b` drop the data, and dropping the five `kg_*` schema
   items removes the schema.
 
-Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md),
+Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md), [The market](../Architecture/MARKET.md),
 [Export and import](../Architecture/KNOWLEDGE_GRAPH_TRANSFER.md),
 [Shrecknet architecture](../Architecture/SHRECKNET_ARCHITECTURE.md).

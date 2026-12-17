@@ -38,6 +38,12 @@
 - `property`: `runtime`
 - `fields`: `celery_task_always_eager`, `celery_expires_architect_seconds`, `celery_expires_novelist_seconds`, `celery_expires_reconciliation_seconds`, `celery_stale_reaper_enabled`, `celery_stale_reaper_interval_seconds`, `celery_stale_reaper_max_task_age_seconds`
 
+### Knowledge Graph
+- `id`: `knowledge_graph`
+- `property`: `runtime`
+- `fields`: `knowledge_graph_let_go_days`
+- Days (0 to 3650, default 90) before a sold or lost Knowledge Graph object is deleted if nothing links to it. 0 keeps them all. A lower number also counts for what was let go before. See `Documentation/API/KNOWLEDGE_GRAPH_API.md`, "Let-go objects".
+
 ### AI Agents
 - `id`: `ai_agents`
 - `property`: `runtime`

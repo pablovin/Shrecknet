@@ -1,13 +1,13 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 5a, and 5b part 1** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import; history, Glory and money). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 5b** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import; history, Glory and money; the market). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
 (formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses),
-[Character creation](CHARACTER_CREATION.md) (how a character is made step by step),
+[Character creation](CHARACTER_CREATION.md) (how a character is made step by step), [The market](MARKET.md) (buying and selling),
 [Export and import](KNOWLEDGE_GRAPH_TRANSFER.md) (a character as a file).
 
 ## What it does
@@ -283,7 +283,7 @@ A field is one labelled value:
 A **source** picks linked objects: `{"relationship": "owns", "direction": "outgoing", "entity":
 "Weapon", "where": {"property": "Horse Type", "in": ["Charger"]}}`. Only `relationship` is required.
 `direction` is `outgoing` (default) or `incoming`. `entity` keeps one entity type and its
-descendants. `where` compares a property's text with `in` or `not_in`, ignoring case. Objects are
+descendants; with `"exact": true` the type alone, so that plain Items can be listed apart from Weapons. `where` compares a property's text with `in` or `not_in`, ignoring case. Objects are
 listed in the order they were linked.
 
 **`units`** has 1 to 4 units from the largest to the smallest, which has `size` 1. `label` has at most 10 characters and stands
@@ -352,6 +352,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   creation document. A draft has its own address, `&creationId=<draft id>` in place of `objectId`. Types without a creation document are made in the Ledger.
 - **Export** on a sheet and **Import a character** on the list use the [transfer endpoints](KNOWLEDGE_GRAPH_TRANSFER.md). The import
   first shows the dry run, with a choice between a copy and the object that is already there.
+- **Market** on a sheet opens the [market](MARKET.md) in place of the sheet. The button is there for those who may change the character's values, where its
+  type or an ancestor has a market.
 - The sheet loads only the linked objects its layout names.
 - **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
   its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
@@ -383,6 +385,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
 - `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
+- `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -392,4 +395,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Buying and selling (a market on the sheet), portrait upload, a print view, and procedures that run from a sheet (a yearly phase, a manor).
+Portrait upload, a print view, and procedures that run from a sheet (a yearly phase, a manor).

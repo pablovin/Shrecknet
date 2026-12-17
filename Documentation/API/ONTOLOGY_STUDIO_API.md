@@ -138,6 +138,13 @@ checked like `sheet_layout` (HTTP 422, `Invalid creation: ...`), and the graph, 
 it. The member-readable blueprint has `has_creation` (boolean) instead of the document. Format and drafts:
 [Character creation](../Architecture/CHARACTER_CREATION.md).
 
+### Market document
+
+An entity type may carry `market`: what its objects can buy, for how much, and what they can sell. It is stored, sent, removed
+and checked like `sheet_layout` (HTTP 422, `Invalid market: ...`), and the graph, revision snapshots and bundles include it. The
+member-readable blueprint has `has_market` (boolean) instead of the document. Format and trades:
+[The market](../Architecture/MARKET.md).
+
 ### Shared relationships
 
 A relationship carries `shared` (boolean, default `false`). `false` means that the target is the source's own, like a
@@ -154,7 +161,7 @@ exported object and whether an import links to an object that exists or makes a 
 ```
 manifest.json                 format, format_version, name, description, exported_at,
                               source_revision, counts, blueprints (file order), relationships
-blueprints/001-item.json      {name, description, aliases, parent, ai_generation_allowed, sheet_layout?, creation?,
+blueprints/001-item.json      {name, description, aliases, parent, ai_generation_allowed, sheet_layout?, creation?, market?,
                                properties: [{name, data_type, description, required, cardinality,
                                              constraints, semantic_type, definition, value_schema,
                                              ai_generation_allowed}]}
@@ -163,8 +170,8 @@ relationships.json            [{name, source, target, description, cardinality, 
 ```
 
 `format` is `shreckworld.ontology-blueprints`. `format_version` is the lowest one that has what the bundle holds: `1`,
-`2` with a `sheet_layout`, `3` with a `creation` or a `shared` relationship (older servers refuse a newer version with a message
-naming it, and keep importing the versions they know). All three can be imported. A
+`2` with a `sheet_layout`, `3` with a `creation` or a `shared` relationship, `4` with a `market` (older servers refuse a newer version with a message
+naming it, and keep importing the versions they know). All four can be imported. A
 blueprint holds one entity type and only its own properties; inherited ones stay
 on the parent's file. Properties are ordered by `definition.sheet.order`, then by
 name. `definition` and `value_schema` are copied verbatim, custom keys included.
@@ -178,18 +185,18 @@ as one JSON document with `blueprints` and `relationships` inline),
 
 - The bundle must be self-contained: every `parent`, `source` and `target`
   names a blueprint in it. Names are unique ignoring case, inheritance is
-  acyclic, and every property, `sheet_layout` and `creation` passes the same check as a
+  acyclic, and every property, `sheet_layout`, `creation` and `market` passes the same check as a
   manual create. Anything else is HTTP 422 with
   `Invalid blueprint bundle: <reason>`. A newer `format_version`, a file over
   5 MB and an unsafe or missing archive path are also 422.
 - Matching is by name, ignoring case: entity types by name, properties by name
   within their type, relationships by source, name and target.
 - **Existing definitions are never changed.** Missing entity types, properties,
-  sheet layouts, creation documents and relationships are created: a type that exists without a layout (or creation document) gets the
+  sheet layouts, creation documents, markets and relationships are created: a type that exists without a layout (or creation document, or market) gets the
   bundle's, and one that has a layout keeps it. Matches are listed under `unchanged`. When a
   match differs in a way that matters, it is also listed under `conflicts` with
-  `reason` `parent_differs`, `data_type_differs`, `layout_differs`, `creation_differs` or `shared_differs`, plus the `existing` and
-  `incoming` values (both `null` for a layout or a creation document). Conflicts don't block the import.
+  `reason` `parent_differs`, `data_type_differs`, `layout_differs`, `creation_differs`, `market_differs` or `shared_differs`, plus the `existing` and
+  `incoming` values (both `null` for a layout, a creation document or a market). Conflicts don't block the import.
 - If a soft-deleted entity type has the same exact name, its row is reused with
   the imported fields, and its old properties are removed.
 - The import is one revision. A bundle that adds nothing creates no revision.
@@ -204,8 +211,8 @@ Response:
   "base_revision": 0, "revision": 1,
   "created": {"entities": ["Item"], "properties": [{"entity": "Item", "name": "Value"}],
               "relationships": [{"source": "Player Knight", "name": "owns", "target": "Item"}],
-              "layouts": ["Player Knight"], "creations": []},
-  "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []},
+              "layouts": ["Player Knight"], "creations": [], "markets": []},
+  "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": []},
   "conflicts": [],
   "graph": {"revision": 1, "entities": [], "properties": [], "relationships": []}
 }
@@ -456,7 +463,7 @@ API/workers to ensure model targets are present. New SQL tables are additive,
 imported in `app.models`, and created by existing ShreckWorld schema setup.
 `create_schema()` adds `ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1` to the
 entity, property and relationship tables of an existing database, and the nullable
-`sheet_layout` and `creation` to the entity table, and `shared BOOLEAN NOT NULL DEFAULT 0` to the relationship table; no manual migration is needed. To roll back, run the
+`sheet_layout`, `creation` and `market` to the entity table, and `shared BOOLEAN NOT NULL DEFAULT 0` to the relationship table; no manual migration is needed. To roll back, run the
 previous image: it ignores the columns.
 Backups should retain the existing ShreckWorld SQLite data. Legacy
 Shrecknet/Core models and graph instances remain unchanged.

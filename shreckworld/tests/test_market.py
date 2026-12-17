@@ -303,7 +303,8 @@ def trades():
 def test_anyone_sees_the_market_of_the_nearest_ancestor(world, ids):
     call, graph = world
     market = call("GET")
-    assert (market["title"], market["money"], market["can_trade"], market["problems"]) == ("Scrapyard", 300, True, [])
+    assert (market["title"], market["money"], market["can_trade"]) == ("Scrapyard", 300, True)
+    assert market["problems"] == ["Dog has no property Worth in this world"]
     assert [unit["size"] for unit in market["units"]] == [10, 1] and market["resale_percent"] == 50
     assert [good["key"] for group in market["groups"] for good in group["goods"]] == ["cart", "wagon", "dog"]
     # Tom is only liked, so he is not for sale.

@@ -47,6 +47,17 @@ made = await sdk.knowledge_graph.create_batch(3, idempotency_key="outfit-1",
     links=[{"relationship_id": rides_id, "source": {"ref": "knight"}, "target": {"ref": "horse"}}])
 ```
 
+Let something go that was sold or lost. The link is removed and the thing stays with `let_go_at`; it is deleted at
+`deleted_after` unless something links to it before. `change` can pay for it in the same transaction:
+
+```python
+link = next(link for link in knight.links if link.object_alias == "Grey")
+await sdk.knowledge_graph.create_batch(3, idempotency_key="sale-1", objects=[],
+    release=[{"object_id": knight.id, "link_id": link.id}],
+    change={"object_id": knight.id, "expected_revision": knight.revision,
+            "values": {money_id: {"current_value": 2400}}})
+```
+
 Take a character with everything that belongs to it to another world. An import always starts with a preview:
 
 ```python
@@ -59,6 +70,7 @@ made = await sdk.knowledge_graph.import_file(7, file, idempotency_key="enid-1", 
 ```
 
 Only the owner or an admin may edit or delete an object (`can_edit`). A Game Master may also
-update the `values` of any object, and nothing else of it (`can_change_values`). Stored values are kept when
+update the `values` of any object (`can_change_values`) and, in a batch, link it to the new objects and let go
+what it has. Stored values are kept when
 the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
 blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

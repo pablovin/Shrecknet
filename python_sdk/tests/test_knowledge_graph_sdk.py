@@ -62,3 +62,20 @@ async def test_batch_export_and_import_requests():
         ("POST", "/import", {**body, "dry_run": True}),
         ("POST", "/import", {**body, "preview": "abc"}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_release_is_sent_only_when_given_and_the_marks_are_read():
+    sent = []
+
+    async def request(_method, _path, **kwargs):
+        sent.append(kwargs.get("json"))
+        return {**OBJECT, "let_go_at": "2026-12-17T10:00:00Z", "deleted_after": "2027-03-17T10:00:00Z"} if len(sent) == 2 \
+            else {"created": True, "objects": []}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    release = [{"object_id": "knight", "link_id": "l1"}]
+    await api.create_batch(3, idempotency_key="a", objects=[], release=release)
+    horse = await api.get(3, "horse")
+    assert sent[0] == {"idempotency_key": "a", "objects": [], "links": [], "dry_run": False, "release": release}
+    assert (horse.let_go_at, horse.deleted_after) == ("2026-12-17T10:00:00Z", "2027-03-17T10:00:00Z")

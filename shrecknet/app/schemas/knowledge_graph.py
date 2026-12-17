@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Value entries: {"<blueprint property id>": {"<value slot>": value}}
 ObjectValues = dict[str, dict[str, Any]]
+
+# One batch, and so one import, creates at most this many at once.
+MAX_BATCH_OBJECTS = 200
+MAX_BATCH_LINKS = 1000
 
 
 class _Strict(BaseModel):
@@ -112,3 +116,65 @@ class KGObjectRead(BaseModel):
     links: list[KGLinkRead]
     created_at: str | None = None
     updated_at: str | None = None
+
+
+class KGBatchObject(KGObjectCreate):
+    ref: str = Field(min_length=1, max_length=64, description="The caller's name for this new object, used by `links`.")
+
+
+class KGBatchEnd(_Strict):
+    """One end of a link: an object of this batch (`ref`) or one that exists (`object_id`)."""
+    ref: str | None = Field(default=None, min_length=1, max_length=64)
+    object_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _one_end(self):
+        if (self.ref is None) == (self.object_id is None):
+            raise ValueError("give either 'ref' or 'object_id'")
+        return self
+
+
+class KGBatchLink(_Strict):
+    relationship_id: str = Field(min_length=1, max_length=64, description="Blueprint relationship id (UUID).")
+    source: KGBatchEnd
+    target: KGBatchEnd
+
+
+class KGBatchChange(_Strict):
+    """Values written to one object that exists, together with the new ones."""
+    object_id: str = Field(min_length=1, max_length=64)
+    expected_revision: int = Field(ge=0)
+    values: ObjectValues = Field(min_length=1)
+
+
+class KGBatchCreate(_Strict):
+    idempotency_key: str = Field(min_length=1, max_length=128,
+                                 description="Repeating a request with its key returns what it made the first time.")
+    owner_id: int | None = Field(default=None, description="Owner of the new objects; the caller when omitted. "
+                                                           "Only Game Masters and admins may name someone else.")
+    dry_run: bool = Field(default=False, description="Check and calculate everything and store nothing.")
+    objects: list[KGBatchObject] = Field(min_length=1, max_length=MAX_BATCH_OBJECTS)
+    links: list[KGBatchLink] = Field(default_factory=list, max_length=MAX_BATCH_LINKS)
+    change: KGBatchChange | None = None
+
+    @model_validator(mode="after")
+    def _known_refs(self):
+        refs = [item.ref for item in self.objects]
+        if len(set(refs)) != len(refs):
+            raise ValueError("every object needs a 'ref' of its own")
+        for link in self.links:
+            for end in (link.source, link.target):
+                if end.ref is not None and end.ref not in refs:
+                    raise ValueError(f"no object of this batch has the ref {end.ref!r}")
+        return self
+
+
+class KGBatchObjectRead(BaseModel):
+    ref: str
+    object: KGObjectRead
+
+
+class KGBatchRead(BaseModel):
+    created: bool = Field(description="False for a dry run and for a repeated request, whose objects already exist.")
+    objects: list[KGBatchObjectRead]
+    changed: KGObjectRead | None = Field(default=None, description="The object of `change`, as it is now.")

@@ -1,12 +1,14 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 4** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 5a** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
-(formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses).
+(formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses),
+[Character creation](CHARACTER_CREATION.md) (how a character is made step by step),
+[Export and import](KNOWLEDGE_GRAPH_TRANSFER.md) (a character as a file).
 
 ## What it does
 
@@ -202,6 +204,15 @@ with the numbers given. A passion list offers *Inspiration* after a success and 
 - A follow-up with dice and nothing left to choose rolls on that click, with its check boxes as they are by default.
   To tick one, start the rule from its button.
 
+An `entries` block takes the same `then`. It belongs to every column with a `roll`, and the second rule starts from the
+same **entry**. So passions that are entries of a list (*Own Passions*) offer what the passions of the blueprint offer:
+
+```json
+{"type": "entries", "title": "Own Passions", "property": "Own Passions", "columns": [
+  {"label": "Passion", "field": "name", "roll": "Own Passion Roll"}, {"label": "Value", "field": "value"}],
+ "then": {"success": {"roll": "Own Inspiration", "numbers": {"bonus": 5}}, "failure": {"roll": "Own Passion Crisis"}}}
+```
+
 **Bonuses** are entries of a [list property](LIST_PROPERTIES.md#entries-about-a-property) (*Active Modifiers*), drawn by an `entries`
 block that shows the name of what each one is on. `"remove": true` is how a bonus ends. The sheet's
 values stay the stored ones; the result card lists the bonuses that the roll counted ("+5 Love (Family) · −3 Fog").
@@ -270,7 +281,7 @@ offers next (decision 15).
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `then`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side), `then` (both sides) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
-| `entries` | One row per entry of a list property, oldest first (decision 13) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`; `remove` (default `false`), `empty` (the text of an empty list) |
+| `entries` | One row per entry of a list property, oldest first (decision 13) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`; `remove` (default `false`), `empty` (the text of an empty list), `then` (needs a column with a `roll`, decision 15) |
 | `actions` | A button per rule of the whole sheet (decision 14) | `buttons` (1 to 12): `roll`, `label` (default: the rule's name), `then`: `{outcome key: {"roll", "numbers"}}` |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
@@ -313,7 +324,11 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 - World hub card **Character Sheets**, for every member: the `sheets` window at
   `/home/worlds/sheets/sheets?worldId=<ontology id>&objectId=<object id>`. It lists the objects
-  whose entity type has a layout. Characters are created in the Ledger.
+  whose entity type has a layout.
+- **New characters** are made on the same window with the [creation wizard](CHARACTER_CREATION.md#the-wizard-in-shreckos), where the entity type has a
+  creation document. A draft has its own address, `&creationId=<draft id>` in place of `objectId`. Types without a creation document are made in the Ledger.
+- **Export** on a sheet and **Import a character** on the list use the [transfer endpoints](KNOWLEDGE_GRAPH_TRANSFER.md). The import
+  first shows the dry run, with a choice between a copy and the object that is already there.
 - The sheet loads only the linked objects its layout names.
 - **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
   its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
@@ -343,7 +358,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   [operations notes](CALCULATED_VALUES.md#operations).
 - The blocks `entries` and `actions` (slice 4a) follow the same rule, except that an older ShreckOS lists them as
   layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
-- `then` on `stats`, `list` and `pairs` (slice 4b) follows the same rule.
+- `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -353,5 +368,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Guided character creation with portrait upload,
-and procedures that run from a sheet (a yearly phase, a manor).
+Portrait upload, a history sorted by year, and procedures that run from a sheet (a yearly phase, a manor).

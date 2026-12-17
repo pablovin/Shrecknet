@@ -242,6 +242,7 @@ class EntryColumn(_Strict):
 class EntriesBlock(_Block):
     """One row per entry of a list property (wounds), in the order they were added.
 
+    `then` offers another rule for the same entry after the outcomes it lists of a column's rule.
     `remove` lets whoever may change the values take an entry out by hand; `empty` is the text
     of an empty list."""
     type: Literal["entries"]
@@ -249,6 +250,13 @@ class EntriesBlock(_Block):
     columns: list[EntryColumn] = Field(min_length=1, max_length=8)
     remove: bool = False
     empty: Label | None = None
+    then: NextRules | None = None
+
+    @model_validator(mode="after")
+    def _then(self):
+        if self.then and not any(column.roll for column in self.columns):
+            raise ValueError("'then' needs a column with 'roll'")
+        return self
 
 
 class LinkedBlock(_Block):

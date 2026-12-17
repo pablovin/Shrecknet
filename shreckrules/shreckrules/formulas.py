@@ -61,40 +61,13 @@ def validate_formula(formula: Any) -> None:
         _fail("", "must be plain JSON")
     if size > MAX_FORMULA_CHARS:
         _fail("", f"is larger than {MAX_FORMULA_CHARS} characters")
-    _check("", formula, 1)
+    ex.check(formula, _check_operand, _fail, pairs=("default",))
 
 
-def _check(path: str, expr: Any, depth: int) -> None:
-    if depth > ex.MAX_EXPRESSION_DEPTH:
-        _fail(path, f"expressions nest at most {ex.MAX_EXPRESSION_DEPTH} levels")
-    if isinstance(expr, bool) or ex.is_number(expr):
-        return
-    if is_operand(expr):
-        _check_operand(path, expr)
-        return
-    if not isinstance(expr, Mapping) or len(expr) != 1:
-        _fail(path, 'expected a number, true/false, {"property": ...} or a one-key operator object')
-    (op, args), = expr.items()
-    where = f"{path}.{op}" if path else str(op)
-    if op not in ex.OPERATORS and op != "default":
-        _fail(path, f"unknown operator {op!r}")
-    if op in ex.NUMERIC_UNARY or op == "not":
-        _check(where, args, depth + 1)
-        return
-    if op in ex.NUMERIC_BINARY | ex.EQUALITY | ex.ORDERING | {"dice", "default"}:
-        low, high = 2, 2
-    elif op == "if":
-        low, high = 3, 3
-    else:
-        low, high = (1 if op in ex.LOGIC_VARIADIC else 2), ex.MAX_OPERANDS
-    if not isinstance(args, list) or not low <= len(args) <= high:
-        _fail(where, f"takes a list of {low} expressions" if low == high
-              else f"takes a list of {low} to {high} expressions")
-    for i, arg in enumerate(args):
-        _check(f"{where}[{i}]", arg, depth + 1)
-
-
-def _check_operand(path: str, expr: Mapping[str, Any]) -> None:
+def _check_operand(path: str, expr: Any) -> bool:
+    """Check a property operand; False when the expression is something else."""
+    if not is_operand(expr):
+        return False
     for key in sorted(set(expr) - _OPERAND_KEYS):
         _fail(path, f"unknown field {key!r}")
     if ("property" in expr) == ("property_named_by" in expr):
@@ -106,7 +79,7 @@ def _check_operand(path: str, expr: Mapping[str, Any]) -> None:
     if "linked" not in expr:
         if "take" in expr:
             _fail(f"{path}.take".lstrip("."), "needs 'linked'")
-        return
+        return True
     if expr.get("take", "only") not in TAKES:
         _fail(f"{path}.take".lstrip("."), "must be one of " + ", ".join(TAKES))
     source, where = expr["linked"], f"{path}.linked".lstrip(".")
@@ -121,7 +94,7 @@ def _check_operand(path: str, expr: Mapping[str, Any]) -> None:
         _name(f"{where}.entity", source["entity"])
     test = source.get("where")
     if test is None:
-        return
+        return True
     if not isinstance(test, Mapping) or set(test) - {"property", "in", "not_in"}:
         _fail(f"{where}.where", "takes 'property' and either 'in' or 'not_in'")
     _name(f"{where}.where.property", test.get("property"))
@@ -129,6 +102,7 @@ def _check_operand(path: str, expr: Mapping[str, Any]) -> None:
     if len(lists) != 1 or not isinstance(lists[0], list) or not 1 <= len(lists[0]) <= 50 \
             or not all(isinstance(item, str) for item in lists[0]):
         _fail(f"{where}.where", "give either 'in' or 'not_in': a list of 1 to 50 texts")
+    return True
 
 
 def operands(formula: Any) -> Iterator[Mapping[str, Any]]:
@@ -147,10 +121,13 @@ class NoValue(ex.ExpressionError):
 
 def evaluate_formula(formula: Any, operand: Callable[[Mapping[str, Any]], Any]) -> Any:
     """The formula's value. `operand` returns a property's value, or raises NoValue when it has
-    none and ExpressionError when it can't be used; both messages are safe to show."""
+    none and ExpressionError when it can't be used; both messages are safe to show.
+
+    Other documents with operands of their own (the creation of an object) evaluate with it too.
+    """
 
     def resolve(expr: Mapping[str, Any]) -> Any:
-        if is_operand(expr):
+        if set(expr) != {"default"}:
             return operand(expr)
         wanted, fallback = expr["default"]
         try:

@@ -17,6 +17,8 @@ from .client import AsyncShrecknetClient
 from .knowledge_graph import (
     KnowledgeGraphAPI, KnowledgeGraphObject, KnowledgeGraphObjectPage, KnowledgeGraphObjectSummary,
     KnowledgeGraphLink, KnowledgeGraphDrift, KnowledgeGraphCalculatedValue,
+    KnowledgeGraphBatch, KnowledgeGraphBatchObject, KnowledgeGraphImport, KnowledgeGraphImportMatch,
+    KnowledgeGraphImportObject, KnowledgeGraphLeftOut,
 )
 from .models import *
 from .resources import AgentsAPI, ArchitectAPI, CharacterAgentsAPI, ElderAPI, EmbeddingsAPI, JobsAPI, NovelistAPI, OntologiesAPI, OntologyEmbeddingsAPI, OntologyInstancesAPI, PersonalCompanionAPI, ShreckLLMAPI, WorldsAPI

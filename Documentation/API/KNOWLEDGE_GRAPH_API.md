@@ -64,7 +64,7 @@ Design decisions (open to review):
 
 Startup creates the constraint and indexes idempotently
 (`ensure_knowledge_graph_constraints`): `kg_object_id_unique`,
-`kg_object_scope_idx`, `kg_object_name_idx` and `kg_relates_id_idx`.
+`kg_object_scope_idx`, `kg_object_name_idx`, `kg_relates_id_idx` and `kg_batch_key_unique`.
 
 ### Values
 
@@ -170,6 +170,7 @@ converters or rename-by-mapping, are out of scope.
 - Every signed-in user can list and read all objects of an existing world. A
   sheet is visible to everyone in the world.
 - Any signed-in user can create an object and becomes its `owner_id`.
+  Game Masters and admins can also create objects **for** another user, with the batch and import routes.
 - Only the owner or an admin can edit or delete an object, or add and remove
   its outgoing links. `can_edit` in the response reports this for the caller.
 - A Game Master (`gm` role) may also change the **values** of any object, in any world:
@@ -189,7 +190,10 @@ token. Request bodies reject unknown fields (HTTP 422).
 | --- | --- | --- |
 | GET | `/objects?entity_id=&search=&skip=0&limit=50` | Page of object summaries (`limit` ≤ 200) with `drift_count` |
 | POST | `/objects` | Create an object (201) |
+| POST | `/objects/batch` | Create several objects and links in one transaction (201), see [below](#several-objects-at-once) |
+| POST | `/objects/import` | Preview or create the objects of an exported file, see [below](#export-and-import) |
 | GET | `/objects/{object_id}` | Full object with values, links and drift |
+| GET | `/objects/{object_id}/export` | The object and what belongs to it as a portable file |
 | PATCH | `/objects/{object_id}` | Edit with `expected_revision` |
 | DELETE | `/objects/{object_id}` | Delete the object and its links (204) |
 | POST | `/objects/{object_id}/links` | Link to another object through a blueprint relationship (201) |
@@ -269,6 +273,50 @@ cardinality `one`, the source can have only one link of that relationship; a
 second link returns 409, as does an exact duplicate. Both objects must be in
 the same world. The response is the source object.
 
+### Several objects at once
+
+`POST /objects/batch` creates up to 200 objects and up to 1000 links between them, or to objects that exist, and can
+write the values of one stored object. All of it happens in one transaction or nothing does.
+
+```json
+POST /knowledge-graph/ontologies/3/objects/batch
+{
+  "idempotency_key": "creation-42", "owner_id": 12, "dry_run": false,
+  "objects": [{"ref": "knight", "entity_id": "<Player Knight id>", "alias": "Dame Enid", "values": {}},
+              {"ref": "horse", "entity_id": "<Horse id>", "alias": "Grey"}],
+  "links": [{"relationship_id": "<rides id>", "source": {"ref": "knight"}, "target": {"ref": "horse"}}],
+  "change": {"object_id": "<object id>", "expected_revision": 4, "values": {"<Money property id>": {"current_value": 240}}}
+}
+```
+
+- `ref` is the caller's own name for a new object. A link's end is either a `ref` or the `object_id` of a stored object.
+  Objects, links and values follow the same rules as in the single requests above; a wrong object is named in
+  `detail.ref`.
+- `owner_id` is the caller when omitted. Only Game Masters and admins may name another user (403).
+- A link **from** a stored object needs the right to edit it. `change` (optional) needs `can_change_values` and the
+  current revision (409).
+- `idempotency_key` belongs to the world. Repeating a request with its key makes nothing new and returns the objects of
+  the first one that still exist (200). The same key with other content, or from another user, returns 409. The mark is a
+  `:KGBatch` node (`kg_batch_key_unique`).
+- `dry_run: true` checks and calculates everything and stores nothing (200).
+
+The response is `{created, objects: [{ref, object}], changed}`, with 201 when `created` is true.
+
+### Export and import
+
+`GET /objects/{object_id}/export` returns the object with everything that belongs to it as a file of names, without
+ids. Whoever may read the object may export it. `POST /objects/import` makes the objects of such a file:
+
+```json
+POST /knowledge-graph/ontologies/3/objects/import
+{"idempotency_key": "import-1", "owner_id": null, "dry_run": true, "preview": null, "use": {}, "file": {"format": "..."}}
+```
+
+It answers `{created, preview, object, objects: [{ref, entity, alias, action, object_id, matches}], left_out}`. Storing
+needs a second request with the `preview` of the first and without `dry_run` (201); without it, or when it no longer
+holds, the answer is 409. The file, what belongs to an object, and when an import links instead of copying are in
+[Export and import of Knowledge Graph objects](../Architecture/KNOWLEDGE_GRAPH_TRANSFER.md).
+
 ### Errors
 
 | Status | When |
@@ -276,7 +324,7 @@ the same world. The response is the source object.
 | 401 | Missing or invalid token |
 | 403 | Caller isn't the owner or an admin (or a Game Master sending only `values`); or ShreckWorld refused blueprint access |
 | 404 | Unknown world, object, target object or link |
-| 409 | Stale `expected_revision`, duplicate link, or link cardinality exceeded |
+| 409 | Stale `expected_revision`, duplicate link, link cardinality exceeded, an idempotency key used for another request, or an import whose preview is missing or no longer holds |
 | 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |
 | 503 | ShreckWorld is unreachable or returned an invalid blueprint |
 
@@ -286,8 +334,10 @@ the same world. The response is the source object.
   and existing `:EntityInstance` data is untouched.
 - Shrecknet must reach ShreckWorld at `shreckworld_base_url`
   (`SHRECKNET_SHRECKWORLD_BASE_URL`; Compose default `http://shreckworld_api:8120`).
-- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` drops
-  the data, and dropping the four `kg_*` schema items removes the schema.
+- Rollback: remove the router. Then `MATCH (o:KGObject) DETACH DELETE o` and
+  `MATCH (b:KGBatch) DELETE b` drop the data, and dropping the five `kg_*` schema
+  items removes the schema.
 
 Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md),
+[Export and import](../Architecture/KNOWLEDGE_GRAPH_TRANSFER.md),
 [Shrecknet architecture](../Architecture/SHRECKNET_ARCHITECTURE.md).

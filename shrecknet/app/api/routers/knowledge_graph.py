@@ -10,12 +10,15 @@ from app.graph.neo4j import get_neo4j_session
 from app.integrations.shreckworld_blueprints import BlueprintUnavailable
 from app.models import User
 from app.schemas.knowledge_graph import (
+    KGBatchCreate,
+    KGBatchRead,
     KGLinkCreate,
     KGObjectCreate,
     KGObjectPage,
     KGObjectRead,
     KGObjectUpdate,
 )
+from app.schemas.knowledge_graph_transfer import KGImportCreate, KGImportRead, KGTransferFile
 from app.services.knowledge_graph_service import KnowledgeGraphError, KnowledgeGraphService
 from app.services.knowledge_graph_store import KnowledgeGraphStore
 
@@ -60,6 +63,49 @@ async def create_object(
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGObjectRead:
     return await _call(service.create_object(ontology_id, payload, actor=user, token=token))
+
+
+@router.post("/objects/batch", response_model=KGBatchRead, status_code=status.HTTP_201_CREATED,
+             responses={200: {"description": "A dry run, or what an earlier request with the same key made"}})
+async def create_batch(
+    ontology_id: int,
+    payload: KGBatchCreate,
+    response: Response,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGBatchRead:
+    result = await _call(service.create_batch(ontology_id, payload, actor=user, token=token))
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return result
+
+
+@router.post("/objects/import", response_model=KGImportRead, status_code=status.HTTP_201_CREATED,
+             responses={200: {"description": "A preview (`dry_run`), or what an earlier request with the same key made"}})
+async def import_objects(
+    ontology_id: int,
+    payload: KGImportCreate,
+    response: Response,
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGImportRead:
+    result = await _call(service.import_objects(ontology_id, payload, actor=user, token=token))
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return result
+
+
+@router.get("/objects/{object_id}/export", response_model=KGTransferFile)
+async def export_object(
+    ontology_id: int,
+    object_id: str,
+    token: str = Depends(oauth2_scheme),
+    _: User = Depends(get_current_user),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGTransferFile:
+    return await _call(service.export_object(ontology_id, object_id, token=token))
 
 
 @router.get("/objects/{object_id}", response_model=KGObjectRead)

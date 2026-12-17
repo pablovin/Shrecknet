@@ -28,6 +28,10 @@ MAX_ENTRIES = 200
 MAX_ENTRY_TEXT = 2000
 
 
+def same_name(left: Any, right: Any) -> bool:
+    return isinstance(left, str) and isinstance(right, str) and left.strip().casefold() == right.strip().casefold()
+
+
 class BlueprintView:
     """Indexed, read-only view of one blueprint payload."""
 
@@ -54,6 +58,22 @@ class BlueprintView:
         """Properties an object of this entity type may hold, inherited ones included."""
         lineage = set(self.lineage(entity_id))
         return {pid: p for pid, p in self.properties.items() if p.get("entity_id") in lineage}
+
+    def property_named(self, entity_id: str, name: str) -> dict | None:
+        """The property of this name that an object of this type has, the nearest type's first; case is ignored."""
+        lineage = self.lineage(entity_id)
+        found = [p for p in self.entity_properties(entity_id).values() if same_name(p.get("name"), name)]
+        return min(found, key=lambda p: lineage.index(p["entity_id"]), default=None)
+
+    def entity_named(self, name: str) -> dict | None:
+        return next((entity for entity in self.entities.values() if same_name(entity.get("name"), name)), None)
+
+    def relationship_named(self, name: str, source_entity: str, target_entity: str) -> dict | None:
+        """The relationship of this name that can link objects of these types, the nearest types' first."""
+        sources, targets = self.lineage(source_entity), self.lineage(target_entity)
+        found = [r for r in self.relationships.values() if same_name(r.get("name"), name)
+                 and r["source_id"] in sources and r["target_id"] in targets]
+        return min(found, key=lambda r: sources.index(r["source_id"]) + targets.index(r["target_id"]), default=None)
 
     def name_of(self, definition_id: str) -> str | None:
         for table in (self.entities, self.properties, self.relationships):

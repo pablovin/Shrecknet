@@ -212,3 +212,37 @@ class GameExecution(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
     __table_args__ = (UniqueConstraint("actor_id", "idempotency_key", name="uq_game_engine_execution_idempotency"),)
+
+
+class GameCreation(Base):
+    """A draft of a new Knowledge Graph object, made with its type's creation document.
+
+    Drafts are never deleted, only `abandoned`: a Game Master can see every roll. Contract:
+    Documentation/Architecture/CHARACTER_CREATION.md.
+    """
+
+    __tablename__ = "game_engine_creations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    world_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    entity_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # A copy: a later change to the blueprint's document doesn't reach drafts that have begun.
+    document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    method: Mapped[str] = mapped_column(String(40), nullable=False)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # {step: [{"dice", "by", "at", "needed"}, ...]}: every roll, the last one counts.
+    rolls: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # One {"method", "rolls", "by", "at"} for every time the draft was started over.
+    past: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    player_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # who will own the object
+    # The batch sent to Shrecknet, kept while its answer is unknown so that the same one can be sent again.
+    request: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    object_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

@@ -1,7 +1,8 @@
-"""Read and update Knowledge Graph objects (`:KGObject`) in Shrecknet with the caller's own token.
+"""Read, create and update Knowledge Graph objects (`:KGObject`) in Shrecknet with the caller's own token.
 
 Shrecknet owns the objects; ShreckWorld's Game Engine reads them to run rules and writes the
-effects of live runs through the public object API (GAME_ENGINE_PLAY.md, decision 8). Access is
+effects of live runs through the public object API (GAME_ENGINE_PLAY.md, decision 8), and creates the
+objects of a finished draft (CHARACTER_CREATION.md). Access is
 Shrecknet's: a user can only use an object they can read there, and only change one they can
 edit there.
 """
@@ -61,15 +62,25 @@ def read_object(ontology_id: int, object_id: str, token: str) -> KnowledgeGraphO
 
 
 class ObjectWriteError(Exception):
-    """Shrecknet refused or could not take a write: `conflict` (409, the object changed) or not."""
+    """Shrecknet refused or could not take a write.
 
-    def __init__(self, message: str, conflict: bool = False):
+    `status` is the HTTP status of its answer, None when none came: the write may still have happened.
+    """
+
+    def __init__(self, message: str, conflict: bool = False, status: int | None = None):
         super().__init__(message)
-        self.conflict = conflict
+        self.conflict, self.status = conflict, status
+
+    @property
+    def refused(self) -> bool:
+        """Shrecknet said no, so nothing was written."""
+        return self.status is not None and 400 <= self.status < 500
 
 
 # (ontology_id, object_id, token, expected_revision, values) -> the updated object
 ObjectWriter = Callable[[int, str, str, int, dict[str, dict]], KnowledgeGraphObject]
+# (ontology_id, token, request) -> the new objects by their `ref`
+BatchWriter = Callable[[int, str, dict[str, Any]], dict[str, KnowledgeGraphObject]]
 
 
 def _detail(exc: HTTPError) -> str:
@@ -84,21 +95,38 @@ def _detail(exc: HTTPError) -> str:
     return str(detail) if detail else f"Shrecknet answered {exc.code}"
 
 
+def _send(method: str, path: str, token: str, body: dict[str, Any], timeout: float) -> Any:
+    request = Request(shrecknet_url(path), data=json.dumps(body).encode(), method=method,
+                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read())
+    except HTTPError as exc:
+        raise ObjectWriteError(_detail(exc), conflict=exc.code == 409, status=exc.code) from exc
+    except (OSError, ValueError) as exc:
+        raise ObjectWriteError("The Knowledge Graph is unavailable") from exc
+
+
 def write_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
                  values: dict[str, dict[str, Any]]) -> KnowledgeGraphObject:
     """`PATCH` the object's value entries (each replaces the stored entry) at `expected_revision`."""
-    path = f"/knowledge-graph/ontologies/{ontology_id}/objects/{quote(object_id, safe='')}"
-    body = json.dumps({"expected_revision": expected_revision, "values": values}).encode()
-    request = Request(shrecknet_url(path), data=body, method="PATCH",
-                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    try:
-        with urlopen(request, timeout=5) as response:
-            raw = json.loads(response.read())
-    except HTTPError as exc:
-        raise ObjectWriteError(_detail(exc), conflict=exc.code == 409) from exc
-    except (OSError, ValueError) as exc:
-        raise ObjectWriteError("The Knowledge Graph is unavailable") from exc
+    raw = _send("PATCH", f"/knowledge-graph/ontologies/{ontology_id}/objects/{quote(object_id, safe='')}", token,
+                {"expected_revision": expected_revision, "values": values}, timeout=5)
     try:
         return KnowledgeGraphObject.model_validate(raw)
     except ValidationError as exc:
+        raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc
+
+
+def create_batch(ontology_id: int, token: str, request: dict[str, Any]) -> dict[str, KnowledgeGraphObject]:
+    """Create several objects and their links at once (KNOWLEDGE_GRAPH_API.md, "Several objects at once").
+
+    The same request twice, with its idempotency key, makes them once. With `dry_run` nothing is
+    stored and the objects come back as they would be, with their calculated values.
+    """
+    raw = _send("POST", f"/knowledge-graph/ontologies/{ontology_id}/objects/batch", token, request,
+                timeout=10 if request.get("dry_run") else 30)
+    try:
+        return {item["ref"]: KnowledgeGraphObject.model_validate(item["object"]) for item in raw["objects"]}
+    except (KeyError, TypeError, ValidationError) as exc:
         raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc

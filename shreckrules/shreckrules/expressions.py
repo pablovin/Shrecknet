@@ -11,7 +11,7 @@ resolves it. Values are numbers, booleans and `Dice`.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from shreckrules.dice import MAX_DICE, MAX_SIDES, MIN_SIDES, Dice, DiceError
@@ -63,6 +63,39 @@ def as_dice(value: Any) -> Dice:
     if not is_whole(value):
         raise ExpressionError("Only whole numbers can be added to dice")
     return Dice(0, 0, int(value))
+
+
+def check(expr: Any, operand: Callable[[str, Any], bool], fail: Callable[[str, str], None], path: str = "", *,
+          pairs: Collection[str] = (), depth: int = 1) -> None:
+    """Check an expression's shape (not its types).
+
+    `operand(path, expr)` checks an operand and returns true, or returns false for anything else;
+    `fail(path, message)` raises. `pairs` names the two-argument operators that only the caller has.
+    """
+    if depth > MAX_EXPRESSION_DEPTH:
+        fail(path, f"expressions nest at most {MAX_EXPRESSION_DEPTH} levels")
+    if isinstance(expr, bool) or is_number(expr) or operand(path, expr):
+        return
+    if not isinstance(expr, Mapping) or len(expr) != 1:
+        fail(path, 'expected a number, true/false, {"property": ...} or a one-key operator object')
+    (op, args), = expr.items()
+    where = f"{path}.{op}" if path else str(op)
+    if op not in OPERATORS and op not in pairs:
+        fail(path, f"unknown operator {op!r}")
+    if op in NUMERIC_UNARY or op == "not":
+        check(args, operand, fail, where, pairs=pairs, depth=depth + 1)
+        return
+    if op in NUMERIC_BINARY | EQUALITY | ORDERING | {"dice"} or op in pairs:
+        low, high = 2, 2
+    elif op == "if":
+        low, high = 3, 3
+    else:
+        low, high = (1 if op in LOGIC_VARIADIC else 2), MAX_OPERANDS
+    if not isinstance(args, list) or not low <= len(args) <= high:
+        fail(where, f"takes a list of {low} expressions" if low == high
+             else f"takes a list of {low} to {high} expressions")
+    for i, arg in enumerate(args):
+        check(arg, operand, fail, f"{where}[{i}]", pairs=pairs, depth=depth + 1)
 
 
 def evaluate(expr: Any, operand: Callable[[Mapping[str, Any]], Any]) -> Any:

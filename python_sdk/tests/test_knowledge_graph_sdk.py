@@ -33,3 +33,32 @@ async def test_update_sends_only_what_is_given():
                          "drop_retired_values": True}),
     ]
     assert (saved.can_edit, saved.can_change_values) == (False, True)
+
+
+@pytest.mark.asyncio
+async def test_batch_export_and_import_requests():
+    sent = []
+    imported = {"created": False, "preview": "abc", "object": OBJECT, "left_out": [],
+                "objects": [{"ref": "o1", "entity": "Player Knight", "alias": "Sir Percival", "action": "create"}]}
+
+    async def request(method, path, **kwargs):
+        sent.append((method, path.removeprefix("/knowledge-graph/ontologies/3/objects"), kwargs.get("json")))
+        if path.endswith("/export"):
+            return {"root": "o1"}
+        return imported if path.endswith("/import") else {"created": True, "objects": [{"ref": "k", "object": OBJECT}]}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    objects = [{"ref": "k", "entity_id": "type", "alias": "Sir Percival"}]
+    made = await api.create_batch(3, idempotency_key="a", objects=objects, owner_id=12)
+    file = await api.export(3, "knight")
+    seen = await api.preview_import(3, file, idempotency_key="b", use={"o2": None})
+    await api.import_file(3, file, idempotency_key="b", preview=seen.preview, use={"o2": None})
+
+    assert made.created and made.objects[0].object.alias == "Sir Percival" and seen.objects[0].action == "create"
+    body = {"idempotency_key": "b", "file": {"root": "o1"}, "use": {"o2": None}, "owner_id": None}
+    assert sent == [
+        ("POST", "/batch", {"idempotency_key": "a", "objects": objects, "links": [], "dry_run": False, "owner_id": 12}),
+        ("GET", "/knight/export", None),
+        ("POST", "/import", {**body, "dry_run": True}),
+        ("POST", "/import", {**body, "preview": "abc"}),
+    ]

@@ -8,7 +8,7 @@ Export reads the world's approved Studio graph and writes a zip:
 
 Import accepts that zip or the same bundle as one JSON document, then merges it into the
 world by name in a single revision. Existing definitions are never overwritten: matching
-entity types, properties, sheet layouts and relationships are kept as they are and reported,
+entity types, properties, sheet layouts, creation documents and relationships are kept as they are and reported,
 and only missing ones are created. A dry run returns the same report without writing.
 """
 from __future__ import annotations
@@ -35,6 +35,9 @@ MAX_MEMBER_BYTES = 2 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 MAX_MEMBERS = 1000
 _BLUEPRINT_PATH = re.compile(r"^blueprints/[A-Za-z0-9._-]+\.json$")
+# The JSON documents an entity type can carry: their name in a report, the format version that added
+# them and the conflict reported when the world has another one.
+DOCUMENTS = {"sheet_layout": ("layouts", 2, "layout_differs"), "creation": ("creations", 3, "creation_differs")}
 
 
 def slug(value: str, fallback: str = "blueprint") -> str:
@@ -62,7 +65,7 @@ def build_bundle(graph: dict, name: str, description: str = "",
             "aliases": list(entity.get("aliases") or []),
             "parent": names.get(entity.get("parent_id")),
             "ai_generation_allowed": entity.get("ai_generation_allowed", True),
-            **({"sheet_layout": entity["sheet_layout"]} if entity.get("sheet_layout") else {}),
+            **{field: entity[field] for field in DOCUMENTS if entity.get(field)},
             "properties": [{
                 "name": p["name"], "data_type": p["data_type"],
                 "description": p.get("description") or "", "required": p.get("required", False),
@@ -77,10 +80,12 @@ def build_bundle(graph: dict, name: str, description: str = "",
         "description": r.get("description") or "", "cardinality": r.get("cardinality", "many"),
         "inverse_name": r.get("inverse_name"),
         "ai_generation_allowed": r.get("ai_generation_allowed", True),
+        **({"shared": True} if r.get("shared") else {}),
     } for r in graph["relationships"] if r["source_id"] in names and r["target_id"] in names),
         key=lambda r: (r["source"].casefold(), r["name"].casefold(), r["target"].casefold()))
-    # Version 1 readers reject unknown fields, so only a bundle that has a layout needs version 2.
-    version = BUNDLE_FORMAT_VERSION if any("sheet_layout" in b for b in blueprints) else 1
+    # Older readers reject unknown fields, so a bundle is written as the lowest version that has its fields.
+    version = max([1, *(number for field, (_, number, _) in DOCUMENTS.items() if any(field in b for b in blueprints)),
+                   *(3 for r in relationships if "shared" in r)])
     return {"format": BUNDLE_FORMAT, "format_version": version,
             "name": name, "description": description or "",
             "exported_at": exported_at or datetime.now(timezone.utc).isoformat(),
@@ -195,6 +200,7 @@ def check_bundle(bundle: BlueprintBundle) -> None:
         by_name[key] = blueprint
         try:
             studio.validate_sheet_layout(blueprint.sheet_layout)
+            studio.validate_creation(blueprint.creation)
         except HTTPException as exc:
             raise _invalid(f"{blueprint.name}: {exc.detail}") from exc
         seen_props = set()
@@ -231,8 +237,8 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
     entities = {e["name"].casefold(): e for e in graph["entities"]}
     names_by_id = {e["id"]: e["name"] for e in graph["entities"]}
     bundle_names = {b.name.casefold(): b.name for b in bundle.blueprints}
-    plan = {"created": {"entities": [], "properties": [], "relationships": [], "layouts": []},
-            "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": []},
+    plan = {"created": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []},
+            "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []},
             "conflicts": []}
     for blueprint in bundle.blueprints:
         existing = entities.get(blueprint.name.casefold())
@@ -241,18 +247,21 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
             plan["created"]["entities"].append(blueprint.name)
             plan["created"]["properties"] += [{"entity": blueprint.name, "name": p.name}
                                               for p in blueprint.properties]
-            if blueprint.sheet_layout:
-                plan["created"]["layouts"].append(blueprint.name)
+            for field, (kind, _, _) in DOCUMENTS.items():
+                if getattr(blueprint, field):
+                    plan["created"][kind].append(blueprint.name)
             continue
         plan["unchanged"]["entities"].append(existing["name"])
-        # A missing layout is filled in like a missing property; an existing one is kept.
-        if blueprint.sheet_layout and not existing.get("sheet_layout"):
-            plan["created"]["layouts"].append(existing["name"])
-        elif blueprint.sheet_layout:
-            plan["unchanged"]["layouts"].append(existing["name"])
-            if blueprint.sheet_layout != existing["sheet_layout"]:
-                plan["conflicts"].append({"kind": "entity", "name": existing["name"],
-                                          "reason": "layout_differs", "existing": None, "incoming": None})
+        # A missing layout or creation document is filled in like a missing property; an existing one is kept.
+        for field, (kind, _, differs) in DOCUMENTS.items():
+            incoming = getattr(blueprint, field)
+            if incoming and not existing.get(field):
+                plan["created"][kind].append(existing["name"])
+            elif incoming:
+                plan["unchanged"][kind].append(existing["name"])
+                if incoming != existing[field]:
+                    plan["conflicts"].append({"kind": "entity", "name": existing["name"],
+                                              "reason": differs, "existing": None, "incoming": None})
         current_parent = names_by_id.get(existing.get("parent_id"))
         if (current_parent or "").casefold() != (incoming_parent or "").casefold():
             plan["conflicts"].append({"kind": "entity", "name": existing["name"],
@@ -271,11 +280,16 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
                                           "name": match["name"], "reason": "data_type_differs",
                                           "existing": match["data_type"], "incoming": prop.data_type})
     relations = {(names_by_id.get(r["source_id"], "").casefold(), r["name"].casefold(),
-                  names_by_id.get(r["target_id"], "").casefold()) for r in graph["relationships"]}
+                  names_by_id.get(r["target_id"], "").casefold()): bool(r.get("shared"))
+                 for r in graph["relationships"]}
     for relation in bundle.relationships:
         item = {"source": relation.source, "name": relation.name, "target": relation.target}
         key = (relation.source.casefold(), relation.name.casefold(), relation.target.casefold())
         plan["unchanged" if key in relations else "created"]["relationships"].append(item)
+        if relations.get(key, relation.shared) != relation.shared:
+            plan["conflicts"].append({"kind": "relationship", "entity": relation.source, "name": relation.name,
+                                      "reason": "shared_differs", "existing": relations[key],
+                                      "incoming": relation.shared})
     return plan
 
 
@@ -311,7 +325,7 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
             session.query(OntologyProperty).filter(OntologyProperty.entity_id == row.id).delete(
                 synchronize_session=False)
             row.deleted, row.evidence, row.review_status, row.parent_id = False, [], "approved", None
-            row.sheet_layout = None
+            row.sheet_layout, row.creation = None, None
         row.description, row.aliases = blueprint.description, list(blueprint.aliases)
         row.ai_generation_allowed = blueprint.ai_generation_allowed
         session.flush()
@@ -319,9 +333,10 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
     for blueprint in bundle.blueprints:
         if blueprint.name.casefold() in created and blueprint.parent:
             rows[blueprint.name.casefold()].parent_id = rows[blueprint.parent.casefold()].id
-    for name in plan["created"]["layouts"]:
-        rows[name.casefold()].sheet_layout = next(
-            b.sheet_layout for b in bundle.blueprints if b.name.casefold() == name.casefold())
+    for field, (kind, _, _) in DOCUMENTS.items():
+        for name in plan["created"][kind]:
+            setattr(rows[name.casefold()], field, next(
+                getattr(b, field) for b in bundle.blueprints if b.name.casefold() == name.casefold()))
 
     wanted = {(item["entity"].casefold(), item["name"].casefold()) for item in plan["created"]["properties"]}
     for blueprint in bundle.blueprints:
@@ -338,7 +353,7 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
                 root_id=owner.id, source_id=rows[relation.source.casefold()].id,
                 target_id=rows[relation.target.casefold()].id, name=relation.name,
                 description=relation.description, cardinality=relation.cardinality,
-                inverse_name=relation.inverse_name,
+                inverse_name=relation.inverse_name, shared=relation.shared,
                 ai_generation_allowed=relation.ai_generation_allowed))
     studio.snapshot(session, owner, author)
     session.commit()

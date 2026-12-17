@@ -168,7 +168,7 @@ def test_export_then_import_into_an_empty_world_is_lossless_in_one_revision(db):
     assert result["revision"] == 1 and result["base_revision"] == 0
     assert portable(result["graph"]) == portable(source)
     assert result["created"]["entities"] == ["Item", "Player Knight", "Weapon"]
-    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": []}
+    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []}
     snapshots = db.scalars(select(OntologyRevision).where(OntologyRevision.author_id == "admin",
                                                           OntologyRevision.root_id == studio.root(db, 8).id)).all()
     assert len(snapshots) == 1
@@ -215,8 +215,26 @@ def test_reimporting_the_same_bundle_changes_nothing(db):
     first = bundles.import_bundle(db, 8, bundles.read_bundle(data), 0, "admin")
     again = bundles.import_bundle(db, 8, bundles.read_bundle(data), first["revision"], "admin")
     assert again["revision"] == first["revision"]
-    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": []}
+    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []}
     assert len(again["unchanged"]["properties"]) == 3 and not again["conflicts"]
+
+
+def test_shared_relationships_travel_and_need_version_3(db):
+    g = pendragon(db, 7)
+    assert [r["shared"] for r in g["relationships"]] == [False]
+    owns = g["relationships"][0]["id"]
+    g = studio.update_relationship(db, 7, owns, {"shared": True}, g["revision"], "admin")
+    document = bundles.build_bundle(g, "Pendragon")
+    assert document["format_version"] == 3 and document["relationships"][0]["shared"] is True
+    made = bundles.import_bundle(db, 8, bundles.read_bundle(zipped(document)), 0, "admin")
+    assert [r["shared"] for r in made["graph"]["relationships"]] == [True]
+
+    other = studio.update_relationship(db, 8, made["graph"]["relationships"][0]["id"], {"shared": False},
+                                       made["revision"], "admin")
+    kept = bundles.import_bundle(db, 8, bundles.read_bundle(zipped(document)), other["revision"], "admin")
+    assert kept["conflicts"] == [{"kind": "relationship", "entity": "Player Knight", "name": "owns",
+                                  "reason": "shared_differs", "existing": False, "incoming": True}]
+    assert [r["shared"] for r in kept["graph"]["relationships"]] == [False]
 
 
 def test_a_soft_deleted_type_with_the_same_name_is_replaced(db):
@@ -247,7 +265,7 @@ def base_bundle(**changes) -> dict:
 
 
 @pytest.mark.parametrize("document,message", [
-    (base_bundle(format_version=3), "newer than this server supports"),
+    (base_bundle(format_version=4), "newer than this server supports"),
     (base_bundle(format="other"), "format"),
     (base_bundle(blueprints=[{"name": "Knight"}, {"name": "knight"}]), "appears twice"),
     (base_bundle(blueprints=[{"name": "Knight", "parent": "Squire"}, {"name": "Horse"}]), "not in the bundle"),

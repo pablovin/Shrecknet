@@ -42,9 +42,10 @@ CURRENT_VALUE = "current_value"
 # slot's `value_schema` type).
 SETTABLE_TYPES = {"integer", "number", "boolean"}
 LIST_EFFECTS = {"add", "change", "remove"}
-# What an effect can write into an entry about a property input, and the type of field that holds it:
-# its id (the entry then aims at that property, as `sum` matches it) or its name.
-REFERENCES = {"property": "property", "name": "text"}
+# What an effect can write into an entry about another input, and the type of field that holds it: a
+# property input's id (the entry then aims at that property, as `sum` matches it) or its name, or a text
+# of the entry that an entry input chose (`{"entry": <input>, "field": <field>}`).
+REFERENCES = {"property": "property", "name": "text", "entry": "text"}
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLOT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -83,10 +84,12 @@ def found_by_name(item: Mapping[str, Any]) -> bool:
 
 
 def reference(value: Any) -> tuple[str, Any] | None:
-    """`("property" | "name", property input key)` when an entry value refers to a property input."""
+    """`("property" | "name" | "entry", input key)` when an entry value refers to an input."""
+    if isinstance(value, Mapping) and set(value) == {"entry", "field"}:
+        return "entry", value["entry"]
     if isinstance(value, Mapping) and len(value) == 1:
         (kind, key), = value.items()
-        if kind in REFERENCES:
+        if kind in ("property", "name"):
             return kind, key
     return None
 
@@ -380,7 +383,12 @@ class _Validator:
             elif isinstance(value, str):
                 if len(value) > MAX_ENTRY_TEXT:
                     self.error(where, f"Text has at most {MAX_ENTRY_TEXT} characters")
-            elif (found := reference(value)) is not None:
+            elif (found := reference(value)) is not None and found[0] == "entry":
+                if self.named(found[1]).get("kind") != "entry":
+                    self.error(f"{where}.entry", "Must name an entry input")
+                if not isinstance(value["field"], str) or not KEY_PATTERN.match(value["field"]):
+                    self.error(f"{where}.field", "Must match ^[a-z][a-z0-9_]{0,39}$")
+            elif found is not None:
                 self.written_property(f"{where}.{found[0]}", found[1])
             elif self.expression(where, value, variables) == DICE:
                 self.error(where, "Must be a number, a condition or text")
@@ -1436,6 +1444,12 @@ class _Runner:
                         if not fits:
                             raise RuleRunError(f"{prop['name']} ({name}) holds {fields[name].get('type')} values: the "
                                                f"outcome {outcome['key']!r} writes another kind")
+                        if found and found[0] == "entry":
+                            source = chosen[by_key[found[1]]["list"]]
+                            if _check_fields(source, [value["field"]])[value["field"]].get("type") != "text":
+                                raise RuleRunError(f"{source['name']} ({value['field']}) holds no text to copy")
+                            if not isinstance(resolved[found[1]]["entry"].get(value["field"]), str):
+                                raise RuleRunError(f"The chosen entry of {source['name']} has no {value['field']}")
                     continue
                 prop = chosen[effect["property"]]
                 slot = effect.get("slot", CURRENT_VALUE)
@@ -1465,12 +1479,18 @@ class _Runner:
                       "object_alias": obj["alias"], "property_id": pid, "name": prop["name"]}
             if effect["op"] in LIST_EFFECTS:
                 chosen_id = resolved[effect["entry"]]["entry_id"] if "entry" in effect else None
-                # A text as it is, a property input's id or name, or an expression's value.
+                # A text as it is, what another input says, or an expression's value.
                 values = {}
                 for name, expr in (effect.get("values") or {}).items():
-                    found = reference(expr)
-                    values[name] = (expr if isinstance(expr, str) else _safe_evaluate(expr, variables, where)
-                                    if found is None else resolved[found[1]]["property_id" if found[0] == "property" else "name"])
+                    kind, source = reference(expr) or (None, None)
+                    if isinstance(expr, str):
+                        values[name] = expr
+                    elif kind is None:
+                        values[name] = _safe_evaluate(expr, variables, where)
+                    elif kind == "entry":
+                        values[name] = resolved[source]["entry"][expr["field"]]
+                    else:
+                        values[name] = resolved[source]["property_id" if kind == "property" else "name"]
                 self.apply_list_effect(effect, target, obj, prop, chosen_id, values)
                 continue
             slot = effect.get("slot", CURRENT_VALUE)

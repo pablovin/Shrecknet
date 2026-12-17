@@ -52,6 +52,8 @@ class KnowledgeGraphObjectSummary(BaseModel):
     blueprint_revision: int
     drift_count: int
     updated_at: str | None = None
+    # When it was sold or lost (`release` of a batch).
+    let_go_at: str | None = None
 
 
 class KnowledgeGraphObjectPage(BaseModel):
@@ -82,6 +84,9 @@ class KnowledgeGraphObject(BaseModel):
     links: list[KnowledgeGraphLink] = Field(default_factory=list)
     created_at: str | None = None
     updated_at: str | None = None
+    # When it was sold or lost (`release` of a batch), and when it is deleted unless something links to it before.
+    let_go_at: str | None = None
+    deleted_after: str | None = None
 
 
 class KnowledgeGraphBatchObject(BaseModel):
@@ -199,14 +204,20 @@ class KnowledgeGraphAPI:
 
     async def create_batch(self, ontology_id: int, *, idempotency_key: str, objects: list[dict[str, Any]],
                            links: list[dict[str, Any]] | None = None, change: dict[str, Any] | None = None,
-                           owner_id: int | None = None, dry_run: bool = False) -> KnowledgeGraphBatch:
+                           owner_id: int | None = None, dry_run: bool = False,
+                           release: list[dict[str, str]] | None = None) -> KnowledgeGraphBatch:
         """Create several objects and their links in one transaction, once per idempotency key.
 
         Each object has a `ref` of its own besides the arguments of `create()`; the ends of a link are
         `{"ref": ...}` or `{"object_id": ...}`. `change` writes the values of one stored object with it.
+        `release` lets things go (sold, lost): `{"object_id": ..., "link_id": ...}` removes that link of the
+        object, and the thing at its other end is deleted later unless something links to it before. With a
+        `release`, `objects` may be empty.
         """
         payload: dict[str, Any] = {"idempotency_key": idempotency_key, "objects": objects, "links": links or [],
                                    "dry_run": dry_run}
+        if release:
+            payload["release"] = release
         if change is not None:
             payload["change"] = change
         if owner_id is not None:

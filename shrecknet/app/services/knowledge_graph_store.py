@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from neo4j import AsyncSession as AsyncNeo4jSession
@@ -22,8 +23,10 @@ _OBJECT_FIELDS = """
     o.node_avatar_url AS node_avatar_url, o.properties AS properties,
     o.owner_id AS owner_id, o.revision AS revision,
     o.blueprint_revision AS blueprint_revision,
-    o.created_at AS created_at, o.updated_at AS updated_at
+    o.created_at AS created_at, o.updated_at AS updated_at, o.let_go_at AS let_go_at
 """
+# One sweep deletes at most this many let-go objects; the next one goes on.
+SWEEP_LIMIT = 500
 
 
 class RevisionConflict(Exception):
@@ -31,7 +34,7 @@ class RevisionConflict(Exception):
 
 
 class LinkRejected(Exception):
-    """A link write was refused; `reason` is `missing`, `duplicate` or `cardinality`."""
+    """A link write was refused; `reason` is `missing`, `duplicate`, `cardinality` or `released` (gone already)."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -58,6 +61,18 @@ class BatchChange:
     object_id: str
     expected_revision: int
     changes: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class BatchRelease:
+    """A link to remove. With `mark`, the object at its other end is marked as let go."""
+    object_id: str
+    link_id: str
+    mark: bool
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _batch_key(ontology_id: int, key: str) -> str:
@@ -183,11 +198,32 @@ class KnowledgeGraphStore:
         return _object(await result.single())
 
     async def delete(self, ontology_id: int, object_id: str) -> bool:
+        # A let-go object that this one held may be loose now: its days start again.
         async def work(tx):
             row = await (await tx.run(
                 """MATCH (o:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})
-                DETACH DELETE o RETURN count(*) AS deleted""", id=object_id, ontology_id=ontology_id)).single()
+                OPTIONAL MATCH (o)-[:KG_RELATES]-(held:KGObject) WHERE held.let_go_at IS NOT NULL
+                WITH o, collect(held) AS waiting
+                FOREACH (held IN waiting | SET held.let_go_at = $now)
+                DETACH DELETE o RETURN count(*) AS deleted""",
+                id=object_id, ontology_id=ontology_id, now=_now())).single()
             return bool(row and row["deleted"])
+        return await self.session.execute_write(work)
+
+    async def delete_let_go(self, before: str) -> list[str]:
+        """Delete the objects let go before this time that nothing links to; returns their ids.
+
+        The lock makes a link being written now finish first, and DELETE (not DETACH DELETE) fails
+        rather than take one along.
+        """
+        async def work(tx):
+            row = await (await tx.run(
+                """MATCH (o:KGObject) WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES]-()
+                WITH o LIMIT $limit SET o._kg_lock = true
+                WITH o WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES]-()
+                WITH o, o.entity_instance_id AS id DELETE o RETURN collect(id) AS ids""",
+                before=before, limit=SWEEP_LIMIT)).single()
+            return list(row["ids"]) if row else []
         return await self.session.execute_write(work)
 
     async def create_link(self, ontology_id: int, source_id: str, target_id: str, link: dict[str, Any],
@@ -216,16 +252,28 @@ class KnowledgeGraphStore:
         await tx.run(
             """MATCH (s:KGObject {entity_instance_id:$source, ontology_id:$ontology_id})
             MATCH (t:KGObject {entity_instance_id:$target, ontology_id:$ontology_id})
-            CREATE (s)-[r:KG_RELATES]->(t) SET r = $link REMOVE s._kg_lock""",
+            CREATE (s)-[r:KG_RELATES]->(t) SET r = $link REMOVE s._kg_lock, s.let_go_at, t.let_go_at""",
             source=source_id, target=target_id, ontology_id=ontology_id, link=link)
 
     async def delete_link(self, ontology_id: int, object_id: str, link_id: str) -> bool:
         async def work(tx):
             row = await (await tx.run(
-                """MATCH (:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})-[r:KG_RELATES {id:$link}]->(:KGObject)
-                DELETE r RETURN count(*) AS deleted""", id=object_id, ontology_id=ontology_id, link=link_id)).single()
+                """MATCH (s:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})-[r:KG_RELATES {id:$link}]->(t:KGObject)
+                FOREACH (o IN [x IN [s, t] WHERE x.let_go_at IS NOT NULL] | SET o.let_go_at = $now)
+                DELETE r RETURN count(*) AS deleted""",
+                id=object_id, ontology_id=ontology_id, link=link_id, now=_now())).single()
             return bool(row and row["deleted"])
         return await self.session.execute_write(work)
+
+    @staticmethod
+    async def _release(tx, ontology_id: int, item: BatchRelease, now: str) -> None:
+        row = await (await tx.run(
+            """MATCH (:KGObject {entity_instance_id:$id, ontology_id:$ontology_id})-[r:KG_RELATES {id:$link}]-(thing:KGObject)
+            SET thing.let_go_at = CASE WHEN $mark THEN $now ELSE thing.let_go_at END
+            DELETE r RETURN count(*) AS released""",
+            id=item.object_id, ontology_id=ontology_id, link=item.link_id, mark=item.mark, now=now)).single()
+        if not (row and row["released"]):
+            raise LinkRejected("released")
 
     # -- several objects at once -------------------------------------------
     async def batch(self, ontology_id: int, key: str) -> StoredBatch | None:
@@ -236,8 +284,9 @@ class KnowledgeGraphStore:
         return _stored_batch(await result.single())
 
     async def create_batch(self, ontology_id: int, key: str, batch: StoredBatch, nodes: list[dict[str, Any]],
-                           links: list[BatchLink], change: BatchChange | None, created_at: str) -> StoredBatch | None:
-        """Create the objects, then their links, then write the change: all of it or nothing.
+                           links: list[BatchLink], change: BatchChange | None, created_at: str,
+                           releases: Iterable[BatchRelease] = ()) -> StoredBatch | None:
+        """Release links, create the objects, then their links, then write the change: all of it or nothing.
 
         Returns the stored batch, having written nothing, when another request with this key was
         faster. Raises LinkRejected, RevisionConflict, or LookupError when the changed object is gone.
@@ -255,6 +304,8 @@ class KnowledgeGraphStore:
                 refs=list(batch.object_ids), object_ids=list(batch.object_ids.values()), created_at=created_at)).single()
             if not row["new"]:
                 return _stored_batch(row)
+            for item in releases:
+                await self._release(tx, ontology_id, item, created_at)
             await tx.run("UNWIND $nodes AS node CREATE (o:KGObject) SET o = node", nodes=nodes)
             for link in links:
                 await self._create_link(tx, ontology_id, link.source_id, link.target_id, link.link, link.single)

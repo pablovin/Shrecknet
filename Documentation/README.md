@@ -68,10 +68,10 @@ Welcome to the Shrecknet documentation! This directory contains all organized do
 
 - [ShreckTables consolidation and migration](./Architecture/SHRECKTABLES_CONSOLIDATION.md) — legacy ShreckRPG import, name-based world mapping, preview/confirmation workflow, coverage and rollback limits
 - [Ontology Studio](./API/ONTOLOGY_STUDIO_API.md) — sequential chapter conversations, append-only schema discovery, evidence validation and review, the per-definition AI generation flag, the sheet layout of an entity type, and blueprint bundle export/import.
-- [Knowledge Graph objects](./API/KNOWLEDGE_GRAPH_API.md) — blueprint-built `:KGObject` nodes in Neo4j, value validation, read-time blueprint drift, owner/admin editing and the object/link API.
+- [Knowledge Graph objects](./API/KNOWLEDGE_GRAPH_API.md) — blueprint-built `:KGObject` nodes in Neo4j, value validation, read-time blueprint drift, owner/admin editing, batches, things that are let go and deleted later, and the object/link API.
 
 - [ShreckWorld Agent](./Agents/ShreckWorld/ShreckWorld%20Agent.md) — independent planned-evidence pipeline, coverage rules, persisted job lifecycle, and operations
-- [ShreckWorld game engine API, Phase 1](./API/SHRECKWORLD_GAME_ENGINE_API.md) — ruleset drafts/publication, ontology bindings, placeholder generation runs, ShreckTable administration, and the drafts of a character creation
+- [ShreckWorld game engine API, Phase 1](./API/SHRECKWORLD_GAME_ENGINE_API.md) — ruleset drafts/publication, ontology bindings, placeholder generation runs, ShreckTable administration, the drafts of a character creation, and a character's market
 
 ## Novelist
 
@@ -142,6 +142,7 @@ System architecture and design documentation
 - [Export and import of objects](./Architecture/KNOWLEDGE_GRAPH_TRANSFER.md) - A Knowledge Graph object (a character) with what belongs to it as one JSON file of names: shared relationships, the file format, the preview, and when an import links to an existing object instead of copying
 - [Character sheets](./Architecture/CHARACTER_SHEETS.md) - Play sheets in ShreckOS drawn from a `shreck-sheet-layout/1` document on the blueprint entity type: design decisions, the document format (pages, fields, linked sources, blocks), which rule a click rolls, the attacks table and its damage rolls, wounds and action buttons, passions and bonuses, sorted logs and values in units, storage and bundles, frontend behaviour and open review questions
 - [Character creation](./Architecture/CHARACTER_CREATION.md) - Making a character step by step: the `shreck-creation/1` document on the blueprint entity type (choices, points, tables, rolls, kit, checks), drafts whose dice the server rolls and keeps, who may do what, finishing in one Knowledge Graph batch, how the character records how it was made, and what the wizard in ShreckOS does
+- [The market](./Architecture/MARKET.md) - Buying and selling for a character: the `shreck-market/1` document on the blueprint entity type (goods, extras, units, what is too small to count, what a sale brings), trades that happen once and completely, who may trade, and things that are let go and deleted later
 - [Game Engine play](./Architecture/GAME_ENGINE_PLAY.md) - Roadmap Phase 4: rolling the world's published rules from a Ledger sheet: which rules a sheet offers (primary object input, semantic type), who may roll (owner, Game Masters, administrators), live runs on server dice against the active ruleset version, calls inside the version, "Rolls for this character" from the execution log, write-back of outcome effects such as experience checks and wounds (absolute values, written through the Knowledge Graph with the roller's token and revision, idempotency keys, per-effect status), and open review questions
 - [GraphRAG](./Architecture/GRAPHRAG.md) - Graph-based retrieval augmented generation
 - [Celery](./Architecture/CELERY.md) - Background job processing

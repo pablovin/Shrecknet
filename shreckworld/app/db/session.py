@@ -89,8 +89,8 @@ def create_schema() -> None:
                     connection.execute(text(
                         f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
-                # Entity types without a layout or a creation document keep the generated form.
-                for name in ("sheet_layout", "creation"):
+                # Entity types without these documents keep the generated form and have no market.
+                for name in ("sheet_layout", "creation", "market"):
                     if table == "shreckworld_ontology_entities" and name not in columns:
                         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} JSON"))
                 # Until someone says otherwise, what a relationship points at belongs to its source.

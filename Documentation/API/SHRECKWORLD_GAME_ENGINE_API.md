@@ -101,6 +101,39 @@ Errors of `finish`:
 While a draft is `finishing`, changes, rolls, restarts and giving up answer `409`. A `409` about the revision means that the draft changed
 meanwhile: read it again.
 
+## Market
+
+Buy things for a Knowledge Graph object and let its things go. The document, the prices and what makes a trade safe to repeat are in
+[The market](../Architecture/MARKET.md); this table is the transport.
+
+Base path: `/api/v1/game-engine/worlds/{world_id}/objects/{object_id}/market`. Every route is open to any signed-in user who can open the
+world; trading is for those who may change the object's values (its owner, Game Masters, administrators; others `403`).
+
+| Method and path | Request | Response / behavior |
+| --- | --- | --- |
+| `GET` | — | `MarketRead`. `404` when neither the object's type nor an ancestor has a market. |
+| `GET /offers/{link_id}` | — | `{worth, offer}`: the list price the thing keeps, and what a sale brings. Both `null` when the thing doesn't say. `404` when the object doesn't have it, or the market doesn't take it. |
+| `POST /purchases` | `{idempotency_key, good?, options?, name?, text?, price?, count_anyway?}` | `201 TradeRead`, or `200` for a trade this key has made already. `options` is `{group: [choice]}`. `price` defaults to the list price; 0 is a gift. Without `good` it is something that is not on the list, which needs `name` and `price`. |
+| `POST /sales` | `{idempotency_key, link_id, price?, count_anyway?}` | `201 TradeRead`, or `200` likewise. `price` defaults to the offer; 0 lets the thing go for nothing. |
+
+`MarketRead` has `title`, `text`, `units`, `money` (what the object has now), `can_trade`, `free_below`, `resale_percent`, `options`, `groups` and
+`other` as in the document, `belongings` (`[{link_id, object_id, name, entity_name}]`, what can be let go) and `problems` (names the world
+lacks).
+
+`TradeRead` has `id`, `kind` (`purchase` or `sale`), `name`, `price`, `counted` (whether the money changed and the log has an entry) and `thing_id`
+(the new thing, or the one that was let go).
+
+All sums are whole numbers of the money's smallest unit.
+
+| Status | Meaning |
+| --- | --- |
+| `403` | The caller may not change the object's values. |
+| `404` | No market, good or thing like this any more. |
+| `409` | The object changed at the same moment, the key was used for another trade, or the world lacks what this trade needs. Nothing was traded. |
+| `422` | Not enough money, no price where one is needed, or options the good doesn't have. Nothing was traded. |
+| another `4xx` | Shrecknet refused the trade, with its message. Nothing was traded. |
+| `503` | No clear answer from Shrecknet. Send exactly the same request again: nothing is paid twice. |
+
 ## Compatibility and operations
 
 New SQL tables are created additively by ShreckWorld's existing `create_schema` startup path. Existing `shreckworlds`, library items, source routes, read-only rule review, and ontology IDs are unchanged. The current ShreckWorld database and media are included in the existing `shreckworlds` backup category; restore should retain registry rows and must not reconcile dangling references by display name. Deploy ShreckWorld API/worker before the ShreckOS UI. Rollback may hide the app/disable new routes but must retain persisted drafts, runs, versions, and tables.

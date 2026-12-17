@@ -34,6 +34,8 @@ class OntologyEntity(Base):
     sheet_layout: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The guided steps that make an instance (app/schemas/creation.py); null = only the generated form.
     creation: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # What an instance can buy, and for how much (app/schemas/market.py); null = no market.
+    market: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):

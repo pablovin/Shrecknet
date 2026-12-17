@@ -3,11 +3,13 @@
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:
 every signed-in user may read a world's objects; only the owner or an admin may
-change or delete one, except that a Game Master may change the values of any and may create objects for
-another user. Blueprint drift is reported, never migrated. Values with a formula are calculated on every
+change or delete one, except that a Game Master may change the values of any, may create objects for
+another user, and in a batch may give any object new things and let its things go. Blueprint drift is
+reported, never migrated. Values with a formula are calculated on every
 read and never stored (`knowledge_graph_formulas`). A batch creates several objects and their links in one
-transaction, once per idempotency key. An object can be exported with what belongs to it and imported into
-another world (`knowledge_graph_transfer`); an import is one batch.
+transaction, once per idempotency key. What a batch lets go (sold, lost) stays for a number of days and is
+then deleted unless something links to it (`knowledge_graph_cleanup`). An object can be exported with what
+belongs to it and imported into another world (`knowledge_graph_transfer`); an import is one batch.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config_store import get_settings
 from app.core.roles import has_role
 from app.integrations.shreckworld_blueprints import fetch_blueprint
 from app.models.ontology import Ontology
@@ -52,9 +55,11 @@ from app.schemas.knowledge_graph_transfer import (
 from app.services import knowledge_graph_formulas as formulas
 from app.services import knowledge_graph_rules as rules
 from app.services import knowledge_graph_transfer as transfer
+from app.services.knowledge_graph_cleanup import deletion_time
 from app.services.knowledge_graph_store import (
     BatchChange,
     BatchLink,
+    BatchRelease,
     KnowledgeGraphStore,
     LinkRejected,
     RevisionConflict,
@@ -197,7 +202,9 @@ class KnowledgeGraphService:
             drift=rules.drift(blueprint, obj["entity_id"], values, outgoing),
             links=[KGLinkRead(**{**link, "name": blueprint.name_of(link["relationship_id"]) or link.get("name")})
                    for link in links],
-            created_at=obj.get("created_at"), updated_at=obj.get("updated_at"),
+            created_at=obj.get("created_at"), updated_at=obj.get("updated_at"), let_go_at=obj.get("let_go_at"),
+            deleted_after=None if links else deletion_time(obj.get("let_go_at"),
+                                                           get_settings().knowledge_graph_let_go_days),
         )
 
     async def _full_read(self, ontology_id: int, obj: dict[str, Any], actor: User, token: str) -> KGObjectRead:
@@ -218,7 +225,7 @@ class KnowledgeGraphService:
             node_avatar_url=row.get("node_avatar_url"), owner_id=row.get("owner_id"), revision=row["revision"],
             blueprint_revision=row["blueprint_revision"],
             drift_count=len(rules.drift(blueprint, row["entity_id"], row["values"], row.get("links") or [])),
-            updated_at=row.get("updated_at")) for row in rows]
+            updated_at=row.get("updated_at"), let_go_at=row.get("let_go_at")) for row in rows]
         return KGObjectPage(items=items, total=total, blueprint_revision=blueprint.revision)
 
     async def get_object(self, ontology_id: int, object_id: str, *, actor: User, token: str) -> KGObjectRead:
@@ -342,8 +349,8 @@ class KnowledgeGraphService:
     @staticmethod
     def _rejected(reason: str) -> KnowledgeGraphError:
         """The answer to a link that the store refused."""
-        if reason == "missing":
-            return KGNotFound("Object not found")
+        if reason in ("missing", "released"):
+            return KGNotFound("Object not found" if reason == "missing" else "Link not found")
         return KGConflict("Link already exists" if reason == "duplicate"
                           else "Relationship allows only one link from this object")
 
@@ -356,7 +363,8 @@ class KnowledgeGraphService:
     # -- several objects at once -------------------------------------------
     async def create_batch(self, ontology_id: int, payload: KGBatchCreate, *, actor: User,
                            token: str) -> KGBatchRead:
-        """Create objects, links between them and to stored objects, and write one stored object's values.
+        """Create objects, links between them and to stored objects, let things go, and write one stored
+        object's values.
 
         All of it happens or nothing, and only once per idempotency key. A dry run answers the same
         without storing anything, with the calculated values the objects would have.
@@ -368,8 +376,16 @@ class KnowledgeGraphService:
             done = await self.store.batch(ontology_id, payload.idempotency_key)
             if done is not None:
                 return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
-        return await self._make_batch(ontology_id, payload, owner_id, digest, await self._blueprint(ontology_id, token),
-                                      actor, token)
+        blueprint = await self._blueprint(ontology_id, token)
+        try:
+            return await self._make_batch(ontology_id, payload, owner_id, digest, blueprint, actor, token)
+        except KnowledgeGraphError:
+            # A request with this key that ended meanwhile may be the very reason, such as the revision it
+            # raised. So a refusal always means that nothing was made with this key.
+            done = None if payload.dry_run else await self.store.batch(ontology_id, payload.idempotency_key)
+            if done is None:
+                raise
+            return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
 
     async def _make_batch(self, ontology_id: int, payload: KGBatchCreate, owner_id: int, digest: str,
                           blueprint: rules.BlueprintView, actor: User, token: str) -> KGBatchRead:
@@ -394,11 +410,25 @@ class KnowledgeGraphService:
                 data.objects[object_id], data.links[object_id] = obj, await self.store.links(ontology_id, object_id)
             return data.objects[object_id]
 
+        releases = []
+        for item in payload.release:
+            holder = await stored(item.object_id)
+            if not self._can_change_values(holder, actor):
+                raise KGForbidden("Only the object's owner, a Game Master or an admin can let its things go")
+            link = next((link for link in data.links[holder["id"]] if link["id"] == item.link_id), None)
+            if link is None:
+                raise self._rejected("released")
+            thing = await stored(link["object_id"])
+            # Someone else's thing leaves the holder too, but only who may change it starts its deletion.
+            releases.append(BatchRelease(holder["id"], item.link_id, mark=self._can_change_values(thing, actor)))
+            for end in (holder, thing):
+                data.links[end["id"]] = [link for link in data.links[end["id"]] if link["id"] != item.link_id]
         links = []
         for item in payload.links:
             source = new[item.source.ref] if item.source.ref else await stored(item.source.object_id)
             target = new[item.target.ref] if item.target.ref else await stored(item.target.object_id)
-            if item.source.ref is None:
+            # A Game Master gives someone's object something new; linking two stored ones stays the owner's.
+            if item.source.ref is None and not (item.target.ref and _is_game_master(actor)):
                 self._require_edit(source, actor)
             link = self._new_link(item.relationship_id, source, target, blueprint, actor)
             self._add_link(data.links, link, source, target)
@@ -421,7 +451,7 @@ class KnowledgeGraphService:
             batch = StoredBatch(digest, {ref: obj["id"] for ref, obj in new.items()})
             try:
                 faster = await self.store.create_batch(ontology_id, payload.idempotency_key, batch, nodes, links,
-                                                       change, _now())
+                                                       change, _now(), releases)
             except LinkRejected as exc:
                 raise self._rejected(exc.reason) from exc
             except RevisionConflict as exc:
@@ -452,6 +482,8 @@ class KnowledgeGraphService:
     def _digest(payload: KGBatchCreate | KGImportCreate, owner_id: int) -> str:
         """What a repeated request must have in common with the first one."""
         content = {**payload.model_dump(mode="json", exclude={"idempotency_key", "dry_run", "preview"}), "owner_id": owner_id}
+        if not content.get("release"):  # as before there were releases, for requests repeated since
+            content.pop("release", None)
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     @staticmethod

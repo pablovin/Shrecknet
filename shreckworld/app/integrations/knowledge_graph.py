@@ -1,8 +1,8 @@
 """Read, create and update Knowledge Graph objects (`:KGObject`) in Shrecknet with the caller's own token.
 
 Shrecknet owns the objects; ShreckWorld's Game Engine reads them to run rules and writes the
-effects of live runs through the public object API (GAME_ENGINE_PLAY.md, decision 8), and creates the
-objects of a finished draft (CHARACTER_CREATION.md). Access is
+effects of live runs through the public object API (GAME_ENGINE_PLAY.md, decision 8), creates the
+objects of a finished draft (CHARACTER_CREATION.md), and buys and sells (MARKET.md). Access is
 Shrecknet's: a user can only use an object they can read there, and only change one they can
 edit there.
 """
@@ -34,6 +34,7 @@ class KnowledgeGraphObject(BaseModel):
     # Value slots with a blueprint formula (`KGCalculatedValue`): while `calculated` is true, `values`
     # holds the formula's result and a rule can't set the slot.
     calculated: list[dict] = []
+    owner_id: int | None = None
     revision: int
     # Shrecknet's answers for the caller. `can_edit`: the object's owner or an admin; live play
     # lets these users (and Game Masters) roll for the object. `can_change_values`: also a Game
@@ -119,7 +120,8 @@ def write_values(ontology_id: int, object_id: str, token: str, expected_revision
 
 
 def create_batch(ontology_id: int, token: str, request: dict[str, Any]) -> dict[str, KnowledgeGraphObject]:
-    """Create several objects and their links at once (KNOWLEDGE_GRAPH_API.md, "Several objects at once").
+    """Create several objects and their links, or let things go, at once (KNOWLEDGE_GRAPH_API.md, "Several
+    objects at once"). Returns the new objects by `ref`.
 
     The same request twice, with its idempotency key, makes them once. With `dry_run` nothing is
     stored and the objects come back as they would be, with their calculated values.

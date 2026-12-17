@@ -86,6 +86,7 @@ class KGObjectSummary(BaseModel):
     blueprint_revision: int
     drift_count: int
     updated_at: str | None = None
+    let_go_at: str | None = Field(default=None, description="When it was sold or lost (`release` of a batch).")
 
 
 class KGObjectPage(BaseModel):
@@ -116,6 +117,10 @@ class KGObjectRead(BaseModel):
     links: list[KGLinkRead]
     created_at: str | None = None
     updated_at: str | None = None
+    let_go_at: str | None = Field(default=None, description="When it was sold or lost (`release` of a batch). A new "
+                                                            "link to or from the object ends this.")
+    deleted_after: str | None = Field(default=None, description="When a let-go object is deleted unless something links "
+                                                                "to it before; null while something does.")
 
 
 class KGBatchObject(KGObjectCreate):
@@ -147,18 +152,29 @@ class KGBatchChange(_Strict):
     values: ObjectValues = Field(min_length=1)
 
 
+class KGBatchRelease(_Strict):
+    """Something an object lets go (sold, lost): the link goes, the thing at its other end waits for its deletion."""
+    object_id: str = Field(min_length=1, max_length=64, description="The object that lets go.")
+    link_id: str = Field(min_length=1, max_length=64)
+
+
 class KGBatchCreate(_Strict):
     idempotency_key: str = Field(min_length=1, max_length=128,
                                  description="Repeating a request with its key returns what it made the first time.")
     owner_id: int | None = Field(default=None, description="Owner of the new objects; the caller when omitted. "
                                                            "Only Game Masters and admins may name someone else.")
     dry_run: bool = Field(default=False, description="Check and calculate everything and store nothing.")
-    objects: list[KGBatchObject] = Field(min_length=1, max_length=MAX_BATCH_OBJECTS)
+    objects: list[KGBatchObject] = Field(default_factory=list, max_length=MAX_BATCH_OBJECTS)
     links: list[KGBatchLink] = Field(default_factory=list, max_length=MAX_BATCH_LINKS)
+    release: list[KGBatchRelease] = Field(default_factory=list, max_length=MAX_BATCH_OBJECTS)
     change: KGBatchChange | None = None
 
     @model_validator(mode="after")
     def _known_refs(self):
+        if not self.objects and not self.release:
+            raise ValueError("give 'objects' to create or links to 'release'")
+        if len({item.link_id for item in self.release}) != len(self.release):
+            raise ValueError("a link can be released once")
         refs = [item.ref for item in self.objects]
         if len(set(refs)) != len(refs):
             raise ValueError("every object needs a 'ref' of its own")

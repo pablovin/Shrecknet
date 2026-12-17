@@ -12,6 +12,7 @@ from app.models.ontology_studio import (WorldOntology, OntologyEntity, OntologyP
     OntologyRelationship, OntologyRevision, OntologyLearnRun, OntologyLearnSource,
     OntologyLearnWindow)
 from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
+from app.schemas.market import MAX_MARKET_CHARS, MarketDocument
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
 TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
@@ -93,6 +94,11 @@ def validate_sheet_layout(layout: dict | None) -> None:
 def validate_creation(creation: dict | None) -> None:
     """Check a creation document's shape (422). Names the blueprint lacks are reported by the draft."""
     _validate_entity_document("creation", creation, CreationDocument, MAX_CREATION_CHARS)
+
+
+def validate_market(market: dict | None) -> None:
+    """Check a market document's shape (422). Names the blueprint lacks are reported when it is opened."""
+    _validate_entity_document("market", market, MarketDocument, MAX_MARKET_CHARS)
 
 
 def _validate_entity_document(field: str, document: dict | None, model: type[BaseModel], max_chars: int) -> None:
@@ -243,7 +249,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             description=entity.get("description", ""), aliases=entity.get("aliases", []),
             evidence=entity.get("evidence", []), review_status=entity.get("review_status", "approved"),
             ai_generation_allowed=entity.get("ai_generation_allowed", True),
-            sheet_layout=entity.get("sheet_layout"), creation=entity.get("creation"),
+            sheet_layout=entity.get("sheet_layout"), creation=entity.get("creation"), market=entity.get("market"),
         ))
     db.flush()
     for entity in previous.get("entities", []):
@@ -341,7 +347,7 @@ def graph(session: Session, ontology_id: int) -> dict:
         "entities": [{"id": e.id, "name": e.name, "description": e.description, "aliases": e.aliases,
                       "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status,
                       "ai_generation_allowed": e.ai_generation_allowed, "sheet_layout": e.sheet_layout,
-                      "creation": e.creation} for e in entities],
+                      "creation": e.creation, "market": e.market} for e in entities],
         "properties": [{"id": p.id, "entity_id": p.entity_id, "name": p.name, "data_type": p.data_type,
                         "required": p.required, "cardinality": p.cardinality, "description": p.description,
                         "constraints": p.constraints, "semantic_type": p.semantic_type,
@@ -360,8 +366,8 @@ BLUEPRINT_SNAPSHOT_SCAN_LIMIT = 500
 def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple[str, ...] = ()) -> dict:
     """Member-readable blueprint used to validate Knowledge Graph objects.
 
-    Same shape as `graph()` without book `evidence`, and with `has_creation` in place of each entity
-    type's creation document (long, and of no use for reading an object). Plus `retired`: names for
+    Same shape as `graph()` without book `evidence`, and with `has_creation` and `has_market` in place of
+    each entity type's creation and market documents (long, and of no use for reading an object). Plus `retired`: names for
     requested ids that are no longer in the current blueprint, so stored object
     values keyed by a deleted property id can still be labelled.
     """
@@ -371,6 +377,7 @@ def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple
         result[kind] = [{k: v for k, v in row.items() if k != "evidence"} for row in current[kind]]
     for row in result["entities"]:
         row["has_creation"] = row.pop("creation") is not None
+        row["has_market"] = row.pop("market") is not None
     known = {row["id"] for kind in ("entities", "properties", "relationships") for row in current[kind]}
     wanted = {str(value) for value in retired_ids if value} - known
     result["retired"] = _retired_names(session, ontology_id, wanted) if wanted else {}
@@ -448,6 +455,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     validate_parent(session, owner, None, data.get("parent_id"))
     validate_sheet_layout(data.get("sheet_layout"))
     validate_creation(data.get("creation"))
+    validate_market(data.get("market"))
     name = data["name"].strip()
     if not name:
         raise HTTPException(422, "Entity name is required")
@@ -457,7 +465,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     row = OntologyEntity(root_id=owner.id, name=name, description=data.get("description", ""),
                          aliases=data.get("aliases", []), parent_id=data.get("parent_id"),
                          ai_generation_allowed=data.get("ai_generation_allowed", True),
-                         sheet_layout=data.get("sheet_layout"), creation=data.get("creation"))
+                         sheet_layout=data.get("sheet_layout"), creation=data.get("creation"), market=data.get("market"))
     session.add(row)
     snapshot(session, owner, author)
     session.commit()
@@ -472,8 +480,9 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
         validate_parent(session, owner, entity_id, data["parent_id"])
     validate_sheet_layout(data.get("sheet_layout"))
     validate_creation(data.get("creation"))
+    validate_market(data.get("market"))
     for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout",
-                  "creation"):
+                  "creation", "market"):
         if field in data:
             setattr(row, field, data[field])
     if not isinstance(row.name, str) or not row.name.strip():

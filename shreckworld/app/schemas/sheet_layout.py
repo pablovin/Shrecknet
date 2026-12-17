@@ -60,7 +60,15 @@ class Source(_Strict):
     direction: Literal["outgoing", "incoming"] = "outgoing"
     # Keep only objects of this entity type or a descendant, e.g. Weapons among owned Items.
     entity: Name | None = None
+    # Without the descendants: plain Items, no Weapons.
+    exact: bool = False
     where: Where | None = None
+
+    @model_validator(mode="after")
+    def _exact_type(self):
+        if self.exact and not self.entity:
+            raise ValueError("'exact' needs 'entity'")
+        return self
 
 
 class Unit(_Strict):

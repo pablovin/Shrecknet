@@ -125,7 +125,8 @@ async def get_bootstrap_status(
 @router.get(
     "/",
     response_model=list[UserRead],
-    dependencies=[Depends(require_roles(UserRole.PLAYER))],
+    # Not `require_roles(PLAYER)`: that shuts out `gm`, which is not a step of the role hierarchy.
+    dependencies=[Depends(get_current_user)],
 )
 async def list_users(
     service: UserService = Depends(get_user_service),

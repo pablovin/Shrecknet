@@ -8,6 +8,8 @@ A formula is an expression (see `expressions`) whose operands are properties, by
      "linked": {"relationship": "owns", "entity": "Armour"}}
     {"property_named_by": "Damage Base",                       the property whose name is written
      "linked": {"relationship": "owns", "direction": "incoming"}}   in this object's "Damage Base"
+    {"entries": "History", "field": "glory",                   the sum of a number field over the entries
+     "where": {"open": true}}                                  of a list property, all without `where`
 
 `linked` is the `source` of a sheet layout. `take` says how several linked objects make one value:
 `only` (the default: there must be exactly one), `sum`, `highest` or `lowest`. One more operator
@@ -34,6 +36,7 @@ FORMULA_TYPES = ("integer", "number", "boolean", "text")
 _SLOT = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 _OPERAND_KEYS = {"property", "property_named_by", "slot", "linked", "take"}
 _SOURCE_KEYS = {"relationship", "direction", "entity", "where"}
+_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
 
 class FormulaError(ValueError):
@@ -50,7 +53,7 @@ def _name(path: str, value: Any) -> None:
 
 
 def is_operand(expr: Any) -> bool:
-    return isinstance(expr, Mapping) and ("property" in expr or "property_named_by" in expr)
+    return isinstance(expr, Mapping) and any(key in expr for key in ("property", "property_named_by", "entries"))
 
 
 def validate_formula(formula: Any) -> None:
@@ -64,10 +67,26 @@ def validate_formula(formula: Any) -> None:
     ex.check(formula, _check_operand, _fail, pairs=("default",))
 
 
+def _check_entries(path: str, expr: Mapping[str, Any]) -> None:
+    """Check a sum over the entries of a list property."""
+    for key in sorted(set(expr) - {"entries", "field", "where"}):
+        _fail(path, f"unknown field {key!r}")
+    _name(f"{path}.entries".lstrip("."), expr["entries"])
+    if not isinstance(expr.get("field"), str) or not _FIELD.match(expr["field"]):
+        _fail(f"{path}.field".lstrip("."), "must match ^[a-z][a-z0-9_]{0,39}$")
+    where = expr.get("where", {"-": 0})
+    if not isinstance(where, Mapping) or not 1 <= len(where) <= 20 or not all(
+            isinstance(key, str) and isinstance(value, (bool, int, float, str)) for key, value in where.items()):
+        _fail(f"{path}.where".lstrip("."), "takes 1 to 20 'field: value' pairs of a number, true/false or text")
+
+
 def _check_operand(path: str, expr: Any) -> bool:
     """Check a property operand; False when the expression is something else."""
     if not is_operand(expr):
         return False
+    if "entries" in expr:
+        _check_entries(path, expr)
+        return True
     for key in sorted(set(expr) - _OPERAND_KEYS):
         _fail(path, f"unknown field {key!r}")
     if ("property" in expr) == ("property_named_by" in expr):

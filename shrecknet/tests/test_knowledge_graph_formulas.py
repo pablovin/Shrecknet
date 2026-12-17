@@ -145,6 +145,31 @@ def test_two_owners_or_a_deleted_one():
     assert world.value("sword", "Damage") == "4D6"
 
 
+def test_a_formula_adds_up_the_entries_of_a_list():
+    data = blueprint_data()
+    log = prop(KNIGHT, "Log", "json")
+    log["cardinality"] = "many"
+    log["value_schema"]["current_value"]["fields"] = {
+        "glory": {"type": "integer"}, "open": {"type": "boolean"}, "event": {"type": "text"}}
+    total = {"entries": "log", "field": "glory"}
+    data["properties"] += [
+        log, prop(KNIGHT, "All", formula=total), prop(KNIGHT, "Open", formula={**total, "where": {"open": True}}),
+        prop(KNIGHT, "Closed", formula={**total, "where": {"open": False}}),
+        prop(KNIGHT, "Giants", formula={**total, "where": {"event": "Giant"}}),
+        prop(KNIGHT, "No field", formula={**total, "where": {"year": 1}}), prop(KNIGHT, "No number", formula={**total, "field": "event"}),
+        prop(KNIGHT, "No list", formula={"entries": "STR", "field": "glory"}), prop(KNIGHT, "No such", formula={"entries": "Diary", "field": "glory"})]
+    world = World(data)
+    assert world.value("knight", "All") == 0 and world.value("knight", "Open") == 0  # nothing written yet
+    world.set("knight", "Log", [{"id": "a", "glory": 100, "event": "Giant", "open": True}, {"id": "b", "glory": 25, "open": None},
+                                {"id": "c", "event": "Giant", "open": True}, {"id": "d", "glory": 10, "open": False}])
+    # An empty true/false field counts as false, an empty number as nothing.
+    assert [world.value("knight", name) for name in ("All", "Open", "Closed", "Giants")] == [135, 100, 35, 100]
+    assert "have no field 'year'" in world.value("knight", "No field")
+    assert world.value("knight", "No number") == "Log (event) holds no numbers"
+    assert world.value("knight", "No list") == "STR is not a list with entry fields"
+    assert "no property named 'Diary'" in world.value("knight", "No such")
+
+
 def test_formulas_that_depend_on_each_other_all_fail_whichever_is_read_first():
     data = blueprint_data()
     data["properties"] += [prop(KNIGHT, "A", formula={"add": [p("B"), 1]}), prop(KNIGHT, "B", formula={"add": [p("A"), 1]}),

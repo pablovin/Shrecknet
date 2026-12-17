@@ -1907,6 +1907,98 @@ def test_an_effect_copies_a_text_of_the_chosen_entry():
     assert errors[f"{where}.entry"] == "Must name an entry input" and f"{where}.field" in errors
 
 
+DEED = {
+    "format": "shreck-rule/1",
+    "inputs": [KNIGHT_INPUT, {"key": "what", "kind": "text", "label": "What happened"},
+               {"key": "why", "kind": "text", "label": "Reason", "default": "No reason"},
+               {"key": "note", "kind": "text", "label": "Note", "optional": True}, _named("wounds", "Wounds")],
+    "outcomes": [{"key": "done", "label": "Done", "effects": [
+        {"op": "add", "list": "wounds", "values": {"kind": {"text": "what"}, "damage": 1}},
+        {"op": "add", "list": "wounds", "values": {"kind": {"text": "why"}, "damage": 2}},
+        {"op": "add", "list": "wounds", "values": {"kind": {"text": "note"}, "damage": 3}}]}],
+}
+
+
+def _deed(**typed):
+    return engine.run(DEED, _list_blueprint(), {"knight": _hurt()}, {}, dice(), numbers=typed, new_id=lambda: "new")
+
+
+def test_a_rule_asks_for_texts_and_writes_them():
+    engine.validate_document(DEED)
+    record = _deed(what="  Slew a giant ", why=" ", note="")
+    assert record["inputs"]["what"] == {"kind": "text", "value": "Slew a giant"}
+    assert record["inputs"]["note"] == {"kind": "text", "value": None}
+    # Nothing typed: the default, or no field at all when the text is optional.
+    assert [effect["value"] for effect in record["effects"]] == [
+        {"id": "new", "kind": "Slew a giant", "damage": 1}, {"id": "new", "kind": "No reason", "damage": 2},
+        {"id": "new", "damage": 3}]
+    for typed, message in (({"what": "  "}, "Fill in What happened"), ({"what": 3}, "What happened must be text"),
+                           ({"what": "x" * 501}, "at most 500 characters")):
+        with pytest.raises(engine.RuleRunError, match=message):
+            _deed(**typed)
+
+
+def test_an_empty_optional_text_keeps_what_a_changed_entry_has():
+    document = copy.deepcopy(FIRST_AID)
+    document["inputs"].append({"key": "note", "kind": "text", "label": "Note", "optional": True})
+    document["outcomes"][0]["effects"] = [{"op": "change", "entry": "wound", "values": {"kind": {"text": "note"}, "damage": 4}}]
+    engine.validate_document(document)
+    for typed, kind in (("", _wound("a", 5)["kind"]), ("burn", "burn")):
+        record = engine.run(document, _list_blueprint(), {"knight": _hurt(_wound("a", 5), hp=20)}, {"wound": "a"}, dice(),
+                            numbers={"note": typed})
+        assert record["effects"][0]["value"] == {**_wound("a", 5), "kind": kind, "damage": 4}
+
+
+def test_text_inputs_are_checked_and_passed_to_called_rules():
+    wrong = copy.deepcopy(DEED)
+    wrong["inputs"][1]["default"] = " "
+    wrong["inputs"][2]["optional"] = "yes"
+    wrong["inputs"][3]["max"] = 3
+    wrong["outcomes"][0]["effects"][0]["values"] = {"kind": {"text": "wounds"}, "damage": {"var": "what"}}
+    errors, values = _errors(wrong), "outcomes[0].effects[0].values"
+    assert errors["inputs[1].default"].startswith("Must be non-empty text") and "inputs[3].max" in errors
+    assert errors["inputs[2].optional"] == "Must be true or false"
+    assert errors[f"{values}.kind.text"] == "Must name a text input" and any(
+        path.startswith(f"{values}.damage") for path in errors)
+    number = copy.deepcopy(DEED)
+    number["outcomes"][0]["effects"] = [{"op": "add", "list": "wounds", "values": {"damage": {"text": "what"}}}]
+    with pytest.raises(engine.RuleRunError, match="writes another kind"):
+        engine.run(number, _list_blueprint(), {"knight": _hurt()}, {}, dice(), numbers={"what": "x"})
+
+    deed = {"id": "deed", "name": "Deed", "revision": 1, "digest": "d", "document": DEED}
+    caller = {"format": "shreck-rule/1", "inputs": [KNIGHT_INPUT, {"key": "story", "kind": "text", "label": "Story"}],
+              "steps": [{"id": "deed", "op": "call", "rule": "deed", "inputs": {"knight": "knight", "what": "story"}}],
+              "outcomes": [{"key": "done", "label": "Done"}]}
+    engine.validate_document(caller, loader(deed))
+    record = engine.run(caller, _list_blueprint(), {"knight": _hurt()}, {}, dice(), rules={"deed": deed},
+                        numbers={"story": "A giant"})
+    assert [effect["value"].get("kind") for effect in record["effects"]] == ["A giant", "No reason", None]
+    caller["steps"][0]["inputs"]["what"] = "knight"
+    assert _errors(caller, loader(deed))["steps[0].inputs.what"] == "Must name a text input of this rule"
+
+
+def test_a_run_takes_long_texts_but_no_long_ids():
+    from fastapi import HTTPException
+    from app.schemas.game_rules import SandboxRunCreate
+    from app.services.game_rules import read_run_inputs
+
+    class Read:
+        def model_dump(self):
+            return _hurt()
+
+    def run(**inputs):
+        return read_run_inputs(7, DEED, SandboxRunCreate(inputs=inputs).inputs, "token", lambda *_: Read())
+
+    assert run(knight="obj", what="x" * 500).numbers == {"what": "x" * 500}
+    for inputs, message in (({"knight": "o" * 65, "what": "x"}, "text: knight"), ({"knight": "", "what": "x"}, "text: knight"),
+                            ({"knight": "obj", "what": 5}, "text: what"), ({"knight": "obj"}, "missing inputs: what")):
+        with pytest.raises(HTTPException) as error:
+            run(**inputs)
+        assert error.value.status_code == 422 and message in error.value.detail
+    with pytest.raises(ValueError, match="at most 500"):
+        SandboxRunCreate(inputs={"what": "x" * 501})
+
+
 def test_calls_pass_entries_and_check_boxes_and_find_named_properties_themselves():
     aid = {"id": "aid", "name": "First Aid", "revision": 1, "digest": "d", "document": FIRST_AID}
     blow = {"id": "blow", "name": "Blow", "revision": 1, "digest": "d", "document": BLOW}

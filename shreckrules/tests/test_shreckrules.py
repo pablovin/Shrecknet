@@ -75,6 +75,13 @@ def test_default_replaces_only_a_missing_value():
         value({"add": [STR, 1]})
 
 
+def test_a_sum_over_entries_is_an_operand():
+    deeds = {"entries": "History", "field": "glory", "where": {"open": True}}
+    validate_formula({"add": [deeds, {"entries": "History", "field": "glory"}]})
+    assert evaluate_formula({"add": [deeds, 1]}, lambda expr: 25 if expr is deeds else None) == 26
+    assert list(operands({"add": [deeds, STR]})) == [deeds, STR]
+
+
 def test_operands_lists_every_property():
     linked = {"property": "Damage", "linked": {"relationship": "rides"}, "take": "highest"}
     assert list(operands({"if": [True, {"default": [linked, 1]}, {"abs": STR}]})) == [linked, STR]
@@ -87,6 +94,10 @@ def test_operands_lists_every_property():
     ({"property": ""}, "property: must be a name"), ({"property": "A", "property_named_by": "B"}, "either"),
     ({"property": "A", "take": "sum"}, "take: needs 'linked'"),
     ({"property": "A", "slot": "Max"}, "slot: must match"),
+    ({"entries": ""}, "entries: must be a name"), ({"entries": "A"}, "field: must match"),
+    ({"entries": "A", "field": "x", "take": "sum"}, "unknown field 'take'"),
+    ({"entries": "A", "field": "x", "where": {}}, "where: takes 1 to 20"),
+    ({"entries": "A", "field": "x", "where": {"y": None}}, "where: takes 1 to 20"),
     ({"property": "A", "linked": {"relationship": "owns"}, "take": "first"}, "take: must be one of"),
     ({"property": "A", "linked": {}}, "linked.relationship"),
     ({"property": "A", "linked": {"relationship": "owns", "direction": "up"}}, "linked.direction"),

@@ -105,15 +105,22 @@ which is refused until the field is gone from its entries.
 
 - **Rules**, through the `add`, `change` and `remove` effects
   ([Game Engine rules](GAME_ENGINE_RULES.md#outcomes)). A rule can also let the player choose one entry (an
-  `entry` input) and read its fields.
+  `entry` input), read its fields, and ask for a text to write into one (a `text` input: what a deed was, how a wound came about).
 - **By hand**: an `entries` block with `"remove": true` lets whoever may change the object's values take
   an entry out.
 - **In the Ledger**, the owner and administrators edit the list as a table, with a column per field. It is the
-  place to type a text such as a wound's description: rules can't ask for text. A list the table can't show
+  place to correct a text. A list the table can't show
   completely (an entry with a field the blueprint no longer has) is edited as raw JSON there. A `property` field is a
   choice between the semantic types of the object's properties and the properties that have one.
 
 A rule's `change` keeps the fields it doesn't name, so treating a wound keeps its description.
+
+## Adding up entries
+
+Two things add up a number field over the entries that fit: a rule's [`sum` step](GAME_ENGINE_RULES.md#steps), when it is
+rolled, and a [formula](CALCULATED_VALUES.md#properties), whenever the object is read. In both, a true/false field that is
+missing or empty counts as false. So a new true/false field needs no migration if its missing value means what the older
+entries already were. The History of a Pendragon knight got "Not counted yet" this way: older deeds lack it and stay counted.
 
 ## Operations
 

@@ -147,6 +147,9 @@ The passions slice (2026-12-16) adds what a bonus needs to be given, kept and co
 The creation slice (2026-12-16) adds **texts of a chosen entry**: a knight's own passions are entries of a list, so a
 bonus they inspire takes its reason from the entry that was rolled (`{"entry": "passion", "field": "name"}`).
 
+The history slice (2026-12-17) adds **texts that are typed in**: a `text` input ("What happened") whose text an effect writes
+into an entry, as `{"text": "what"}`. It is no variable: no formula or condition can read it.
+
 ## Decisions
 
 ### 1. The engine lives in ShreckWorld
@@ -675,22 +678,23 @@ A bonus, with the passions slice's additions. *Inspiration* writes it and *Skill
 | Field | Rules |
 | --- | --- |
 | `key` | Required, unique among inputs and step ids, `^[a-z][a-z0-9_]{0,39}$`. |
-| `kind` | `object`, `property`, `entry`, `number`, `boolean` or `linked`. |
+| `kind` | `object`, `property`, `entry`, `number`, `boolean`, `text` or `linked`. |
 | `label` | Required display text, at most 100 characters. |
 | `entity_ids` | `object` and `linked`, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
 | `object` | `property` and `linked`, required: the key of an `object` or `linked` input declared before it. |
 | `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry, at most 100 characters, or a list of 1 to 10 different ones of which it carries one. Required unless `property` is given. |
 | `property` | `property` only, instead of `semantic_type`: the name of the property, at most 200 characters, ignoring case (decision 21). |
-| `optional` | `property` found by name only, default `false`: the object may lack the property. |
+| `optional` | Default `false`. On a `property` found by name: the object may lack the property. On a `text`: it may stay empty. |
 | `list` | `entry` only, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
 | `where` | `entry` only, optional: the entries that can be chosen, as 1 to 20 `field: literal` pairs that must all be equal. An empty true/false field counts as `false`. |
 | `relationship` | `linked` only, required: the name or inverse name of a blueprint relationship, at most 200 characters (decision 13). |
-| `default` | `number` and `boolean`, optional: the value used when a run leaves the input out. A `boolean` without one starts as `false`. |
+| `default` | `number`, `boolean` and `text`, optional: the value used when a run leaves the input out. A `boolean` without one starts as `false`. On a `text`, 1 to 500 characters that are not all spaces; it also replaces a text that is empty or only spaces. |
 | `min`, `max` | `number` only, optional bounds (inclusive); `min` must not exceed `max`, and `default` must lie between them. |
 | `integer` | `number` only, optional, default `true`: the value (and `default`, `min`, `max`) must be whole. |
 
 At least one `object` input is required. The first `object` input is the run's primary
-object (`object_id` in the log). A `number` or `boolean` input is a variable from the start of the run.
+object (`object_id` in the log). A `number` or `boolean` input is a variable from the start of the run. A `text` input is not a
+variable: only an effect's `values` and a `call` binding can name it.
 
 ### Steps
 
@@ -715,9 +719,10 @@ type. That input must not be `optional`. An entry whose `field` is empty is not 
 fits, when the list is empty, and when the list's input is `optional` and the object lacks it. A field that doesn't hold
 numbers fails the run (422).
 
-A `call` binding is a caller input key (a string) for the callee's `object`, `linked`, `property` and
-`entry` inputs, a number expression for its `number` inputs and a condition for its `boolean` inputs. Every
-callee input must be bound, except `boolean` inputs and `number` inputs with a default. A property the
+A `call` binding is a caller input key (a string) for the callee's `object`, `linked`, `property`,
+`entry` and `text` inputs, a number expression for its `number` inputs and a condition for its `boolean` inputs. Every
+callee input must be bound, except `boolean` inputs, `number` inputs with a default and `text` inputs that have a default
+or are `optional`. A property the
 callee finds by name must not be bound. Unknown keys and mismatched kinds are errors
 (`steps[i].inputs.<key>`), as are an unknown callee, a call to the rule itself and a cycle
 (`steps[i].rule`).
@@ -763,7 +768,9 @@ when the outcome matches:
   - `{"property": "<property input key>"}`, its property's id, only for a field of type `property`;
   - `{"name": "<property input key>"}`, its property's name, only for a `text` field;
   - `{"entry": "<entry input key>", "field": "<field>"}`, a text of the chosen entry as it was before the run, only for a
-    `text` field. The entry's field must be of type `text` and filled in.
+    `text` field. The entry's field must be of type `text` and filled in;
+  - `{"text": "<text input key>"}`, what was typed for that input, only for a `text` field. When an `optional` text stayed
+    empty, `add` makes the entry without the field and `change` leaves the field as it was.
 
   The first two need a property input that is not `optional`.
 - In a field of type `property`, a literal text is a semantic type (`"applies_to": "Skill"`).
@@ -905,7 +912,8 @@ POST /api/v1/game-engine/ontologies/1/rules/<rule id>/sandbox-runs
 `inputs` has one entry per rule input: an object id for `object` and `linked` inputs, a
 blueprint property id for `property` inputs, the entry's `id` for `entry` inputs, a number for `number`
 inputs (which may be left out when the input has a default) and `true` or `false` for `boolean` inputs (which may
-always be left out). A property the rule finds by name is not sent (422, unknown input). `dice` is optional (decision 11): `{"roll": [12]}` makes the step
+always be left out). A `text` input takes a text of at most 500 characters; it may be left out, or sent empty, when the input has a
+default or is `optional`. Ids have at most 64 characters. A property the rule finds by name is not sent (422, unknown input). `dice` is optional (decision 11): `{"roll": [12]}` makes the step
 `roll` show 12, which against STR 12 checks the "critical" outcome. A `dice` key that is not a
 `roll` step, a wrong number of values or a value outside 1–`sides` returns 422 with a message
 naming the step. `expected_revision` is optional. When given and stale, the run is
@@ -956,6 +964,9 @@ The wounds slice (2026-12-16) adds:
 - `values_read`: `"default": true` when the value was empty and the step's `default` was used; `entry_id` when
   the value is a field of an entry (`slot` is then the field).
 
+The history slice (2026-12-17) adds to `inputs` `{"kind": "text", "value": "Won the joust"}`, with the default when nothing
+was typed and `null` for an optional text that stayed empty.
+
 The passions slice (2026-12-16) adds:
 
 - `values_read`: one item per entry that a `sum` counted, with the step's id, the list property, `entry_id`, `slot` (the field),
@@ -982,7 +993,7 @@ and is not returned by the API in this slice.
 | 403 | Role is not `admin`/`world_builder`/`gm`; editing someone else's rule as a non-admin; no access to the world. |
 | 404 | Unknown rule (in this world), or the object is not in this world; an exported `rule_id` that is not in the world. |
 | 409 | Stale `expected_revision`; duplicate rule name; deleting a rule that other rules call; a pack rule's name created in the world during the import. |
-| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing value, or one of another kind than the rule reads; an entry that is not in the list or that `where` leaves out; an effect on a calculated value, or on a list without the fields it writes; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
+| 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing value, or one of another kind than the rule reads; a text input left empty that has no default and is not optional, or one of over 500 characters; an entry that is not in the list or that `where` leaves out; an effect on a calculated value, or on a list without the fields it writes; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
 | 503 | Shrecknet (identity or Knowledge Graph) unavailable. |
 
 ### Rule packs (review slice)
@@ -1171,6 +1182,9 @@ JSON. The sandbox has a picker per entry input and a check box per boolean input
 The passions slice (2026-12-16) adds the step *Add up a list*. A property input's *Semantic type* takes several names with
 commas between them. The `where` of a `sum` is shown in words and edited in JSON.
 
+The history slice (2026-12-17) adds the input *Text*, with its default and whether it may stay empty. The roll panel and the
+sandbox have a text field for it, with room for 500 characters.
+
 ## Operations
 
 - Two new SQLite tables (`game_engine_rules`, `game_engine_executions`) are created by
@@ -1205,7 +1219,8 @@ commas between them. The `where` of a `sum` is shown in words and edited in JSON
 - The passions slice (2026-12-16) adds no table and no column, and existing documents are unchanged. Deploy ShreckWorld before
   ShreckOS. Rolling ShreckWorld back makes rules with a `sum`, a list of semantic types or a property reference fail
   validation, in published versions too; records of their runs stay readable.
-- The same holds for the creation slice (2026-12-16) and rules with an `{"entry": ..., "field": ...}` value.
+- The same holds for the creation slice (2026-12-16) and rules with an `{"entry": ..., "field": ...}` value, and for the history
+  slice (2026-12-17) and rules with a `text` input.
 
 ## Later slices
 

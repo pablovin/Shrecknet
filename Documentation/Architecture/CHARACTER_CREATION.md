@@ -1,6 +1,6 @@
 # Character creation: guided steps from a creation document
 
-Status: the server part is built (the document, the drafts and their API). The wizard in ShreckOS is the next slice. This
+Status: built (the document, the drafts and their API in ShreckWorld, and the wizard in ShreckOS). This
 page is the canonical design and the contract of the `shreck-creation/1` document.
 
 Related pages: [Creation drafts API](../API/SHRECKWORLD_GAME_ENGINE_API.md#creation-drafts) (the endpoints),
@@ -312,12 +312,27 @@ Every change needs the `expected_revision` the client has read, so two windows c
 
 Limits: 20 open drafts for each maker and world, 50 rolls of one step, 50 times starting over, 200 dice on one table step.
 
+## The wizard in ShreckOS
+
+*New character* on the Character Sheets list walks through a draft page by page and shows every step kind with an editor of its own. For
+players it is described in ShreckOS `documentations/features/CHARACTER_SHEETS.md`. What a client must do, and the wizard does:
+
+- **Leave everything to the server** except the points left while somebody clicks: limits, dice, calculated values and problems come
+  from the draft, and the texts of steps and problems are shown as they are, not translated.
+- **Skip a page without steps.** The answers of the steps left out stay stored and count again when the choice is changed back.
+- **Send one change at a time**, each with the revision of the last answer. After a 409 it reads the draft again.
+- **Say beside the roll button that every roll is kept** and that the Game Master sees them.
+- **Offer to finish again** (*Try again*) for a draft that is `finishing`: the server never makes the character twice. Game Masters and administrators may finish with open problems
+  (`accept_problems`); the character's history says so.
+- **Choose a player** for a draft made for somebody else. Game Masters read the names from Shrecknet's `GET /users/`.
+
 ## Operations
 
 - `create_schema` adds the table `game_engine_creations` and the nullable column `creation` on `shreckworld_ontology_entities` at startup. No manual migration.
 - The drafts are part of ShreckWorld's database and so of the `shreckworlds` [backup category](../Deployment/BACKUPS.md).
 - Deploy Shrecknet first (it has the batch endpoint), then ShreckWorld. With an older Shrecknet, drafts work without calculated
   values and can't be finished.
+- Deploy ShreckOS last. An older ShreckOS has no *New character* button, and drafts are not affected.
 - The document is world data, not part of a release. A bundle with a `creation` has format version 3, which an older ShreckWorld refuses.
 - Rollback: an older ShreckWorld ignores the column and the table. Finished characters are ordinary objects and are not touched.
 

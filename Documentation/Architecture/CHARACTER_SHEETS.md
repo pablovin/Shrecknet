@@ -1,6 +1,6 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 4** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 5a** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
@@ -324,7 +324,11 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 - World hub card **Character Sheets**, for every member: the `sheets` window at
   `/home/worlds/sheets/sheets?worldId=<ontology id>&objectId=<object id>`. It lists the objects
-  whose entity type has a layout. Characters are created in the Ledger.
+  whose entity type has a layout.
+- **New characters** are made on the same window with the [creation wizard](CHARACTER_CREATION.md#the-wizard-in-shreckos), where the entity type has a
+  creation document. A draft has its own address, `&creationId=<draft id>` in place of `objectId`. Types without a creation document are made in the Ledger.
+- **Export** on a sheet and **Import a character** on the list use the [transfer endpoints](KNOWLEDGE_GRAPH_TRANSFER.md). The import
+  first shows the dry run, with a choice between a copy and the object that is already there.
 - The sheet loads only the linked objects its layout names.
 - **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
   its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
@@ -364,5 +368,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-The wizard for [character creation](CHARACTER_CREATION.md) (its server part is built), buttons for export and import,
-portrait upload, and procedures that run from a sheet (a yearly phase, a manor).
+Portrait upload, a history sorted by year, and procedures that run from a sheet (a yearly phase, a manor).

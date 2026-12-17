@@ -84,6 +84,50 @@ class KnowledgeGraphObject(BaseModel):
     updated_at: str | None = None
 
 
+class KnowledgeGraphBatchObject(BaseModel):
+    ref: str
+    object: KnowledgeGraphObject
+
+
+class KnowledgeGraphBatch(BaseModel):
+    # False for a dry run and for a repeated request, whose objects already exist.
+    created: bool
+    objects: list[KnowledgeGraphBatchObject]
+    changed: KnowledgeGraphObject | None = None
+
+
+class KnowledgeGraphLeftOut(BaseModel):
+    object: str
+    kind: str
+    name: str
+    reason: str
+
+
+class KnowledgeGraphImportMatch(BaseModel):
+    id: str
+    alias: str
+    owner_id: int | None = None
+
+
+class KnowledgeGraphImportObject(BaseModel):
+    ref: str
+    entity: str
+    alias: str
+    # "create", "link" (to the stored object `object_id`) or "leave_out".
+    action: str
+    object_id: str | None = None
+    matches: list[KnowledgeGraphImportMatch] = Field(default_factory=list)
+
+
+class KnowledgeGraphImport(BaseModel):
+    created: bool
+    # Only of a preview: what `import_file` needs to store exactly this.
+    preview: str | None = None
+    object: KnowledgeGraphObject | None = None
+    objects: list[KnowledgeGraphImportObject] = Field(default_factory=list)
+    left_out: list[KnowledgeGraphLeftOut] = Field(default_factory=list)
+
+
 class KnowledgeGraphAPI:
     """Blueprint-built objects (`/knowledge-graph/ontologies/{ontology_id}`); values are keyed by property id."""
 
@@ -152,3 +196,46 @@ class KnowledgeGraphAPI:
     async def unlink(self, ontology_id: int, object_id: str, link_id: str) -> None:
         """Remove one outgoing link."""
         await self._client.raw_request("DELETE", self._path(ontology_id, f"/{object_id}/links/{link_id}"))
+
+    async def create_batch(self, ontology_id: int, *, idempotency_key: str, objects: list[dict[str, Any]],
+                           links: list[dict[str, Any]] | None = None, change: dict[str, Any] | None = None,
+                           owner_id: int | None = None, dry_run: bool = False) -> KnowledgeGraphBatch:
+        """Create several objects and their links in one transaction, once per idempotency key.
+
+        Each object has a `ref` of its own besides the arguments of `create()`; the ends of a link are
+        `{"ref": ...}` or `{"object_id": ...}`. `change` writes the values of one stored object with it.
+        """
+        payload: dict[str, Any] = {"idempotency_key": idempotency_key, "objects": objects, "links": links or [],
+                                   "dry_run": dry_run}
+        if change is not None:
+            payload["change"] = change
+        if owner_id is not None:
+            payload["owner_id"] = owner_id
+        data = await self._client.raw_request("POST", self._path(ontology_id, "/batch"), json=payload)
+        return KnowledgeGraphBatch.model_validate(data)
+
+    async def export(self, ontology_id: int, object_id: str) -> dict[str, Any]:
+        """The object and what belongs to it as a portable JSON document, without ids."""
+        return await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}/export"))
+
+    async def preview_import(self, ontology_id: int, file: dict[str, Any], *, idempotency_key: str,
+                             use: dict[str, str | None] | None = None,
+                             owner_id: int | None = None) -> KnowledgeGraphImport:
+        """What importing an exported document would do; nothing is stored.
+
+        `use` decides for single objects, by `ref`: the id of a stored object to link to, or None for a copy.
+        """
+        return await self._import(ontology_id, file, idempotency_key, use, owner_id, {"dry_run": True})
+
+    async def import_file(self, ontology_id: int, file: dict[str, Any], *, idempotency_key: str, preview: str,
+                          use: dict[str, str | None] | None = None,
+                          owner_id: int | None = None) -> KnowledgeGraphImport:
+        """Store what `preview_import()` with the same arguments showed; 409 when that no longer holds."""
+        return await self._import(ontology_id, file, idempotency_key, use, owner_id, {"preview": preview})
+
+    async def _import(self, ontology_id: int, file: dict[str, Any], idempotency_key: str,
+                      use: dict[str, str | None] | None, owner_id: int | None,
+                      mode: dict[str, Any]) -> KnowledgeGraphImport:
+        data = await self._client.raw_request("POST", self._path(ontology_id, "/import"), json={
+            "idempotency_key": idempotency_key, "file": file, "use": use or {}, "owner_id": owner_id, **mode})
+        return KnowledgeGraphImport.model_validate(data)

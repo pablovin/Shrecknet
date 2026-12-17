@@ -31,3 +31,24 @@ Link the object to another one through a blueprint relationship; returns the sou
 ### `unlink(self, ontology_id, object_id, link_id)`
 
 Remove one outgoing link.
+
+### `create_batch(self, ontology_id, *, idempotency_key, objects, links=None, change=None, owner_id=None, dry_run=False)`
+
+Create several objects and their links in one transaction, once per idempotency key.
+
+Each object has a `ref` of its own besides the arguments of `create()`; the ends of a link are
+`{"ref": ...}` or `{"object_id": ...}`. `change` writes the values of one stored object with it.
+
+### `export(self, ontology_id, object_id)`
+
+The object and what belongs to it as a portable JSON document, without ids.
+
+### `preview_import(self, ontology_id, file, *, idempotency_key, use=None, owner_id=None)`
+
+What importing an exported document would do; nothing is stored.
+
+`use` decides for single objects, by `ref`: the id of a stored object to link to, or None for a copy.
+
+### `import_file(self, ontology_id, file, *, idempotency_key, preview, use=None, owner_id=None)`
+
+Store what `preview_import()` with the same arguments showed; 409 when that no longer holds.

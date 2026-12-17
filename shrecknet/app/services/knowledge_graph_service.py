@@ -376,8 +376,16 @@ class KnowledgeGraphService:
             done = await self.store.batch(ontology_id, payload.idempotency_key)
             if done is not None:
                 return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
-        return await self._make_batch(ontology_id, payload, owner_id, digest, await self._blueprint(ontology_id, token),
-                                      actor, token)
+        blueprint = await self._blueprint(ontology_id, token)
+        try:
+            return await self._make_batch(ontology_id, payload, owner_id, digest, blueprint, actor, token)
+        except KnowledgeGraphError:
+            # A request with this key that ended meanwhile may be the very reason, such as the revision it
+            # raised. So a refusal always means that nothing was made with this key.
+            done = None if payload.dry_run else await self.store.batch(ontology_id, payload.idempotency_key)
+            if done is None:
+                raise
+            return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
 
     async def _make_batch(self, ontology_id: int, payload: KGBatchCreate, owner_id: int, digest: str,
                           blueprint: rules.BlueprintView, actor: User, token: str) -> KGBatchRead:

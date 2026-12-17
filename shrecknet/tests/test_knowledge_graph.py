@@ -724,6 +724,25 @@ async def test_a_race_in_the_store_undoes_the_batch(world):
     assert not late.created and len(store.nodes) == 3
 
 
+@pytest.mark.asyncio
+async def test_a_batch_refused_because_its_twin_was_faster_answers_as_a_repeat(world):
+    service, store = world["service"], world["store"]
+    knight, _, link = await _owned(world)
+    sale = _release("r", knight.id, link, change={"object_id": knight.id, "expected_revision": 1,
+                                                  "values": {GLORY: {"current_value": 7}}})
+    real = store.batch
+
+    async def just_before(*args):
+        store.batch = real
+        found = await real(*args)
+        assert (await service.create_batch(7, sale, actor=OWNER, token="t")).created
+        return found                                       # nothing yet, but the revision and the link are gone by now
+
+    store.batch = just_before
+    late = await service.create_batch(7, sale, actor=OWNER, token="t")
+    assert not late.created and late.changed.revision == 2 and late.changed.values[GLORY] == {"current_value": 7}
+
+
 def _release(key, holder, link_id, **more):
     return KGBatchCreate.model_validate({"idempotency_key": key, "release": [{"object_id": holder, "link_id": link_id}],
                                          **more})

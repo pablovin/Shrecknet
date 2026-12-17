@@ -489,6 +489,42 @@ def test_an_unknown_end_is_sent_again_as_it_was(world, late):
     assert call("GET")["money"] == 200
 
 
+@pytest.mark.parametrize("kind", ["purchase", "sale"])
+def test_a_request_overtaken_by_its_twin_answers_what_that_one_did(world, ids, kind):
+    """The twin carries the trade out after this request looked for its key and before it reads the character."""
+    call, graph = world
+    trade, body = (buy, {"good": "cart", "price": 300}) if kind == "purchase" else (sell, {"link_id": "link-1"})
+    real, done = graph.read, []
+
+    def slow(*args):
+        if not done:
+            done.append(None)
+            done.append(trade(call, idempotency_key="k", **body))
+        return real(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.integrations.knowledge_graph.read_object", slow)
+        assert trade(call, 200, idempotency_key="k", **body) == done[1]
+    assert len(graph.made) == len(trades()) == 1
+
+
+def test_a_trade_that_was_forgotten_while_it_was_made_is_kept(world):
+    from app.db.session import session_factory
+    call, graph = world
+    real = graph.batch
+
+    def turned_away(*args):
+        with session_factory()() as db:
+            db.query(GameTrade).delete()
+            db.commit()
+        return real(*args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.integrations.knowledge_graph.create_batch", turned_away)
+        first = buy(call, good="cart", idempotency_key="k")
+    assert buy(call, 200, good="cart", idempotency_key="k") == first and len(graph.made) == 1
+
+
 @pytest.mark.parametrize("status", [401, 403, 409, 422])
 def test_a_refusal_is_forgotten_and_the_next_try_is_worked_out_anew(world, ids, status):
     call, graph = world

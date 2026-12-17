@@ -315,20 +315,29 @@ def _trade(session: Session, world: WorldScope, object_id: str, kind: str, paylo
     row = _earlier(session, principal, key, digest)
     again = row is not None
     if row is None:
-        stall = _Stall(session, world, object_id, token, read_object)
-        stall.require_trader()
-        row = GameTrade(world_id=world.id, ontology_id=stall.ontology_id, object_id=object_id, kind=kind, digest=digest,
-                        actor_id=principal.user_id, idempotency_key=key, **build(stall))
-        session.add(row)
         try:
-            session.commit()
-        except IntegrityError:  # the same key arrived twice at once
+            stall = _Stall(session, world, object_id, token, read_object)
+            stall.require_trader()
+            row = GameTrade(world_id=world.id, ontology_id=stall.ontology_id, object_id=object_id, kind=kind, digest=digest,
+                            actor_id=principal.user_id, idempotency_key=key, **build(stall))
+        except HTTPException:
+            # The same key arrived twice at once, and the other request has spent the money or sold the thing.
             session.rollback()
             row, again = _earlier(session, principal, key, digest), True
             if row is None:
-                raise HTTPException(409, "This trade was refused a moment ago. Try again.") from None
+                raise
+        else:
+            session.add(row)
+            try:
+                session.commit()
+            except IntegrityError:  # the same key arrived twice at once
+                session.rollback()
+                row, again = _earlier(session, principal, key, digest), True
+                if row is None:
+                    raise HTTPException(409, "This trade was refused a moment ago. Try again.") from None
     if row.status == "done":
         return row, False
+    kept = {column.key: getattr(row, column.key) for column in GameTrade.__table__.columns}
     trade_id, ontology_id, request = row.id, row.ontology_id, row.request
     try:
         made = write_batch(ontology_id, token, {"idempotency_key": f"trade-{trade_id}", **request})
@@ -342,8 +351,12 @@ def _trade(session: Session, world: WorldScope, object_id: str, kind: str, paylo
             raise HTTPException(exc.status, str(exc)) from exc
         raise HTTPException(503, "Shrecknet gave no clear answer, so the trade may have happened or not. Send it again: "
                                  f"nothing is paid twice. ({exc})") from exc
-    changes = {"thing_id": made[THING].id} if THING in made else {}
-    session.execute(update(GameTrade).where(GameTrade.id == trade_id).values(status="done", request=None, **changes))
+    changes = {"status": "done", "request": None, **({"thing_id": made[THING].id} if THING in made else {})}
+    if not session.execute(update(GameTrade).where(GameTrade.id == trade_id).values(**changes)).rowcount:
+        # Another request with this key was turned away and forgot the trade: keep it, or the next one pays again.
+        session.expunge(row)
+        row = GameTrade(**{**kept, **changes})
+        session.add(row)
     session.commit()
     session.refresh(row)
     return row, not again

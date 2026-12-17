@@ -6,6 +6,7 @@ import json
 
 import httpx
 import pytest
+import pytest_asyncio
 from fastapi import FastAPI
 from test_knowledge_graph import (  # noqa: F401  (`world` is a fixture)
     GAME_MASTER,
@@ -67,7 +68,7 @@ async def _link(service, relationship, source, target, *, actor=OWNER):
                               actor=actor, token="t")
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def knight(world):  # noqa: F811
     """World 7 has Enid with a horse (and its sire), a sword and a manor that Percival holds too; world 9 is empty."""
     world["blueprint"] = _blueprint()

@@ -358,6 +358,15 @@ def _times(number: int) -> str:
     return "once" if number == 1 else "twice" if number == 2 else f"{number} times"
 
 
+def _placed(document: CreationDocument, problem: Mapping[str, Any]) -> str:
+    """A step's problem with the title of its step, else of its page: "Traits: 1 point left"."""
+    for page in document.pages:
+        for step in page.steps:
+            if step.key == problem.get("step"):
+                return f"{step.title or page.title}: {problem['message']}"
+    return problem["message"]
+
+
 def record_text(row: GameCreation, document: CreationDocument, state: Mapping[str, Any],
                 waived: Iterable[str]) -> str:
     """How the object was made, for its own record."""
@@ -392,14 +401,15 @@ def finish(session: Session, world: WorldScope, creation_id: str, payload: Creat
         if not state["name"].strip():
             raise HTTPException(422, "Give it a name first")
         blueprint = rules.world_blueprint(session, row.ontology_id)
-        problems = [problem["message"] for problem in state["problems"]]
-        problems += build_request(blueprint, row, state)[1]
+        unbuilt = build_request(blueprint, row, state)[1]
+        problems = [problem["message"] for problem in state["problems"]] + unbuilt
         if problems and not payload.accept_problems:
             raise HTTPException(422, {"message": "Something is still wrong", "errors": [
                 {"message": message} for message in problems]})
         if problems and not is_game_master(principal):
             raise HTTPException(403, "Only a Game Master or an administrator can accept what is still wrong")
-        request, _ = build_request(blueprint, row, state, record_text(row, document, state, problems))
+        waived = [_placed(document, problem) for problem in state["problems"]] + unbuilt
+        request, _ = build_request(blueprint, row, state, record_text(row, document, state, waived))
         _save(session, row, status="finishing", request=request)
     try:
         made = write_batch(row.ontology_id, token, row.request)

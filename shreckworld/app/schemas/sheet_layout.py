@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
 
 LAYOUT_FORMAT = "shreck-sheet-layout/1"
 MAX_LAYOUT_CHARS = 64_000
@@ -63,10 +63,28 @@ class Source(_Strict):
     where: Where | None = None
 
 
+class Unit(_Strict):
+    """One unit of a number, such as a pound of 240 pence."""
+    label: Annotated[str, Field(min_length=1, max_length=10)]
+    size: int = Field(ge=1, le=1_000_000_000)
+    before: bool = False
+
+
+def _falling(units: list[Unit]) -> list[Unit]:
+    if units[-1].size != 1 or any(a.size <= b.size for a, b in zip(units, units[1:])):
+        raise ValueError("list the units from the largest to the smallest, which has size 1")
+    return units
+
+
+# How a whole number is shown: 2040 as "£8 120d".
+Units = Annotated[list[Unit], Field(min_length=1, max_length=4), AfterValidator(_falling)]
+
+
 class PropertyField(_Strict):
     property: Name
     slot: SlotName = "current_value"
     label: Label | None = None
+    units: Units | None = None
 
 
 class LinkedField(_Strict):
@@ -77,8 +95,17 @@ class LinkedField(_Strict):
     join: str = Field(default=", ", min_length=1, max_length=10)
 
 
-# A plain string is short for {"property": "<name>"}.
-SheetField = Union[Name, PropertyField, LinkedField]
+def _field_form(value: object) -> str:
+    if isinstance(value, dict):
+        return "linked" if "linked" in value else "property"
+    return {PropertyField: "property", LinkedField: "linked"}.get(type(value), "name")
+
+
+# A plain string is short for {"property": "<name>"}. Told apart by shape, like FollowUpNumber below.
+SheetField = Annotated[
+    Union[Annotated[Name, Tag("name")], Annotated[PropertyField, Tag("property")], Annotated[LinkedField, Tag("linked")]],
+    Discriminator(_field_form),
+]
 Fields = Annotated[list[SheetField], Field(min_length=1, max_length=100)]
 
 
@@ -237,10 +264,17 @@ class EntryColumn(_Strict):
     label: Label
     field: RuleKey
     roll: Name | None = None
+    units: Units | None = None
+
+
+class EntrySort(_Strict):
+    """The order of the entries: by a field, with the empty ones last; equal ones as they were added."""
+    field: RuleKey
+    descending: bool = False
 
 
 class EntriesBlock(_Block):
-    """One row per entry of a list property (wounds), in the order they were added.
+    """One row per entry of a list property (wounds), in the order they were added or as `sort` says.
 
     `then` offers another rule for the same entry after the outcomes it lists of a column's rule.
     `remove` lets whoever may change the values take an entry out by hand; `empty` is the text
@@ -248,6 +282,7 @@ class EntriesBlock(_Block):
     type: Literal["entries"]
     property: Name
     columns: list[EntryColumn] = Field(min_length=1, max_length=8)
+    sort: EntrySort | None = None
     remove: bool = False
     empty: Label | None = None
     then: NextRules | None = None

@@ -404,6 +404,16 @@ def test_only_a_game_master_accepts_what_is_still_wrong(world, ids):
     assert log[-1]["event"].endswith("Accepted by a Game Master although: Too weak.")
 
 
+def test_an_accepted_problem_names_its_step_or_page(world, ids):
+    call, graph, dice = world
+    draft = ready(call, dice, ids)
+    draft = fill(call, draft, stats={"points": {"Arm": 4, "Leg": 5}})
+    _as("gm", "4")
+    call("POST", f"/{draft['id']}/finish", expected_revision=draft["revision"], accept_problems=True)
+    log = graph.sent[0]["objects"][0]["values"][ids["Log"]]["current_value"]
+    assert log[-1]["event"].endswith("Accepted by a Game Master although: All: 1 point left.")
+
+
 def test_names_the_world_lacks_are_problems(world, ids):
     from app.db.session import session_factory
     call, graph, dice = world

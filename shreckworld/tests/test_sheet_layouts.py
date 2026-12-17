@@ -38,6 +38,7 @@ LAYOUT = {
                 {"blocks": [{"type": "list", "group": "Skill", "columns": 2}]},
                 {"blocks": [{"type": "list", "style": "table", "headers": ["Statistic", "Value"], "fields": [
                     "Speed", {"property": "Hit Points", "slot": "maximum", "label": "HP"},
+                    {"property": "Money", "units": [{"label": "£", "size": 240, "before": True}, {"label": "d", "size": 1}]},
                     {"linked": {"relationship": "owns", "entity": "Armour"}, "property": "Points",
                      "label": "Armour", "join": " + "}]}]}]},
             {"type": "linked", "source": {"relationship": "rides", "where": {"property": "Kind", "in": ["Charger"]}},
@@ -45,7 +46,7 @@ LAYOUT = {
             {"type": "text", "description": True}]},
         {"width": 3, "blocks": [
             {"type": "pairs", "group": "Trait", "total": 20, "roll": "Trait Roll", "opposite_roll": "Opposite Trait Roll"},
-            {"type": "entries", "title": "Wounds", "property": "Wounds", "remove": True, "empty": "Unhurt", "columns": [
+            {"type": "entries", "title": "Wounds", "property": "Wounds", "remove": True, "empty": "Unhurt", "sort": {"field": "damage", "descending": True}, "columns": [
                 {"label": "Wound", "field": "kind"}, {"label": "DMG", "field": "damage", "roll": "First Aid"}],
              "then": {"healed": {"roll": "Rest"}}},
             {"type": "actions", "buttons": [{"roll": "Week of Rest"}, {
@@ -115,6 +116,13 @@ def test_a_follow_up_number_may_come_from_the_linked_object():
     (changed([*BLOCKS, 0], {"type": "entries", "property": "Wounds", "columns": [{"label": "DMG"}]}), "field"),
     (changed([*BLOCKS, 0], {"type": "entries", "property": "Wounds", "columns": [{"label": "DMG", "field": "damage"}],
                             "then": {"healed": {"roll": "Rest"}}}), "needs a column with 'roll'"),
+    (changed([*BLOCKS, 0], {"type": "entries", "property": "Log", "columns": [{"label": "Year", "field": "year"}],
+                            "sort": {"by": "year"}}), "sort"),
+    (changed([*BLOCKS, 0], {"type": "entries", "property": "Log", "columns": [
+        {"label": "Cost", "field": "cost", "units": [{"label": "d", "size": 1}, {"label": "£", "size": 240}]}]}),
+     "from the largest to the smallest"),
+    (changed([*BLOCKS, 0], {"type": "stats", "fields": [{"property": "Money", "units": [{"label": "£", "size": 240}]}]}),
+     "which has size 1"),
     (changed([*BLOCKS, 0], {"type": "actions", "buttons": [{"label": "Rest"}]}), "roll"),
     (changed([*BLOCKS, 0], {"type": "actions", "buttons": [{"roll": "Rest", "then": {"major": {}}}]}), "then.major.roll"),
     (changed([*BLOCKS, 3, "columns", 0], {"label": "Weapon"}), "give one of 'name'"),

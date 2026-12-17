@@ -1,6 +1,6 @@
 # Character sheets: play sheets from a layout document
 
-Status: **slices 1 to 5a** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import). This page is the canonical design of the play sheet in ShreckOS and
+Status: **slices 1 to 5a, and 5b part 1** (the look; click to roll; calculated values and damage; wounds, healing and rest; passions and bonuses; new characters, export and import; history, Glory and money). This page is the canonical design of the play sheet in ShreckOS and
 the contract of the `shreck-sheet-layout/1` document. Every decision below can be changed in review.
 
 Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout is stored, edited
@@ -220,6 +220,25 @@ values stay the stored ones; the result card lists the bonuses that the roll cou
 A bonus on a two-sided property is stored for its first side. On the second side's roll the same entry counts the other way
 round, and the card shows it that way: +10 on Cowardly is stored as −10 on Valorous.
 
+### 16. A log is a list in an order, and a number can be shown in units
+
+A history and a money log are [list properties](LIST_PROPERTIES.md) drawn by `entries` blocks. Two keys make them readable:
+
+- `sort` orders the rows by a field. Entries without a value there come last, and equal ones stay in the order they were
+  added. Only the view is sorted: the stored list is not.
+- `units` shows a whole number in larger units. With £1 as 240 denarii, 2040 is "£8 120d". The stored value, the Ledger and the
+  roll log keep the plain number.
+
+```json
+{"type": "entries", "title": "Money Log", "property": "Money Log", "sort": {"field": "year"}, "columns": [
+  {"label": "What", "field": "what"},
+  {"label": "Amount", "field": "amount", "units": [{"label": "£", "size": 240, "before": true}, {"label": "d", "size": 1}]}]}
+```
+
+What fills such a list is world data. In Pendragon *Gain Glory* writes a deed that is "not counted yet", a formula adds those up as
+Session Glory, and *Tally Glory* moves the sum to the knight's Glory and marks the deeds as counted. Taking out a deed by hand lowers
+the Session Glory if it was not counted yet, and changes nothing otherwise.
+
 ## Layout document
 
 ```json
@@ -257,6 +276,7 @@ A field is one labelled value:
 | --- | --- |
 | `"Sword"` | The object's property, its `current_value`. |
 | `{"property": "Hit Points", "slot": "maximum", "label": "HP"}` | Another value slot, or another label. |
+| `{"property": "Money", "units": [{"label": "£", "size": 240, "before": true}, {"label": "d", "size": 1}]}` | A whole number in units (decision 16). |
 | `{"linked": <source>, "label": "Weapons"}` | The names of linked objects, each opening its sheet. |
 | `{"linked": <source>, "property": "Armour Points", "label": "Armour", "join": "+"}` | One property of each linked object, joined (`7+6`). Not added up. |
 
@@ -265,6 +285,9 @@ A **source** picks linked objects: `{"relationship": "owns", "direction": "outgo
 `direction` is `outgoing` (default) or `incoming`. `entity` keeps one entity type and its
 descendants. `where` compares a property's text with `in` or `not_in`, ignoring case. Objects are
 listed in the order they were linked.
+
+**`units`** has 1 to 4 units from the largest to the smallest, which has `size` 1. `label` has at most 10 characters and stands
+after the number, or in front of it with `"before": true`.
 
 ### Blocks
 
@@ -281,7 +304,7 @@ offers next (decision 15).
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `then`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side), `then` (both sides) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
-| `entries` | One row per entry of a list property, oldest first (decision 13) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`; `remove` (default `false`), `empty` (the text of an empty list), `then` (needs a column with a `roll`, decision 15) |
+| `entries` | One row per entry of a list property, oldest first or as `sort` says (decisions 13 and 16) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`, `units`; `sort`: `field`, `descending` (default `false`); `remove` (default `false`), `empty` (the text of an empty list), `then` (needs a column with a `roll`, decision 15) |
 | `actions` | A button per rule of the whole sheet (decision 14) | `buttons` (1 to 12): `roll`, `label` (default: the rule's name), `then`: `{outcome key: {"roll", "numbers"}}` |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
@@ -359,6 +382,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - The blocks `entries` and `actions` (slice 4a) follow the same rule, except that an older ShreckOS lists them as
   layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
 - `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
+- `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -368,4 +392,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Portrait upload, a history sorted by year, and procedures that run from a sheet (a yearly phase, a manor).
+Buying and selling (a market on the sheet), portrait upload, a print view, and procedures that run from a sheet (a yearly phase, a manor).

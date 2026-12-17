@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
 
-from app.services.game_rule_engine import MAX_INPUTS
+from app.services.game_rule_engine import MAX_ENTRY_TEXT, MAX_INPUTS
 
 ListEntry = dict[str, Any]  # {"id": ..., <field>: <value>}
 
@@ -114,8 +114,8 @@ class RuleTemplate(Strict):
 class RunInputsCreate(Strict):
     # Object and linked input key -> Knowledge Graph object id; property input key -> blueprint
     # property id; entry input key -> the entry's id; number input key -> the number (optional when
-    # the input has a default); boolean input key -> true or false (optional). Property inputs that
-    # the rule finds by name are not sent.
+    # the input has a default); boolean input key -> true or false (optional); text input key -> the
+    # text. Property inputs that the rule finds by name are not sent.
     inputs: dict[str, StrictStr | StrictBool | StrictInt | StrictFloat] = Field(max_length=MAX_INPUTS)
 
     @field_validator("inputs")
@@ -124,8 +124,9 @@ class RunInputsCreate(Strict):
         for key, item in value.items():
             if len(key) > 40:
                 raise ValueError("Input keys have at most 40 characters")
-            if isinstance(item, str) and not 1 <= len(item) <= 64:
-                raise ValueError("Input ids must be 1 to 64 characters")
+            # The length of an id is checked with the rule, which says which inputs are ids.
+            if isinstance(item, str) and len(item) > MAX_ENTRY_TEXT:
+                raise ValueError(f"Input texts have at most {MAX_ENTRY_TEXT} characters")
             if not isinstance(item, str) and (not math.isfinite(item) or abs(item) > 1e12):
                 raise ValueError("Input numbers must be finite")
         return value

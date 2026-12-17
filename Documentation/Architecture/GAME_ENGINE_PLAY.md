@@ -322,7 +322,7 @@ POST /api/v1/game-engine/worlds/<world id>/rules/<definition id>/runs
 
 `inputs` follows the sandbox (an object id per object and linked input, a property id per
 property input chosen by semantic type, an entry id per entry input, a number per number input that has no
-default, optionally `true` or `false` per boolean input). The response is the execution
+default, optionally `true` or `false` per boolean input, a text per text input that has no default and is not optional). The response is the execution
 record of the rules page with `mode: "live"` and
 
 ```json
@@ -369,7 +369,7 @@ record back with 200.
 | 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
 | 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
-| 422 | A `dice` field; invalid inputs, objects or values (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
+| 422 | A `dice` field; invalid inputs, objects, values or texts (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
 | 503 | Shrecknet unavailable. |
 
 A write that fails after the roll is not an HTTP error: the run answers 201 and the effect's
@@ -412,6 +412,9 @@ Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start t
 one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
 opens only when the rule needs more. Decision 12 there adds the rolls of an attacks table, which use
 `linked_inputs`, and decisions 13 and 14 lists of entries (`entry_inputs`) and buttons (`action`). Decision 15 adds passions and bonuses.
+
+The panel has a text field for each `text` input of the rule (2026-12-17). One without a default that is not optional must be filled
+in before *Roll* or *Apply* works.
 
 In a rule **without dice** the panel doesn't choose for the player when there are several possible properties or
 entries: *Apply* stays disabled until they choose. One click there changes the sheet, and a bonus on

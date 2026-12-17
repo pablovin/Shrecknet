@@ -92,6 +92,11 @@ A formula is a number, `true`/`false`, a property, or an operator object with on
 | `{"property": "Hit Points", "slot": "maximum"}` | Another value slot. |
 | `{"property": "Armour Points", "linked": <source>, "take": "sum"}` | The same property of linked objects. |
 | `{"property_named_by": "Damage Base", "linked": <source>}` | The property whose *name* is written in this object's "Damage Base". Works without `linked` too. |
+| `{"entries": "History", "field": "glory", "where": {"open": true}}` | The sum of a number field over the entries of the object's own [list property](LIST_PROPERTIES.md) that fit `where`, or over all of them without it. |
+
+A sum over entries takes 1 to 20 `field: value` pairs in `where`, each a number, true/false or a text that must be equal. An empty
+true/false field counts as false, and an entry whose `field` is empty is skipped. No fitting entry gives 0, never "no result".
+A property that is no list, a field it lacks and a field without numbers are errors. It can't be combined with `linked`.
 
 A **source** is the one of [sheet layouts](CHARACTER_SHEETS.md#fields): `relationship` (required),
 `direction` (`outgoing`, the default, or `incoming`), `entity` (the type and its descendants) and `where`
@@ -143,6 +148,7 @@ The blueprint is world data, not part of a release. Formulas in use:
 | Healing Rate | `round(CON ÷ 5)` |
 | Movement Rate | `round((STR + DEX) ÷ 2) + 5` |
 | Weapon: Damage | The owner's value named in *Damage Base*, plus *Damage Bonus* |
+| Session Glory | The Glory of the entries of *History* that are not counted yet |
 
 A weapon needs exactly one owning knight. With two owners there is no "owner's damage", so the typed value
 counts.
@@ -169,5 +175,7 @@ Code: `shreckrules/`, `shrecknet/app/services/knowledge_graph_formulas.py` (pure
   is not calculated; the typed values count.
 - Rules that use `round` can give a different result for exact halves (decision 7). Published versions are
   affected too, because the engine changed and not the rule.
+- Sums over `entries` (2026-12-17): an older ShreckWorld refuses to save such a formula (HTTP 422), and an older Shrecknet gives
+  it no result, so the typed value counts. Deploy both together.
 - Rollback: older images ignore the key `formula`, so the typed values count again. Values that were never
   typed are then empty.

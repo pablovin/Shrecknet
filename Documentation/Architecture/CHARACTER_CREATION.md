@@ -94,7 +94,8 @@ the key `creation-<draft id>`:
 ### 8. The character says how it was made
 
 With a `record`, the finished character gets one entry in a list property: the method, how often something was rolled again
-or started over, the values to be agreed with the Game Master, and what a Game Master accepted although it was wrong.
+or started over, the values to be agreed with the Game Master, and what a Game Master accepted although it was wrong. Each of those
+problems names its step, or its page when the step has no title: "Traits: 1 point left".
 
 ```text
 New robot: Bought. Rolled again twice (once because an earlier choice changed). To be agreed with the Game Master: Oil 50 (standard 0).

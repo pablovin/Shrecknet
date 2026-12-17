@@ -263,11 +263,14 @@ def primary_key(document: dict[str, Any]) -> str:
     return next(item["key"] for item in document["inputs"] if item["kind"] == "object")
 
 
+MAX_ID = 64
+
+
 class RunInputs:
     """A run request resolved against its document: objects read from the Knowledge Graph.
 
     `properties` holds the ids chosen for property inputs (a property) and entry inputs (a list
-    entry); `numbers` the values of number and check box inputs.
+    entry); `numbers` the values of number, check box and text inputs.
     """
 
     def __init__(self, objects: dict[str, dict[str, Any]], properties: dict[str, str], numbers: dict[str, Any],
@@ -282,12 +285,13 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
     inputs = {item["key"]: item for item in document["inputs"] if not engine.found_by_name(item)}
     missing = sorted(key for key, item in inputs.items() if key not in given and not engine.has_default(item))
     unknown = sorted(set(given) - set(inputs))
-    wrong = sorted(key for key, value in given.items() if key in inputs
-                   and engine.value_kind(value) != engine.VALUE_KINDS.get(inputs[key]["kind"]))
+    wrong = sorted(key for key, value in given.items() if key in inputs and (
+        engine.value_kind(value) != engine.VALUE_KINDS.get(inputs[key]["kind"])
+        or (isinstance(value, str) and inputs[key]["kind"] != "text" and not 1 <= len(value) <= MAX_ID)))
     if missing or unknown or wrong:
         parts = ([f"missing inputs: {', '.join(missing)}"] if missing else []) + \
                 ([f"unknown inputs: {', '.join(unknown)}"] if unknown else []) + \
-                ([f"expected an id, a number or true/false: {', '.join(wrong)}"] if wrong else [])
+                ([f"expected an id, a number, true/false or text: {', '.join(wrong)}"] if wrong else [])
         raise HTTPException(422, "Invalid inputs (" + "; ".join(parts) + ")")
 
     cache: dict[str, dict[str, Any]] = {}
@@ -300,7 +304,7 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
             if object_id not in cache:
                 cache[object_id] = read_object(ontology_id, object_id, token).model_dump()
             objects[key] = cache[object_id]
-        elif item["kind"] in engine.VALUE_KINDS:
+        elif item["kind"] == "text" or item["kind"] in engine.VALUE_KINDS:
             if key in given:
                 numbers[key] = given[key]
         else:

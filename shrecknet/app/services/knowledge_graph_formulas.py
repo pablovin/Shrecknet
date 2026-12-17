@@ -22,7 +22,8 @@ from shreckrules import expressions as ex
 from shreckrules.dice import Dice, parse_dice
 from shreckrules.formulas import FormulaError, NoValue, evaluate_formula, validate_formula
 
-from app.services.knowledge_graph_rules import CURRENT_VALUE, BlueprintView, formula_slots, same_name, slot_spec
+from app.services.knowledge_graph_rules import (
+    CURRENT_VALUE, BlueprintView, entry_fields, formula_slots, same_name, slot_spec)
 
 # Linked objects one calculation may read, all formulas of the object together.
 MAX_LINKED_OBJECTS = 200
@@ -172,6 +173,8 @@ class _Calculator:
 
     # -- operands --------------------------------------------------------
     def operand(self, object_id: str, operand: Mapping[str, Any]) -> Any:
+        if "entries" in operand:
+            return self.entries(object_id, operand)
         slot = operand.get("slot", CURRENT_VALUE)
         name = operand.get("property")
         if name is None:
@@ -208,6 +211,31 @@ class _Calculator:
         if len(values) == 1:
             return values[0]
         return ex.apply({"sum": "add", "highest": "max", "lowest": "min"}[take], values)
+
+    def entries(self, object_id: str, operand: Mapping[str, Any]) -> Any:
+        """The sum of a number field over the entries that fit; 0 when there are none.
+
+        As in a rule's `sum`, an empty true/false field counts as false and an empty number is skipped.
+        """
+        prop = self.property(object_id, operand["entries"])
+        fields, where = entry_fields(prop), operand.get("where") or {}
+        if fields is None:
+            raise ex.ExpressionError(f"{prop['name']} is not a list with entry fields")
+        for name in (operand["field"], *where):
+            if name not in fields:
+                raise ex.ExpressionError(f"the entries of {prop['name']} have no field {name!r}")
+        if fields[operand["field"]].get("type") not in ("integer", "number"):
+            raise ex.ExpressionError(f"{prop['name']} ({operand['field']}) holds no numbers")
+
+        def fits(entry: Mapping[str, Any], name: str, wanted: Any) -> bool:
+            found = entry.get(name)
+            if isinstance(wanted, bool):
+                return bool(found) is wanted
+            return not isinstance(found, bool) and found == wanted
+
+        stored = self.raw(object_id, prop, CURRENT_VALUE)
+        return sum(entry[operand["field"]] for entry in stored if entry.get(operand["field"]) is not None
+                   and all(fits(entry, name, wanted) for name, wanted in where.items())) if stored else 0
 
     def alias(self, object_id: str) -> str:
         return str((self.data.objects[object_id] or {}).get("alias") or "The object")

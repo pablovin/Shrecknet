@@ -44,8 +44,9 @@ SETTABLE_TYPES = {"integer", "number", "boolean"}
 LIST_EFFECTS = {"add", "change", "remove"}
 # What an effect can write into an entry about another input, and the type of field that holds it: a
 # property input's id (the entry then aims at that property, as `sum` matches it) or its name, or a text
-# of the entry that an entry input chose (`{"entry": <input>, "field": <field>}`).
-REFERENCES = {"property": "property", "name": "text", "entry": "text"}
+# of the entry that an entry input chose (`{"entry": <input>, "field": <field>}`), or what was typed for a
+# text input.
+REFERENCES = {"property": "property", "name": "text", "entry": "text", "text": "text"}
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLOT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 
@@ -84,12 +85,12 @@ def found_by_name(item: Mapping[str, Any]) -> bool:
 
 
 def reference(value: Any) -> tuple[str, Any] | None:
-    """`("property" | "name" | "entry", input key)` when an entry value refers to an input."""
+    """`("property" | "name" | "entry" | "text", input key)` when an entry value refers to an input."""
     if isinstance(value, Mapping) and set(value) == {"entry", "field"}:
         return "entry", value["entry"]
     if isinstance(value, Mapping) and len(value) == 1:
         (kind, key), = value.items()
-        if kind in ("property", "name"):
+        if kind in ("property", "name", "text"):
             return kind, key
     return None
 
@@ -101,12 +102,13 @@ def semantic_types(item: Mapping[str, Any]) -> list[str]:
 
 
 def has_default(item: Mapping[str, Any]) -> bool:
-    """A value input that may be left out of a run or a call (an unticked box is false)."""
-    return item["kind"] == "boolean" or (item["kind"] == "number" and "default" in item)
+    """An input that may be left out of a run or a call (an unticked box is false)."""
+    return (item["kind"] == "boolean" or (item["kind"] in ("number", "text") and "default" in item)
+            or (item["kind"] == "text" and bool(item.get("optional"))))
 
 
 def value_kind(value: Any) -> str | None:
-    """The type of a value given for an input: a number, true/false, or None for an id."""
+    """The type of a value given for an input: a number, true/false, or None for an id or a text."""
     return None if isinstance(value, str) else BOOLEAN if isinstance(value, bool) else NUMBER
 
 
@@ -388,6 +390,9 @@ class _Validator:
                     self.error(f"{where}.entry", "Must name an entry input")
                 if not isinstance(value["field"], str) or not KEY_PATTERN.match(value["field"]):
                     self.error(f"{where}.field", "Must match ^[a-z][a-z0-9_]{0,39}$")
+            elif found is not None and found[0] == "text":
+                if self.named(found[1]).get("kind") != "text":
+                    self.error(f"{where}.text", "Must name a text input")
             elif found is not None:
                 self.written_property(f"{where}.{found[0]}", found[1])
             elif self.expression(where, value, variables) == DICE:
@@ -454,9 +459,9 @@ class _Validator:
         for key, binding in bindings.items():
             where = f"{path}.inputs.{key}"
             if isinstance(binding, str):
-                if input_kinds.get(binding) not in OBJECT_KINDS | {"property", "entry"}:
+                if input_kinds.get(binding) not in OBJECT_KINDS | {"property", "entry", "text"}:
                     reported.add(key)
-                    self.error(where, "Must name an object, linked, property or entry input of this rule "
+                    self.error(where, "Must name an object, linked, property, entry or text input of this rule "
                                       "(pass numbers as an expression)")
             else:
                 types[key] = self.expression(where, binding, variables)
@@ -500,6 +505,8 @@ class _Validator:
                 self.error(where, "Must name a property input of this rule")
             elif item["kind"] == "entry" and not (isinstance(binding, str) and input_kinds.get(binding) == "entry"):
                 self.error(where, "Must name an entry input of this rule")
+            elif item["kind"] == "text" and not (isinstance(binding, str) and input_kinds.get(binding) == "text"):
+                self.error(where, "Must name a text input of this rule")
             elif item["kind"] in VALUE_KINDS and isinstance(binding, str):
                 self.error(where, "Must be a number expression" if item["kind"] == "number" else "Must be a condition")
             elif item["kind"] in VALUE_KINDS and types.get(key) not in (None, VALUE_KINDS[item["kind"]]):
@@ -630,13 +637,20 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
         elif kind == "number":
             v.keys(path, item, {"key", "kind", "label", "default", "min", "max", "integer"}, {"key", "kind", "label"})
             v.number_input(path, item)
+        elif kind == "text":
+            v.keys(path, item, {"key", "kind", "label", "default", "optional"}, {"key", "kind", "label"})
+            default = item.get("default", "-")
+            if not isinstance(default, str) or not default.strip() or len(default) > MAX_ENTRY_TEXT:
+                v.error(f"{path}.default", f"Must be non-empty text of at most {MAX_ENTRY_TEXT} characters")
+            if not isinstance(item.get("optional", False), bool):
+                v.error(f"{path}.optional", "Must be true or false")
         else:
-            v.error(f"{path}.kind", "Must be 'object', 'linked', 'property', 'entry', 'number' or 'boolean'")
+            v.error(f"{path}.kind", "Must be 'object', 'linked', 'property', 'entry', 'number', 'boolean' or 'text'")
         if "label" in item:
             v.label(f"{path}.label", item["label"])
         if isinstance(key, str) and key not in names:
             names.add(key)
-            if isinstance(kind, str) and kind in OBJECT_KINDS | {"property", "entry"} | set(VALUE_KINDS):
+            if isinstance(kind, str) and kind in OBJECT_KINDS | {"property", "entry", "text"} | set(VALUE_KINDS):
                 input_kinds[key] = kind
                 v.inputs[key] = item
                 if kind in VALUE_KINDS:
@@ -1308,6 +1322,19 @@ def _number_value(item: Mapping[str, Any], numbers: Mapping[str, Any]) -> int | 
     return value
 
 
+def _text_value(item: Mapping[str, Any], given: Mapping[str, Any]) -> str | None:
+    """What was typed for a text input, else its default; None when an optional one stays empty."""
+    value = given.get(item["key"], "")
+    if not isinstance(value, str):
+        raise RuleRunError(f"{item['label']} must be text")
+    value = value.strip() or item.get("default")
+    if value is None and not item.get("optional"):
+        raise RuleRunError(f"Fill in {item['label']}")
+    if value is not None and len(value) > MAX_ENTRY_TEXT:
+        raise RuleRunError(f"{item['label']} has at most {MAX_ENTRY_TEXT} characters")
+    return value
+
+
 def _check_fields(prop: Mapping[str, Any], names: Iterable[str]) -> Mapping[str, Mapping[str, Any]]:
     """A list property's entry fields; RuleRunError when it is no list or lacks one of `names`."""
     fields = entry_fields(prop)
@@ -1373,6 +1400,9 @@ class _Runner:
                 if not isinstance(variables[key], bool):
                     raise RuleRunError(f"{item['label']} must be true or false")
                 resolved[key] = {"kind": "boolean", "value": variables[key]}
+                continue
+            if kind == "text":
+                resolved[key] = {"kind": "text", "value": _text_value(item, numbers)}
                 continue
             if kind == "entry":
                 found, prop = resolved[item["list"]], chosen[item["list"]]
@@ -1489,6 +1519,10 @@ class _Runner:
                         values[name] = _safe_evaluate(expr, variables, where)
                     elif kind == "entry":
                         values[name] = resolved[source]["entry"][expr["field"]]
+                    elif kind == "text":
+                        # Nothing typed: a new entry lacks the field, a changed one keeps it.
+                        if resolved[source]["value"] is not None:
+                            values[name] = resolved[source]["value"]
                     else:
                         values[name] = resolved[source]["property_id" if kind == "property" else "name"]
                 self.apply_list_effect(effect, target, obj, prop, chosen_id, values)
@@ -1547,9 +1581,10 @@ class _Runner:
                 properties: Mapping[str, str], numbers: Mapping[str, Any], prefix: str = "",
                 depth: int = 0) -> dict[str, Any]:
         resolved, chosen, variables = self.resolve(document, objects, properties, numbers)
-        # What a call can pass on: the chosen properties and entries, and the properties found by name.
+        # What a call can pass on: the chosen properties and entries, the properties found by name, and texts.
         properties = {**properties, **{key: item["property_id"] for key, item in resolved.items()
-                                       if item["kind"] == "property" and item["property_id"]}}
+                                       if item["kind"] == "property" and item["property_id"]},
+                      **{key: item["value"] or "" for key, item in resolved.items() if item["kind"] == "text"}}
         by_key = {item["key"]: item for item in document["inputs"]}
         self.check_effect_slots(document, objects, by_key, resolved, chosen)
         trace: list[dict[str, Any]] = []
@@ -1713,6 +1748,8 @@ class _Runner:
             elif (item["kind"] in {"property", "entry"} and not found_by_name(item)
                   and isinstance(binding, str) and binding in properties):
                 sub_properties[key] = properties[binding]
+            elif item["kind"] == "text" and isinstance(binding, str) and binding in properties:
+                sub_numbers[key] = properties[binding]
             elif item["kind"] in VALUE_KINDS and not isinstance(binding, str):
                 sub_numbers[key] = _safe_evaluate(binding, variables, f"Step {prefix + step_id!r}")
             else:
@@ -1734,7 +1771,7 @@ def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str,
     `objects` maps every object and linked input key to its Knowledge Graph object payload
     (`id`, `entity_id`, `alias`, `values`, `revision`, `links`); `properties` maps every property
     input chosen by semantic type to a blueprint property id and every entry input to an entry id;
-    `numbers` maps number and check box inputs to values (a missing one takes its default). `rules` maps the ids of every rule reachable through `call` steps to
+    `numbers` maps number, check box and text inputs to values (a missing one takes its default). `rules` maps the ids of every rule reachable through `call` steps to
     `{id, name, revision, digest, document}` (validated by the caller). `roll_die(sides)` returns
     one die result from 1 to `sides`. `fixed` (sandbox only) maps roll step ids (prefixed by call
     step ids inside called rules, e.g. `mine.roll`) to the values their dice show instead.

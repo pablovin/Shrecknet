@@ -116,7 +116,8 @@ def main(only: set[str] | None = None) -> None:
         "knowledge-graph.md": _class_page(
             "KnowledgeGraphAPI",
             _find_class(knowledge_graph_mod, "KnowledgeGraphAPI"),
-            ["list", "create", "get", "update", "delete", "link", "unlink"],
+            ["list", "create", "get", "update", "delete", "link", "unlink", "create_batch", "export", "preview_import",
+             "import_file"],
         ),
         "ontology-instances.md": _class_page(
             "OntologyInstancesAPI",

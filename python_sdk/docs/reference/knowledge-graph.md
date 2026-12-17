@@ -20,6 +20,8 @@ Fetch one object with values, links and blueprint drift warnings.
 
 Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
+Only what is given is sent: a Game Master may send `values` and nothing else for someone else's object.
+
 ### `delete(self, ontology_id, object_id)`
 
 Delete an object and its links (owner or admin).

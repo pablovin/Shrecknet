@@ -646,7 +646,7 @@ def test_call_number_bindings_are_expressions():
     (lambda d: d["steps"][0]["inputs"].update(extra="knight"), "steps[0].inputs.extra",
      "The called rule 'Unopposed Roll' has no input 'extra'"),
     (lambda d: d["steps"][0]["inputs"].update(character="modifier"), "steps[0].inputs.character",
-     "Must name an object, linked, property or entry input of this rule (pass numbers as an expression)"),
+     "Must name an object, linked, property, entry or text input of this rule (pass numbers as an expression)"),
     (lambda d: d["steps"][2].update(expr={"var": "mine.nothing"}), "steps[2].expr.var",
      "The called rule 'Unopposed Roll' has no number or check box input or step 'nothing'"),
     (lambda d: d["steps"][2].update(expr={"var": "mine"}), "steps[2].expr.var",
@@ -1311,8 +1311,8 @@ def test_input_options_and_runs_with_linked_objects_and_numbers(world):
     default = client.post(f"{url}/sandbox-runs", headers=headers, json={"inputs": inputs})
     assert default.status_code == 201 and default.json()["variables"]["modifier"] == 0
     for payload, detail in (
-        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id, a number or true/false: modifier)"),
-        ({**inputs, "horse": 3}, "Invalid inputs (expected an id, a number or true/false: horse)"),
+        ({**inputs, "modifier": "two"}, "Invalid inputs (expected an id, a number, true/false or text: modifier)"),
+        ({**inputs, "horse": 3}, "Invalid inputs (expected an id, a number, true/false or text: horse)"),
         ({**inputs, "modifier": 25}, "Modifier must be from -20 to 20"),
         ({**inputs, "horse": "obj-gawain"}, "Sir Gawain is not linked to Sir Percival as 'rides'"),
         ({"character": "obj-percival", "characteristic": ids["horse SIZ"]}, "Invalid inputs (missing inputs: horse)"),
@@ -2095,7 +2095,7 @@ def test_a_live_blow_writes_the_list_and_the_number_together(world, kg_objects, 
     stored = percival["values"]
     assert stored[ids["Hit Points"]] == {"current_value": 20}
     assert stored[ids["Wounds"]] == {"current_value": [_wound("a", 2), {**added, "damage": 7, "treatable": False}]}
-    for inputs, message in (({"damage": True}, "expected an id, a number or true/false: damage"),
+    for inputs, message in (({"damage": True}, "expected an id, a number, true/false or text: damage"),
                             ({"damage": 1, "hp": ids["Hit Points"]}, "unknown inputs: hp")):
         refused = play("Blow", **inputs)
         assert refused.status_code == 422 and message in refused.json()["detail"]

@@ -95,8 +95,17 @@ class LinkedField(_Strict):
     join: str = Field(default=", ", min_length=1, max_length=10)
 
 
-# A plain string is short for {"property": "<name>"}.
-SheetField = Union[Name, PropertyField, LinkedField]
+def _field_form(value: object) -> str:
+    if isinstance(value, dict):
+        return "linked" if "linked" in value else "property"
+    return {PropertyField: "property", LinkedField: "linked"}.get(type(value), "name")
+
+
+# A plain string is short for {"property": "<name>"}. Told apart by shape, like FollowUpNumber below.
+SheetField = Annotated[
+    Union[Annotated[Name, Tag("name")], Annotated[PropertyField, Tag("property")], Annotated[LinkedField, Tag("linked")]],
+    Discriminator(_field_form),
+]
 Fields = Annotated[list[SheetField], Field(min_length=1, max_length=100)]
 
 

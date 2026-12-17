@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -246,3 +246,30 @@ class GameCreation(Base):
     object_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class GameTrade(Base):
+    """One purchase or sale of a character (Documentation/Architecture/MARKET.md).
+
+    `sending` while Shrecknet's answer is unknown, with the batch, so that the same one can be sent
+    again; then `done`. A refused trade leaves no row.
+    """
+
+    __tablename__ = "game_engine_trades"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    world_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    object_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)  # who buys or sells
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)  # of what was asked for
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    counted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    thing_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="sending", nullable=False)
+    request: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (UniqueConstraint("actor_id", "idempotency_key", name="uq_game_engine_trade_idempotency"),)

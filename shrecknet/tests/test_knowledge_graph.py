@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -16,6 +17,7 @@ from app.integrations.shreckworld_blueprints import BlueprintUnavailable
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import KGBatchCreate, KGLinkCreate, KGObjectCreate, KGObjectUpdate
 from app.services import knowledge_graph_rules as rules
+from app.services.knowledge_graph_cleanup import delete_let_go_objects
 from app.services.knowledge_graph_service import (
     KGConflict,
     KGForbidden,
@@ -188,7 +190,7 @@ class FakeStore:
                 "entity_id": node["entity_definition_id"], "alias": node["alias"], "text": node.get("text") or "",
                 "node_avatar_url": node.get("node_avatar_url"), "values": values, "owner_id": node["owner_id"],
                 "revision": node["revision"], "blueprint_revision": node["blueprint_revision"],
-                "created_at": node["created_at"], "updated_at": node["updated_at"]}
+                "created_at": node["created_at"], "updated_at": node["updated_at"], "let_go_at": node.get("let_go_at")}
 
     async def get(self, ontology_id, object_id):
         node = self.nodes.get(object_id)
@@ -260,16 +262,32 @@ class FakeStore:
         if single and same:
             raise LinkRejected("cardinality")
         self.edges.append({**link, "source": source_id, "target": target_id})
+        for end in (source_id, target_id):
+            self.nodes[end].pop("let_go_at", None)
+
+    async def delete_let_go(self, before):
+        held = {end for edge in self.edges for end in (edge["source"], edge["target"])}
+        gone = [key for key, node in self.nodes.items() if (node.get("let_go_at") or "~") < before and key not in held]
+        for key in gone:
+            del self.nodes[key]
+        return gone
 
     async def batch(self, ontology_id, key):
         return self.batches.get((ontology_id, key))
 
-    async def create_batch(self, ontology_id, key, batch, nodes, links, change, _created_at):
+    async def create_batch(self, ontology_id, key, batch, nodes, links, change, created_at, releases=()):
         if (ontology_id, key) in self.batches:
             return self.batches[(ontology_id, key)]
         before = copy.deepcopy((self.nodes, self.edges))
         try:
             self.batches[(ontology_id, key)] = batch
+            for item in releases:
+                edge = next((e for e in self.edges if e["id"] == item.link_id), None)
+                if edge is None:
+                    raise LinkRejected("released")
+                self.edges.remove(edge)
+                if item.mark:
+                    self.nodes[edge["target"] if edge["source"] == item.object_id else edge["source"]]["let_go_at"] = created_at
             for node in nodes:
                 await self.create(node)
             for link in links:
@@ -706,8 +724,115 @@ async def test_a_race_in_the_store_undoes_the_batch(world):
     assert not late.created and len(store.nodes) == 3
 
 
+def _release(key, holder, link_id, **more):
+    return KGBatchCreate.model_validate({"idempotency_key": key, "release": [{"object_id": holder, "link_id": link_id}],
+                                         **more})
+
+
+async def _owned(world, actor=OWNER):
+    """A knight with a sword, both the actor's, and the link between them."""
+    made = await world["service"].create_batch(7, KGBatchCreate.model_validate({
+        "idempotency_key": f"owned-{actor.id}",
+        "objects": [{"ref": "knight", "entity_id": KNIGHT, "alias": "Dame Enid"},
+                    {"ref": "sword", "entity_id": WEAPON, "alias": "Sword"}],
+        "links": [{"relationship_id": OWNS, "source": {"ref": "knight"}, "target": {"ref": "sword"}}]}),
+        actor=actor, token="t")
+    knight, sword = (item.object for item in made.objects)
+    return knight, sword, knight.links[0].id
+
+
+@pytest.mark.asyncio
+async def test_a_released_thing_waits_for_its_deletion_unless_something_links_to_it(world):
+    service, store = world["service"], world["store"]
+    knight, sword, link = await _owned(world)
+    with pytest.raises(KGForbidden, match="let its things go"):
+        await service.create_batch(7, _release("r", knight.id, link), actor=OTHER, token="t")
+    with pytest.raises(KGNotFound, match="Link"):
+        await service.create_batch(7, _release("r", knight.id, "gone"), actor=OWNER, token="t")
+    sold = await service.create_batch(7, _release("r", knight.id, link, change={
+        "object_id": knight.id, "expected_revision": 1, "values": {GLORY: {"current_value": 7}}}), actor=OWNER, token="t")
+    assert sold.created and sold.objects == [] and sold.changed.links == [] and sold.changed.revision == 2
+    assert not (await service.create_batch(7, _release("r", knight.id, link, change={
+        "object_id": knight.id, "expected_revision": 1, "values": {GLORY: {"current_value": 7}}}), actor=OWNER,
+        token="t")).created                                                                    # once per key
+    loose = await service.get_object(7, sword.id, actor=OWNER, token="t")
+    let_go = datetime.fromisoformat(loose.let_go_at)
+    assert datetime.fromisoformat(loose.deleted_after) == let_go + timedelta(days=90)
+    listed = (await service.list_objects(7, token="t", entity_id=WEAPON)).items
+    assert [item.let_go_at for item in listed] == [loose.let_go_at]
+    assert await delete_let_go_objects(store, 90, let_go + timedelta(days=89)) == []
+    assert await delete_let_go_objects(store, 0, let_go + timedelta(days=9999)) == []            # 0 days: never
+    # Bought back: the mark is gone, and so it is after the Ledger takes the link away again.
+    await service.create_link(7, knight.id, KGLinkCreate(relationship_id=OWNS, target_object_id=sword.id),
+                              actor=OWNER, token="t")
+    held = await service.get_object(7, sword.id, actor=OWNER, token="t")
+    assert held.let_go_at is None and held.deleted_after is None
+    await service.delete_link(7, knight.id, held.links[0].id, actor=OWNER)
+    assert await delete_let_go_objects(store, 90, let_go + timedelta(days=9999)) == []
+    store.nodes[sword.id]["let_go_at"] = loose.let_go_at
+    assert await delete_let_go_objects(store, 90, let_go + timedelta(days=91)) == [sword.id]
+
+
+@pytest.mark.asyncio
+async def test_a_let_go_thing_that_another_object_holds_has_no_deletion_date(world):
+    service, store = world["service"], world["store"]
+    knight, sword, link = await _owned(world)
+    other = await _knight(service)
+    await service.create_link(7, other.id, KGLinkCreate(relationship_id=OWNS, target_object_id=sword.id),
+                              actor=OWNER, token="t")
+    await service.create_batch(7, _release("r", knight.id, link), actor=OWNER, token="t")
+    kept = await service.get_object(7, sword.id, actor=OWNER, token="t")
+    assert kept.let_go_at and kept.deleted_after is None
+    assert await delete_let_go_objects(store, 90, datetime.now(timezone.utc) + timedelta(days=9999)) == []
+
+
+@pytest.mark.asyncio
+async def test_a_game_master_gives_new_things_and_lets_things_go_but_links_nothing_else(world):
+    service, store = world["service"], world["store"]
+    knight, sword, link = await _owned(world)
+    horse = {"ref": "horse", "entity_id": HORSE, "alias": "Gift"}
+    give = {"relationship_id": RIDES, "source": {"object_id": knight.id}, "target": {"ref": "horse"}}
+    gift = KGBatchCreate.model_validate({"idempotency_key": "g", "owner_id": 1, "objects": [horse], "links": [give]})
+    made = await service.create_batch(7, gift, actor=GAME_MASTER, token="t")
+    assert made.objects[0].object.owner_id == 1 and made.objects[0].object.links[0].object_id == knight.id
+    stored = await service.create_object(7, KGObjectCreate(entity_id=WEAPON, alias="Mace"), actor=GAME_MASTER, token="t")
+    with pytest.raises(KGForbidden):                                                     # a stored one: the owner's
+        await service.create_batch(7, KGBatchCreate.model_validate({
+            "idempotency_key": "h", "objects": [horse], "links": [
+                {"relationship_id": OWNS, "source": {"object_id": knight.id}, "target": {"object_id": stored.id}}]}),
+            actor=GAME_MASTER, token="t")
+    await service.create_batch(7, _release("i", knight.id, link), actor=GAME_MASTER, token="t")
+    assert store.nodes[sword.id]["let_go_at"]
+
+
+@pytest.mark.asyncio
+async def test_someone_elses_thing_is_let_go_without_starting_its_deletion(world):
+    service, store = world["service"], world["store"]
+    knight = await _knight(service)
+    lent = await service.create_object(7, KGObjectCreate(entity_id=WEAPON, alias="Lent sword"), actor=OTHER, token="t")
+    held = await service.create_link(7, knight.id, KGLinkCreate(relationship_id=OWNS, target_object_id=lent.id),
+                                     actor=OWNER, token="t")
+    await service.create_batch(7, _release("r", knight.id, held.links[0].id), actor=OWNER, token="t")
+    assert store.edges == [] and "let_go_at" not in store.nodes[lent.id]
+
+
+@pytest.mark.asyncio
+async def test_calculated_values_of_the_answer_know_what_was_let_go(world):
+    service, data = world["service"], world["blueprint"]
+    next(p for p in data["properties"] if p["id"] == GLORY)["value_schema"]["current_value"]["formula"] = {
+        "default": [{"property": "Weight", "linked": {"relationship": "owns", "entity": "Weapon"}}, 0]}
+    knight, sword, link = await _owned(world)
+    await service.update_object(7, sword.id, KGObjectUpdate(expected_revision=1, values={WEIGHT: {"current_value": 4}}),
+                                actor=OWNER, token="t")
+    change = {"object_id": knight.id, "expected_revision": 1, "values": {SWORD: {"current_value": 9}}}
+    tried = await service.create_batch(7, _release("r", knight.id, link, change=change, dry_run=True), actor=OWNER, token="t")
+    assert tried.changed.values[GLORY] == {"current_value": 0} and tried.changed.links == []
+    assert (await service.get_object(7, knight.id, actor=OWNER, token="t")).values[GLORY] == {"current_value": 4}
+
+
 @pytest.mark.parametrize("changes", [
-    {"objects": []},
+    {"objects": [], "links": []},
+    {"release": [{"object_id": "a", "link_id": "l"}, {"object_id": "b", "link_id": "l"}]},
     {"objects": [{"ref": "a", "entity_id": HORSE, "alias": "A"}, {"ref": "a", "entity_id": HORSE, "alias": "B"}]},
     {"links": [{"relationship_id": RIDES, "source": {"ref": "nobody"}, "target": {"ref": "horse"}}]},
     {"links": [{"relationship_id": RIDES, "source": {}, "target": {"ref": "horse"}}]},

@@ -18,6 +18,7 @@
   "celery_stale_reaper_enabled": true,
   "celery_stale_reaper_interval_seconds": 300,
   "celery_stale_reaper_max_task_age_seconds": 7200,
+  "knowledge_graph_let_go_days": 90,
   "llm_prewarm_on_startup": true,
   "llm_prewarm_timeout_s": 300.0,
   "enable_ai_agents": false,

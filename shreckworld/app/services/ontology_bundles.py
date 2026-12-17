@@ -8,7 +8,7 @@ Export reads the world's approved Studio graph and writes a zip:
 
 Import accepts that zip or the same bundle as one JSON document, then merges it into the
 world by name in a single revision. Existing definitions are never overwritten: matching
-entity types, properties, sheet layouts, creation documents and relationships are kept as they are and reported,
+entity types, properties, sheet layouts, creation documents, markets and relationships are kept as they are and reported,
 and only missing ones are created. A dry run returns the same report without writing.
 """
 from __future__ import annotations
@@ -37,7 +37,8 @@ MAX_MEMBERS = 1000
 _BLUEPRINT_PATH = re.compile(r"^blueprints/[A-Za-z0-9._-]+\.json$")
 # The JSON documents an entity type can carry: their name in a report, the format version that added
 # them and the conflict reported when the world has another one.
-DOCUMENTS = {"sheet_layout": ("layouts", 2, "layout_differs"), "creation": ("creations", 3, "creation_differs")}
+DOCUMENTS = {"sheet_layout": ("layouts", 2, "layout_differs"), "creation": ("creations", 3, "creation_differs"),
+             "market": ("markets", 4, "market_differs")}
 
 
 def slug(value: str, fallback: str = "blueprint") -> str:
@@ -201,6 +202,7 @@ def check_bundle(bundle: BlueprintBundle) -> None:
         try:
             studio.validate_sheet_layout(blueprint.sheet_layout)
             studio.validate_creation(blueprint.creation)
+            studio.validate_market(blueprint.market)
         except HTTPException as exc:
             raise _invalid(f"{blueprint.name}: {exc.detail}") from exc
         seen_props = set()
@@ -237,9 +239,8 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
     entities = {e["name"].casefold(): e for e in graph["entities"]}
     names_by_id = {e["id"]: e["name"] for e in graph["entities"]}
     bundle_names = {b.name.casefold(): b.name for b in bundle.blueprints}
-    plan = {"created": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []},
-            "unchanged": {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": []},
-            "conflicts": []}
+    kinds = ("entities", "properties", "relationships", *(kind for kind, _, _ in DOCUMENTS.values()))
+    plan = {"created": {kind: [] for kind in kinds}, "unchanged": {kind: [] for kind in kinds}, "conflicts": []}
     for blueprint in bundle.blueprints:
         existing = entities.get(blueprint.name.casefold())
         incoming_parent = bundle_names.get((blueprint.parent or "").casefold())
@@ -252,7 +253,7 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
                     plan["created"][kind].append(blueprint.name)
             continue
         plan["unchanged"]["entities"].append(existing["name"])
-        # A missing layout or creation document is filled in like a missing property; an existing one is kept.
+        # A missing document is filled in like a missing property; an existing one is kept.
         for field, (kind, _, differs) in DOCUMENTS.items():
             incoming = getattr(blueprint, field)
             if incoming and not existing.get(field):
@@ -325,7 +326,7 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
             session.query(OntologyProperty).filter(OntologyProperty.entity_id == row.id).delete(
                 synchronize_session=False)
             row.deleted, row.evidence, row.review_status, row.parent_id = False, [], "approved", None
-            row.sheet_layout, row.creation = None, None
+            row.sheet_layout = row.creation = row.market = None
         row.description, row.aliases = blueprint.description, list(blueprint.aliases)
         row.ai_generation_allowed = blueprint.ai_generation_allowed
         session.flush()

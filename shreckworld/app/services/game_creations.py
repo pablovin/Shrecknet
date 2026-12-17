@@ -33,7 +33,8 @@ from app.services import game_rules as rules
 from app.services import ontology_studio as studio
 from app.services.game_engine import _cursor, _decode_cursor, now
 from app.services.game_play import ROLL_ROLES
-from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
+from app.services.game_rule_engine import Blueprint
+from app.services.object_requests import entity_named, link_between, values_by_id
 
 if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
@@ -296,16 +297,14 @@ def build_request(blueprint: Blueprint, row: GameCreation, state: Mapping[str, A
         known = next((name for name in lists if name.casefold() == about["list"].strip().casefold()), about["list"])
         lists.setdefault(known, []).append(entry)
     objects = [{"ref": MAIN, "entity_id": row.entity_id, "alias": state["name"].strip() or row.entity_name,
-                "text": state["text"], "values": _values(blueprint, row.entity_id, {**state["values"], **lists},
-                                                         problems)}]
+                "text": state["text"], "values": values_by_id(blueprint, row.entity_id, {**state["values"], **lists}, problems)}]
     links = []
     for number, item in enumerate(state["objects"], start=1):
-        entity_id = next((eid for eid, entity in blueprint.entities.items()
-                          if str(entity.get("name")).strip().casefold() == item["entity"].strip().casefold()), None)
+        entity_id = entity_named(blueprint, item["entity"])
         if entity_id is None:
             problems.append(f"This world has no entity type {item['entity']}, so {item['name']} is left out")
             continue
-        link = _link(blueprint, row.entity_id, entity_id, item)
+        link = link_between(blueprint, row.entity_id, entity_id, item["relationship"], item["direction"])
         if link is None:
             problems.append(f"This world has no relationship {item['relationship']} between {row.entity_name} and "
                             f"{item['entity']}, so {item['name']} is left out")
@@ -314,44 +313,10 @@ def build_request(blueprint: Blueprint, row: GameCreation, state: Mapping[str, A
         ref = f"{number}-{item['key']}"
         ends = {"ref": MAIN}, {"ref": ref}
         objects.append({"ref": ref, "entity_id": entity_id, "alias": item["name"], "text": item["text"],
-                        "values": _values(blueprint, entity_id, item["values"], problems)})
+                        "values": values_by_id(blueprint, entity_id, item["values"], problems)})
         links.append({"relationship_id": relationship_id, "source": ends[not outgoing], "target": ends[outgoing]})
     return {"idempotency_key": f"creation-{row.id}", "owner_id": int(row.player_id), "objects": objects,
             "links": links}, problems
-
-
-def _values(blueprint: Blueprint, entity_id: str, named: Mapping[str, Any], problems: list[str]) -> dict[str, Any]:
-    """Values by property id. An entry's field about a property takes that property's name, too."""
-    found: dict[str, Any] = {}
-    for name, value in named.items():
-        pid, prop = blueprint.property_named(entity_id, name)
-        if pid is None:
-            problems.append(f"{blueprint.entity_name(entity_id)} has no property {name} in this world")
-            continue
-        fields = entry_fields(prop) if isinstance(value, list) else None
-        if fields:
-            about = [key for key, field in fields.items() if field.get("type") == "property"]
-            value = [{key: (blueprint.property_named(entity_id, item)[0] or item)
-                      if key in about and isinstance(item, str) else item for key, item in entry.items()}
-                     for entry in value]
-        found[pid] = {CURRENT_VALUE: value}
-    return found
-
-
-def _link(blueprint: Blueprint, main: str, other: str, item: Mapping[str, Any]) -> tuple[str, bool] | None:
-    """The relationship that links the new object with one of its own, and whether the new object is its source.
-
-    `relationship` is the name read from the new object's side, or with `direction: "incoming"` from
-    the other one's; an inverse name walks a relationship backwards.
-    """
-    incoming = item["direction"] == "incoming"
-    walker, far = (other, main) if incoming else (main, other)
-    for (relationship_id, walked), far_type in blueprint.link_directions(item["relationship"]).items():
-        relation = blueprint.relationships[relationship_id]
-        near_type = str(relation["source_id"] if walked == "outgoing" else relation["target_id"])
-        if near_type in blueprint.lineage(walker) and far_type in blueprint.lineage(far):
-            return relationship_id, (walked == "outgoing") != incoming
-    return None
 
 
 def _times(number: int) -> str:

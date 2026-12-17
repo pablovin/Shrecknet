@@ -421,6 +421,8 @@ class Settings(BaseSettings):
     companion_tool_timeout_s: float = Field(600, ge=0.1, le=600)
     companion_retrieval_timeout_s: float = Field(615, ge=0.1, le=660)
     companion_turn_timeout_s: int = Field(10200, ge=10, le=10800)
+    # Days before a Knowledge Graph object that was sold or lost is deleted, if nothing links to it; 0 keeps them.
+    knowledge_graph_let_go_days: int = Field(90, ge=0, le=3650)
     companion_event_retention_days: int = Field(7, ge=1, le=90)
     companion_rapport_max_attempts: int = Field(3, ge=1, le=10)
     companion_max_evidence_tokens: int = Field(10000, ge=100, le=32000)

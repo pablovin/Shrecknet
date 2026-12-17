@@ -337,12 +337,14 @@ async def lifespan(_: FastAPI):
     except Exception:
         logger.exception("Unable to ensure Neo4j startup graph/index state")
     from app.services.companion_dispatch_service import dispatch_loop
-    companion_dispatch = asyncio.create_task(dispatch_loop())
+    from app.services.knowledge_graph_cleanup import cleanup_loop
+    background = [asyncio.create_task(dispatch_loop()), asyncio.create_task(cleanup_loop())]
     try:
         yield
     finally:
-        companion_dispatch.cancel()
-        await asyncio.gather(companion_dispatch, return_exceptions=True)
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
         try:
             await stop_embedding_runtime()
         except Exception:

@@ -95,8 +95,19 @@ class KitAnswer(AnswerModel):
     names: dict[str, StrictStr] = Field(default_factory=dict, max_length=30)
 
 
-ANSWERS: dict[str, type[AnswerModel]] = {"choice": ChoiceAnswer, "form": FormAnswer, "numbers": NumbersAnswer,
-                                     "pick": PickAnswer, "rounds": RoundsAnswer, "kit": KitAnswer}
+class ImproveAnswer(AnswerModel):
+    """The order of the checks, and by their place in it (from 0) what goes down where a group was full."""
+    order: list[Picked] = Field(default_factory=list, max_length=200)
+    lower: dict[str, Picked] = Field(default_factory=dict, max_length=200)
+
+
+class MarksAnswer(AnswerModel):
+    marks: list[Picked] = Field(default_factory=list, max_length=200)
+
+
+ANSWERS: dict[str, type[AnswerModel]] = {
+    "choice": ChoiceAnswer, "form": FormAnswer, "numbers": NumbersAnswer, "pick": PickAnswer, "rounds": RoundsAnswer,
+    "kit": KitAnswer, "improve": ImproveAnswer, "marks": MarksAnswer}
 
 
 def find_step(document: Document, key: str) -> Any:
@@ -135,6 +146,10 @@ def _checked(where: str, step: Any, answer: Any) -> AnswerModel:
     except ValidationError as exc:
         first = exc.errors()[0]
         raise StepError(".".join([where, *map(str, first["loc"])]) + f": {first['msg']}") from exc
+    picks = getattr(value, "lower", [])
+    for pick in [*(picks.values() if isinstance(picks, dict) else picks), *getattr(value, "order", []),
+                 *getattr(value, "marks", [])]:
+        one_of(where, pick)
     if isinstance(value, ChoiceAnswer):
         _known(where, [value.option], [option.key for option in step.options])
     elif isinstance(value, FormAnswer):
@@ -421,11 +436,11 @@ class Evaluation:
         if step.methods is not None and self.method not in step.methods:
             return
         view = self.view = View(key=step.key, page=page.key, kind=step.kind, status="done", problems=[],
-                                 rollable=_has_dice(step, self.method), rolled=False, dice=[])
+                                 rollable=_has_dice(step, self.method), rolled=False, needs_roll=False, dice=[])
         before, agreed = copy.deepcopy(self.draft), len(self.agreed)
         self.dice = Dice(self.rolls.get(step.key), self.roll if step.key == self.rolling else None,
                          go_on=step.kind == "improve")
-        trouble = None
+        trouble, dice_missing = None, False
         try:
             if step.when is not None and not self.number(step.when):
                 return
@@ -437,9 +452,9 @@ class Evaluation:
             view["rolled"] = bool(self.dice.used)
             view["status"] = "open" if view["problems"] else "done"
         except NeedsRoll:
-            trouble = "open", "Roll the dice"
+            trouble, dice_missing = ("open", "Roll the dice"), True
         except OldRoll:
-            trouble = "open", "Something these dice depend on changed: roll them again"
+            trouble, dice_missing = ("open", "Something these dice depend on changed: roll them again"), True
         except NoValue as exc:
             trouble = "waiting", f"Waits for an earlier step: {exc}"
         except ex.ExpressionError as exc:
@@ -448,7 +463,7 @@ class Evaluation:
             self.draft = before
             del self.agreed[agreed:]
             view = View({key: view[key] for key in ("key", "page", "kind", "rollable", "rolled")},
-                         status=trouble[0], problems=[], dice=[])
+                         status=trouble[0], problems=[], dice=[], needs_roll=dice_missing)
             view.problem(trouble[1])
         elif step.key == self.rolling:
             self.thrown = list(self.dice.results)

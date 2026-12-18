@@ -32,7 +32,8 @@ class Member:
 
     @property
     def pick(self) -> dict[str, Any]:
-        return {"entry": self.name} if self.entries else {"property": self.name, "side": self.side}
+        """As `check_answer` stores it, so that an order sent back is the same order."""
+        return {"entry" if self.entries else "property": self.name, "side": self.side}
 
     @property
     def id(self) -> tuple[str, str, int]:

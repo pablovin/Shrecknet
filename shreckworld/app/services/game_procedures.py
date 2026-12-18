@@ -134,7 +134,8 @@ def overview(session: Session, world: WorldScope, object_id: str, token: str, re
     rows = list(session.scalars(select(GameProcedure).where(
         GameProcedure.world_id == world.id, GameProcedure.object_id == object_id,
     ).order_by(GameProcedure.created_at.desc(), GameProcedure.id.desc()).limit(MAX_RUNS_SHOWN)))
-    start = {"object": _copy(blueprint, obj, []), "linked": {}}
+    start = (_take(blueprint, document, obj, token, read_object) if document.start_needs_linked()
+             else {"object": _copy(blueprint, obj, []), "linked": {}})
     label = problem = None
     again = False
     try:
@@ -412,8 +413,11 @@ def refresh(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, pay
     if period != row.period:
         raise HTTPException(409, f"The sheet says {_label(document, period)} by now, so this run can't go on. "
                                  "A Game Master can give it up.")
+    state = _evaluate(row, document, begin)
+    # A page that has something to do again is open again, until somebody goes on from it.
+    done = {key for key, steps in _pages(document, state) if _is_done(steps)}
     return _save(session, row, start=begin, object_name=obj.alias,
-                 closed=_pass(document, _evaluate(row, document, begin), row.closed or []))
+                 closed=_pass(document, state, [key for key in row.closed or [] if key in done]))
 
 
 def abandon(session: Session, row: GameProcedure, expected_revision: int, principal: ShrecknetPrincipal) -> None:
@@ -443,7 +447,10 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
     """The Knowledge Graph batch that writes what the run changed, and the names this world lacks."""
     problems: list[str] = []
     begin = row.start["object"]
-    named = {name: value for name, value in state["values"].items() if value != begin["values"].get(name)}
+    # The period is written also when it stays the same, so a run that changed nothing still has something to send.
+    period = row.document["period"]["property"].strip().casefold()
+    named = {name: value for name, value in state["values"].items()
+             if value != begin["values"].get(name) or name.casefold() == period}
     lists = {name: state["entries"].get(name, []) for name in {**begin["entries"], **state["entries"]}}
     if record is not None and state["record"]:
         about = state["record"]

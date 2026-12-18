@@ -130,6 +130,10 @@ class ProcedureDocument(Strict):
             for step in page.steps:
                 yield page, step
 
+    def start_needs_linked(self) -> bool:
+        """Whether the linked objects have a say in which period it is and whether a run can start."""
+        return any(_walk([self.period.value, [need.when for need in self.needs]], "linked"))
+
     @model_validator(mode="after")
     def _consistent(self):
         steps = [step for _, step in self.steps()]

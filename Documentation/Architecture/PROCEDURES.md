@@ -1,6 +1,6 @@
 # Procedures: guided steps that take an object through something
 
-Status: built in ShreckWorld (the document, the runs and their API). This page is the canonical design and the contract of the
+Status: built (the document, the runs and their API in ShreckWorld, and the guided run in ShreckOS). This page is the canonical design and the contract of the
 `shreck-procedure/1` document.
 
 Related pages: [Procedure runs API](../API/SHRECKWORLD_GAME_ENGINE_API.md#procedure-runs) (the endpoints),
@@ -280,6 +280,17 @@ Every change needs the `expected_revision` the client has read, so two windows c
 - **Offer to take over the new values** when a run is `outdated`.
 - **Offer to finish again** when a run is `finishing`.
 - **Read the object again** after finishing.
+
+## The run in ShreckOS
+
+A button on the [play sheet](CHARACTER_SHEETS.md#frontend-shreckos) with the document's `title` opens the start page, or an open run directly. A run has its own
+address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses the step editors and the session of the
+[creation wizard](CHARACTER_CREATION.md#the-wizard-in-shreckos) and does what the list above asks for. For players it is described in ShreckOS
+`documentations/features/CHARACTER_SHEETS.md`.
+
+- Closed pages can be read, the open one is worked on, and later ones can't be opened. The last entry is the review with every change and roll.
+- Beside the steps stand the values so far and `draft.changes`, with a section for each linked object.
+- *Go on* is refused while the server reports a problem on the open page.
 
 ## Operations
 

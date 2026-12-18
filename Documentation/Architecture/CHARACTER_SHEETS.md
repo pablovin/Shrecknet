@@ -364,6 +364,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   first shows the dry run, with a choice between a copy and the object that is already there.
 - **Market** on a sheet opens the [market](MARKET.md) in place of the sheet. The button is there for those who may change the character's values, where its
   type or an ancestor has a market.
+- **Guided steps**: a button with the name of the [procedure](PROCEDURES.md#the-run-in-shreckos) (*Winter Phase*) starts a run or continues the open one, for those who may
+  change the character's values, where its type or an ancestor has a procedure. A run has its own address, `&runId=<run id>` beside `objectId`.
 - **Pictures**: under each `portrait` block, *Upload a picture*, *Change* and *Remove* (after a second click), for those who may
   change the character's values. A file over 5 MB is refused before it is sent.
 - **Print** prints every page of the layout on A4 landscape, each starting on a new sheet of paper, without dice, buttons and
@@ -411,4 +413,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Procedures that run from a sheet (a yearly phase, a manor).
+Solos, events and afflictions in a knight's winter, the household and family, and the manor.

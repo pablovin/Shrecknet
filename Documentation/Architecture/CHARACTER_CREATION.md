@@ -7,7 +7,8 @@ Related pages: [Creation drafts API](../API/SHRECKWORLD_GAME_ENGINE_API.md#creat
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#creation-document) (where a document is stored and edited),
 [several objects at once](../API/KNOWLEDGE_GRAPH_API.md#several-objects-at-once) (how the result is saved),
 [Character sheets](CHARACTER_SHEETS.md) (what a finished character looks like),
-[List properties](LIST_PROPERTIES.md) and [Calculated values](CALCULATED_VALUES.md).
+[List properties](LIST_PROPERTIES.md) and [Calculated values](CALCULATED_VALUES.md),
+[Procedures](PROCEDURES.md) (the same steps for a character that exists, such as its winter).
 
 ## What it does
 
@@ -26,9 +27,12 @@ Three parts work together:
 
 Code:
 
-- `shreckworld/app/schemas/creation.py`: the document's shape.
-- `shreckworld/app/services/creation_engine.py`: works a draft out (pure functions, no IO).
-- `shreckworld/app/services/game_creations.py`: who may do what, the stored drafts, finishing.
+- `shreckworld/app/schemas/steps.py`: the steps, changes and expressions, shared with [procedures](PROCEDURES.md);
+  `schemas/creation.py`: the rest of the document's shape.
+- `shreckworld/app/services/step_engine.py`: works the shared steps out; `services/creation_engine.py`: what a draft adds (totals, checks,
+  the record). Both are pure functions without IO.
+- `shreckworld/app/services/game_creations.py`: who may do what, the stored drafts, finishing. `services/guided_drafts.py` holds what it
+  shares with procedure runs.
 - `shreckworld/app/api/routers/game_creations.py`: the endpoints.
 
 ## Decisions
@@ -175,16 +179,17 @@ refused. Exactly one form field fills the object's name. A document has at most 
 
 ### Steps
 
-Every step has `key` and `kind`, and optionally `title`, `text`, `methods` (only with these methods) and `when` (only while
-this is true).
+Every step has `key` and `kind`, and optionally `title`, `text`, `methods` (only with these methods), `when` (only while
+this is true) and `needs`: up to 10 requirements, each with `when` and a `message`. They are checked after the step, which stays open while one
+of them isn't met.
 
 | `kind` | The player | Own fields |
 | --- | --- | --- |
 | `choice` | chooses one option, or rolls for it | `options`, `optional`, `dice`, `dice_methods` |
 | `form` | types texts, numbers and check boxes | `fields` |
 | `numbers` | spends points on properties, or rolls each of them | `properties`, `points` or `dice`, `limits`, `up_to`, `two_sided`, `entries` |
-| `pick` | picks some properties, each set to a value or raised by one | `properties`, `count`, `set` or `add`, `limits`, `two_sided`, `entries` |
-| `rounds` | makes the same choice several times, such as one for every year of training | `min`, `max`, `round_label`, `options` |
+| `pick` | picks some properties, each set to a value or raised by one | `properties`, `count`, `set` or `add`, `least`, `limits`, `two_sided`, `entries` |
+| `rounds` | makes the same choice several times, such as one for every year of training | `min`, `max`, `limit`, `round_label`, `options` |
 | `table` | rolls on a table | `table`, `times` |
 | `roll` | rolls dice that decide an outcome | `dice`, `outcomes` |
 | `apply` | does nothing: it changes values by itself | the changes |
@@ -192,11 +197,13 @@ this is true).
 
 **`choice`**: each option has `key`, `label`, `text` and its changes. With `dice`, each option says in `on: [low, high]` which results mean
 it; every result must belong to exactly one option. `dice_methods` limits the dice to some methods; with the others the player
-chooses. An option with `game_master: true` is for Game Masters only. Once chosen it wins over the dice.
+chooses. An option with `game_master: true` is for Game Masters only. Once chosen it wins over the dice. An option with `needs` (`when`, `message`) can be
+chosen only while that is true.
 
 **`form`**: a field has `key`, `label`, `type` (`text`, the default, `integer` or `boolean`) and one target: a `property`, a `var`
 (a number or true/false for later steps), or the `object`'s `name` or `text`. Optional: `required`, `default`, `min` and `max` (integers), `hint`,
-`multiline`, `suggestions` (ideas by group). With `agree: true`, any other value than the default is listed in the draft's `agreed` and in the
+`multiline`, `suggestions` (ideas by group), `units` (how a whole number is typed and shown, as in a
+[layout](CHARACTER_SHEETS.md#fields): £ and d, for example). A `var` may also hold a text, for a value that is set or for an entry. With `agree: true`, any other value than the default is listed in the draft's `agreed` and in the
 record.
 
 **`numbers`** has either `dice` or `points`.
@@ -211,9 +218,11 @@ record.
   `kinds`. A kind has `label`, `target` ("Loyalty (Companions)" is the kind Loyalty with the target Companions), other `values` of the
   entry, `limit` (how many of this kind) and `excludes` (kinds that can't share its target).
 
-**`pick`**: `count` (default 1) properties, each `set` to a value that must be higher than before, or raised by `add`. `entries` allows the entries of a list as well.
+**`pick`**: `count` (default 1) properties, each `set` to a value that must be higher than before, or raised by `add` (lowered if it is negative, to the `min` of `limits` or 0 at most). With `least`, only
+properties that have at least that value now can be picked. `entries` allows the entries of a list as well.
 
-**`rounds`**: each option `does` one `numbers` or `pick`, without dice. At least `min` (default 0) and at most `max` rounds.
+**`rounds`**: each option `does` one `numbers` or `pick`, without dice. At least `min` (default 0) and at most `max` rounds, or fewer with the expression
+`limit`.
 
 **`table`**: `dice` and `rows`. A row has `on: [low, high]` and `results`: the first time it comes up it gives the first result, the second
 time the second one. After the last result it gives that again, or with `repeat: false` the dice are rolled anew. A result has a `label`,
@@ -232,7 +241,9 @@ Options, table results, outcomes and `apply` steps change the new object. They a
 | `vars` | Keeps numbers for later steps. They are not stored in the object. |
 | `set` | Sets properties (`current_value`) to a number, true/false, a text or an expression. |
 | `add` | Adds to properties, an empty one counting as 0. With `cap`, never above it, and never lowering a value that was above it already. |
+| `clear` | Leaves properties without a value: `["Nickname"]`. |
 | `entries` | Adds entries to list properties: `{"list": "Log", "values": {"year": 1, "event": "Built"}}`. |
+| `change` | Changes the entries of a list that fit, or removes them: `{"list": "Log", "where": {"event": "Built"}, "values": {"year": 2}}`, or `"remove": true` in place of `values`. |
 | `objects` | Adds objects that are created and linked with this one. |
 
 An object has `key`, `entity`, `name`, `relationship`, `direction` (`outgoing`, the default, or `incoming`), `text` and `values`. `{name}` in its name
@@ -248,6 +259,8 @@ Expressions use the operators of the shared package `shreckrules`, as in
 | `{"property": "Power"}` | What the new object has at this point. |
 | `{"var": "spare"}` | A number or true/false kept by a step. |
 | `{"chosen": ["model", "digger", "scout"]}` | True if one of these options was chosen in that step. |
+| `{"given": "spare"}` | Whether that `var` has a value. |
+| `{"is": ["Model", "T-1", "T-2"]}` | Whether the property holds one of these texts, ignoring case. |
 | `{"rounds": "training"}` | How many rounds are filled in. |
 | `{"entries": "Log", "field": "year", "where": {"event": "Built"}}` | The sum of a number field over the entries that fit; `where` is optional. |
 
@@ -339,6 +352,6 @@ players it is described in ShreckOS `documentations/features/CHARACTER_SHEETS.md
 
 ## Not part of it
 
-- Changing a character that exists: that is the Ledger, the play sheet and their rules.
+- Changing a character that exists: that is the Ledger, the play sheet and their rules, and [procedures](PROCEDURES.md) for a guided sequence.
 - Promotions, such as a squire who becomes a knight in play. Until there is a procedure for it, the values are changed in the Ledger.
 - The portrait. It is set on the finished object.

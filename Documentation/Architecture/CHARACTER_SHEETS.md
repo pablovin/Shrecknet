@@ -7,7 +7,7 @@ Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout 
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
 (formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses),
-[Character creation](CHARACTER_CREATION.md) (how a character is made step by step), [The market](MARKET.md) (buying and selling),
+[Character creation](CHARACTER_CREATION.md) (how a character is made step by step), [The market](MARKET.md) (buying and selling), [Procedures](PROCEDURES.md) (guided sequences such as a winter),
 [Export and import](KNOWLEDGE_GRAPH_TRANSFER.md) (a character as a file).
 
 ## What it does

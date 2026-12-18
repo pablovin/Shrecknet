@@ -74,7 +74,7 @@ class KnowledgeGraphObject(BaseModel):
     calculated: list[KnowledgeGraphCalculatedValue] = Field(default_factory=list)
     owner_id: int | None = None
     can_edit: bool
-    # Also true for Game Masters, who may send `values` (and nothing else) for any object.
+    # Also true for Game Masters, who may change the values and the pictures (and nothing else) of any object.
     can_change_values: bool = False
     revision: int
     blueprint_revision: int
@@ -168,12 +168,14 @@ class KnowledgeGraphAPI:
         return KnowledgeGraphObject.model_validate(data)
 
     async def update(self, ontology_id: int, object_id: str, *, expected_revision: int,
-                     alias: str | None = None, text: str | None = None, values: ObjectValues | None = None,
+                     alias: str | None = None, text: str | None = None, node_avatar_url: str | None = None,
+                     values: ObjectValues | None = None,
                      remove_property_ids: list[str] | None = None,
                      drop_retired_values: bool = False) -> KnowledgeGraphObject:
         """Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
-        Only what is given is sent: a Game Master may send `values` and nothing else for someone else's object.
+        Only what is given is sent: a Game Master may send `values` and `node_avatar_url` and nothing else for
+        someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
         """
         payload: dict[str, Any] = {"expected_revision": expected_revision, "values": values or {}}
         if remove_property_ids:
@@ -184,7 +186,18 @@ class KnowledgeGraphAPI:
             payload["alias"] = alias
         if text is not None:
             payload["text"] = text
+        if node_avatar_url is not None:
+            payload["node_avatar_url"] = node_avatar_url or None
         data = await self._client.raw_request("PATCH", self._path(ontology_id, f"/{object_id}"), json=payload)
+        return KnowledgeGraphObject.model_validate(data)
+
+    async def set_picture(self, ontology_id: int, object_id: str, content: bytes, *, expected_revision: int,
+                          filename: str = "picture", property_id: str | None = None) -> KnowledgeGraphObject:
+        """Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property."""
+        fields: dict[str, Any] = {"file": (filename, content), "expected_revision": (None, str(expected_revision))}
+        if property_id is not None:
+            fields["property_id"] = (None, property_id)
+        data = await self._client.raw_request("POST", self._path(ontology_id, f"/{object_id}/picture"), files=fields)
         return KnowledgeGraphObject.model_validate(data)
 
     async def delete(self, ontology_id: int, object_id: str) -> None:

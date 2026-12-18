@@ -458,7 +458,7 @@ the first skill of the list is rarely what they meant. A rule with dice still st
 3. **Several worlds per ontology**: the sheet asks which world's rules to use. Should an object
    instead belong to one world?
 4. **Game Masters and write-back**: answered by Manuel (2026-12-16): a Game Master may change the values of any
-   sheet, and nothing else of it (decision 9). The role is not limited to one world, so this holds in every
+   sheet (since 2026-12-18 also its pictures), and nothing else of it (decision 9). The role is not limited to one world, so this holds in every
    world the Game Master can open (see question 1).
 5. **Effects that were not written** (slice 2, decision 10): a conflict or a failure is shown and
    kept in the record, but there is no "apply again". Is that needed, or does the player mark the

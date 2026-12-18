@@ -1,10 +1,10 @@
 """Knowledge Graph objects built from Ontology Studio blueprints (HTTP transport only)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from neo4j import AsyncSession as AsyncNeo4jSession
 
-from app.api.deps import get_current_user, oauth2_scheme
+from app.api.deps import get_current_user, get_media_service, oauth2_scheme
 from app.db.session import AsyncSessionCompat, get_db_session
 from app.graph.neo4j import get_neo4j_session
 from app.integrations.shreckworld_blueprints import BlueprintUnavailable
@@ -21,6 +21,7 @@ from app.schemas.knowledge_graph import (
 from app.schemas.knowledge_graph_transfer import KGImportCreate, KGImportRead, KGTransferFile
 from app.services.knowledge_graph_service import KnowledgeGraphError, KnowledgeGraphService
 from app.services.knowledge_graph_store import KnowledgeGraphStore
+from app.services.media_service import MediaService
 
 router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["knowledge-graph"])
 
@@ -129,6 +130,23 @@ async def update_object(
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGObjectRead:
     return await _call(service.update_object(ontology_id, object_id, payload, actor=user, token=token))
+
+
+@router.post("/objects/{object_id}/picture", response_model=KGObjectRead)
+async def set_picture(
+    ontology_id: int,
+    object_id: str,
+    file: UploadFile = File(description="PNG, JPEG, WebP, GIF or BMP."),
+    expected_revision: int = Form(ge=0, description="The object `revision` this edit is based on."),
+    property_id: str | None = Form(default=None, min_length=1, max_length=64,
+                                   description="The image property to set; the portrait when omitted."),
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+    media: MediaService = Depends(get_media_service),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGObjectRead:
+    return await _call(service.set_picture(ontology_id, object_id, file, expected_revision=expected_revision,
+                                           property_id=property_id, media=media, actor=user, token=token))
 
 
 @router.delete("/objects/{object_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -58,6 +58,16 @@ await sdk.knowledge_graph.create_batch(3, idempotency_key="sale-1", objects=[],
             "values": {money_id: {"current_value": 2400}}})
 ```
 
+Upload a portrait, or the picture of a property with the `data_type` `image`; an empty address removes the portrait:
+
+```python
+knight = await sdk.knowledge_graph.set_picture(3, knight.id, Path("enid.jpg").read_bytes(),
+    expected_revision=knight.revision, filename="enid.jpg")
+knight = await sdk.knowledge_graph.set_picture(3, knight.id, Path("arms.png").read_bytes(),
+    expected_revision=knight.revision, filename="arms.png", property_id=arms_id)
+await sdk.knowledge_graph.update(3, knight.id, expected_revision=knight.revision, node_avatar_url="")
+```
+
 Take a character with everything that belongs to it to another world. An import always starts with a preview:
 
 ```python
@@ -70,7 +80,7 @@ made = await sdk.knowledge_graph.import_file(7, file, idempotency_key="enid-1", 
 ```
 
 Only the owner or an admin may edit or delete an object (`can_edit`). A Game Master may also
-update the `values` of any object (`can_change_values`) and, in a batch, link it to the new objects and let go
+update the `values` and the pictures of any object (`can_change_values`) and, in a batch, link it to the new objects and let go
 what it has. Stored values are kept when
 the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
 blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

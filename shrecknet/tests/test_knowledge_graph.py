@@ -374,7 +374,7 @@ async def test_create_rejects_unknown_entity_type_and_invalid_values(world):
 
 
 @pytest.mark.asyncio
-async def test_a_game_master_changes_the_values_of_any_object_and_nothing_else(world):
+async def test_a_game_master_changes_the_values_and_portrait_of_any_object_and_nothing_else(world):
     service = world["service"]
     obj = await _knight(service)
     seen = {actor.id: await service.get_object(7, obj.id, actor=actor, token="t")
@@ -384,10 +384,13 @@ async def test_a_game_master_changes_the_values_of_any_object_and_nothing_else(w
     updated = await service.update_object(7, obj.id, KGObjectUpdate(
         expected_revision=1, values={GLORY: {"current_value": 5}}), actor=GAME_MASTER, token="t")
     assert updated.values[GLORY] == {"current_value": 5} and updated.owner_id == 1 and not updated.can_edit
-    for change in ({"alias": "Mordred"}, {"text": "..."}, {"node_avatar_url": None},
+    updated = await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=2, node_avatar_url="/media/a.webp"),
+                                          actor=GAME_MASTER, token="t")
+    assert updated.node_avatar_url == "/media/a.webp"
+    for change in ({"alias": "Mordred"}, {"text": "..."},
                    {"remove_property_ids": [SWORD]}, {"drop_retired_values": True}):
-        with pytest.raises(KGForbidden, match="only the values"):
-            await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=2, **change),
+        with pytest.raises(KGForbidden, match="only the values and the portrait"):
+            await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=3, **change),
                                         actor=GAME_MASTER, token="t")
     with pytest.raises(KGForbidden):
         await service.create_link(7, obj.id, KGLinkCreate(relationship_id=RIDES, target_object_id=obj.id),

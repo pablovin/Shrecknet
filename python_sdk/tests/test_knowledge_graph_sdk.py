@@ -79,3 +79,23 @@ async def test_a_release_is_sent_only_when_given_and_the_marks_are_read():
     horse = await api.get(3, "horse")
     assert sent[0] == {"idempotency_key": "a", "objects": [], "links": [], "dry_run": False, "release": release}
     assert (horse.let_go_at, horse.deleted_after) == ("2026-12-17T10:00:00Z", "2027-03-17T10:00:00Z")
+
+
+@pytest.mark.asyncio
+async def test_pictures_are_uploaded_and_the_portrait_can_be_removed():
+    sent = []
+
+    async def request(method, path, **kwargs):
+        sent.append((method, path.removeprefix("/knowledge-graph/ontologies/3/objects"), kwargs))
+        return OBJECT
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    await api.set_picture(3, "knight", b"png", expected_revision=4, filename="me.png")
+    await api.set_picture(3, "knight", b"png", expected_revision=5, property_id="arms")
+    await api.update(3, "knight", expected_revision=6, node_avatar_url="")
+    assert sent == [
+        ("POST", "/knight/picture", {"files": {"file": ("me.png", b"png"), "expected_revision": (None, "4")}}),
+        ("POST", "/knight/picture", {"files": {"file": ("picture", b"png"), "expected_revision": (None, "5"),
+                                               "property_id": (None, "arms")}}),
+        ("PATCH", "/knight", {"json": {"expected_revision": 6, "values": {}, "node_avatar_url": None}}),
+    ]

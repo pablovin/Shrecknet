@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import imghdr
 import os
 import re
@@ -15,6 +16,10 @@ from app.core.config_store import get_settings
 
 MAX_STORED_IMAGE_WIDTH = 640
 MAX_STORED_IMAGE_HEIGHT = 480
+# Pictures of a character sheet are shown large and printed (`save_picture`).
+MAX_PICTURE_SIZE = (1200, 1600)
+MAX_PICTURE_PIXELS = 50_000_000
+PICTURE_QUALITY = 85
 
 
 class ImageValidationError(ValueError):
@@ -69,20 +74,49 @@ class MediaService:
 
         return self._build_url(relative_path)
 
+    async def save_picture(self, upload: UploadFile, *, category: str, identifier: str) -> tuple[str, Path]:
+        """Save a picture that is shown large, as WebP under a file name never used before.
+
+        Returns its URL and its file, so that a caller who can't use it after all deletes it.
+        """
+        contents = await self._read_limited(upload)
+        relative_path = Path(category) / self._build_filename("picture.webp", identifier)
+        absolute_path = self.base_path / relative_path
+        await asyncio.to_thread(self._write_picture, contents, absolute_path)
+        return self._build_url(relative_path), absolute_path
+
+    def _write_picture(self, contents: bytes, path: Path) -> None:
+        image = self._fit(self._decode(contents, max_pixels=MAX_PICTURE_PIXELS), *MAX_PICTURE_SIZE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(path, format="WEBP", quality=PICTURE_QUALITY)
+
+    def _decode(self, contents: bytes, *, max_pixels: int | None = None) -> Image.Image:
+        self._validate_format(contents)
+        try:
+            with Image.open(BytesIO(contents)) as source:
+                if max_pixels and source.width * source.height > max_pixels:
+                    raise ImageValidationError("The image has too many pixels")
+                return ImageOps.exif_transpose(source).convert(
+                    "RGBA" if source.mode in ("RGBA", "P") else "RGB"
+                )
+        except ImageValidationError:
+            raise
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            raise ImageValidationError("The image is damaged or too large") from exc
+
     def _prepare_image(
         self,
         contents: bytes,
         resize: tuple[int, int] | None,
     ) -> Image.Image:
-        self._validate_format(contents)
-        with Image.open(BytesIO(contents)) as source:
-            image = ImageOps.exif_transpose(source).convert(
-                "RGBA" if source.mode in ("RGBA", "P") else "RGB"
-            )
-
         requested_width, requested_height = resize or (self.max_width, self.max_height)
         max_width = min(requested_width, self.max_width, MAX_STORED_IMAGE_WIDTH)
         max_height = min(requested_height, self.max_height, MAX_STORED_IMAGE_HEIGHT)
+        return self._fit(self._decode(contents), max_width, max_height)
+
+    @staticmethod
+    def _fit(image: Image.Image, max_width: int, max_height: int) -> Image.Image:
+        """The image in its proportions within these limits; a smaller one stays as it is."""
         width, height = image.size
         if width > max_width or height > max_height:
             ratio = min(max_width / width, max_height / height)

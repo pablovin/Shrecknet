@@ -168,8 +168,11 @@ class _Run(Evaluation):
                     {_id({"property": name}) for name, points in (answer.get("points") or {}).items() if points})
 
     def do_marks(self, step: doc.MarksStep, answer: Any) -> None:
-        members = {member.id: member for member in self.members_of(step.groups)}
-        shown = [{**member.pick, "label": member.label, "marked": self.marked(member)} for member in members.values()]
+        members, shown = {}, []
+        for group in (self.groups[key] for key in step.groups):
+            for member in self.members(group):
+                members[member.id] = member
+                shown.append({**member.pick, "label": member.label, "group": group.label, "marked": self.marked(member)})
         for pick in answer.get("marks") or []:
             if _id(pick) in members:
                 self.mark(members[_id(pick)], True)

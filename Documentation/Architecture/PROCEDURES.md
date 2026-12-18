@@ -255,7 +255,7 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
 }
 ```
 
-- `steps` is as for a creation draft. Also: `checks` (of `marks`: what can be ticked, and what was ticked before), `order`, `improved`, `full` (what a full group asks for, answered or
+- `steps` is as for a creation draft. Also: `checks` (of `marks`: what can be ticked, with the label of its `group`, and whether it was ticked before, `marked`), `order`, `improved`, `full` (what a full group asks for, answered or
   not), `lowered` (what went down), `notes`, and `unavailable` (options whose `needs` aren't met, with the reason).
 - An `improved` row without `die` waits for its roll; with `gone: true` its check isn't there any more.
 - `changes` is what is different from the start, for people: `value` (with `object` when it is a linked one's), `check` (`name`, `side`, `on`), `added` and

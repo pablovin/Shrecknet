@@ -301,6 +301,7 @@ def test_checks_are_ticked_by_hand_and_then_rolled_for():
     result = evaluate(doc, {"ticks": {"marks": [prop("drive"), prop("Brave/Careful", 2), {"entry": "duty", "side": 1}]}},
                       start=begin([("Weld", 1)]))
     shown = {item["label"]: item["marked"] for item in step(result, "ticks")["checks"]}
+    assert [item["group"] for item in step(result, "ticks")["checks"]] == ["Skills"] * 3 + ["Bonds"] * 2 + ["Manners"] * 2
     # As it was before this step, so that a tick of the player can be told from one that was there.
     assert shown == {"Weld": True, "Drive": False, "Cook": False, "Love": True, "Duty": False, "Brave": False, "Careful": False}
     assert [item["label"] for item in step(result, "learn")["improved"]] == ["Weld", "Drive", "Love", "Duty", "Careful"]

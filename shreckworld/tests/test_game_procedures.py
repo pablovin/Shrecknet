@@ -437,6 +437,22 @@ def test_a_year_from_the_first_page_to_the_last(world, ids):
     assert (seen["again"], seen["problem"]) == (True, "Service 42 was finished already")
 
 
+def test_what_later_pages_change_is_told_when_they_are_reached(world):
+    call, graph, dice = world
+    oil = {"kind": "value", "name": "Oil", "before": 30, "after": 20}
+    worn = {"kind": "value", "object": "Wag", "name": "Load", "before": 2, "after": 1}
+    told = lambda run: [change for change in run["draft"]["changes"] if change in (oil, worn)]
+    run = up_to_trip(call, dice)
+    assert told(run) == [] and run["draft"]["values"]["Oil"] == 30 and run["draft"]["values"]["Weld"] == 13
+    assert "Load" not in str(graph.tried[-1]) and [item["object_id"] for item in graph.tried[-1]["changes"]] == ["bolt"]
+    assert {step["page"] for step in run["draft"]["steps"]} == {"before", "work", "trip", "pay", "after"}
+    run = roll(call, dice, answer(call, run, place={"option": "town"}), "luck", 4)
+    run = close(call, run, "trip")
+    assert (run["page"], told(run)) == ("pay", [oil])  # "After" comes later, although it asks for nothing
+    run = close(call, run, "pay")
+    assert (run["page"], told(run)) == (None, [oil, worn])
+
+
 def test_reading_again_loses_nothing(world):
     call, _, dice = world
     run = answer(call, up_to_trip(call, dice), place={"option": "town"})

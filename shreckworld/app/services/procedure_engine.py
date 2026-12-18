@@ -55,8 +55,12 @@ def _id(pick: Mapping[str, Any]) -> tuple[str, str, int]:
 
 
 class _Run(Evaluation):
-    def __init__(self, document: doc.ProcedureDocument, start: Start, period: int | None, *more: Any):
+    def __init__(self, document: doc.ProcedureDocument, start: Start, period: int | None, *more: Any,
+                 until: str | None = None):
         self.start, self.period, self.groups = start, period, {group.key: group for group in document.groups}
+        keys = [page.key for page in document.pages]
+        self.later = set(keys[keys.index(until) + 1:]) if until else set()
+        self.shown: Draft | None = None  # the draft as the page `until` leaves it, once a later page began
         super().__init__(document, "", *more)
 
     def begin(self) -> Draft:
@@ -156,6 +160,11 @@ class _Run(Evaluation):
                 self.view.problem(f"{group.label} holds {most} at most: choose what goes down", group=key, **about)
 
     # -- steps -------------------------------------------------------------
+    def step(self, page: Any, step: Any) -> None:
+        if self.shown is None and page.key in self.later:
+            self.shown = copy.deepcopy(self.draft)
+        super().step(page, step)
+
     def do_pick(self, step: Any, answer: Any) -> None:
         before = self.sums()
         super().do_pick(step, answer)
@@ -220,9 +229,14 @@ class _Run(Evaluation):
 
     # -- the end -----------------------------------------------------------
     def result(self) -> dict[str, Any]:
-        period = self.document.period
+        period, record = self.document.period, self.document.record
         self.put(period.property, self.period)
-        draft, record = self.draft, self.document.record
+        written = record and {"list": record.list, "field": record.field, "values": {
+            key: value if isinstance(value, str) else self.final(value) for key, value in record.values.items()}}
+        if self.shown is not None:
+            self.draft = self.shown
+            self.put(period.property, self.period)
+        draft = self.draft
         return {
             "name": draft.name, "period": self.period, "label": period.label.replace("{period}", str(self.period)),
             "values": draft.values, "entries": {name: entries for name, entries in draft.entries.items() if entries},
@@ -230,8 +244,7 @@ class _Run(Evaluation):
             "linked": draft.linked, "steps": self.steps, "agreed": self.agreed,
             "problems": [{"step": step["key"], "page": step["page"], **problem}
                          for step in self.steps for problem in step["problems"]],
-            "changes": self.changes(), "record": record and {"list": record.list, "field": record.field, "values": {
-                key: value if isinstance(value, str) else self.final(value) for key, value in record.values.items()}}}
+            "changes": self.changes(), "record": written}
 
     def changes(self) -> list[dict[str, Any]]:
         """What is different from the start, for people: values, checks, entries and linked objects."""
@@ -288,9 +301,13 @@ def refusal(document: doc.ProcedureDocument, start: Start, period: int) -> str |
 
 
 def evaluate(document: doc.ProcedureDocument, start: Start, period: int, answers: Mapping[str, Any],
-             rolls: Mapping[str, list[int]]) -> dict[str, Any]:
-    """The run as it stands. `rolls` holds the results of the dice that count now, by step."""
-    return _Run(document, start, period, answers, rolls).result()
+             rolls: Mapping[str, list[int]], until: str | None = None) -> dict[str, Any]:
+    """The run as it stands. `rolls` holds the results of the dice that count now, by step.
+
+    Every page is worked out. With `until`, the object and its changes are as that page leaves them,
+    while the steps and their problems are still those of all pages.
+    """
+    return _Run(document, start, period, answers, rolls, until=until).result()
 
 
 def roll_step(document: doc.ProcedureDocument, start: Start, period: int, answers: Mapping[str, Any],

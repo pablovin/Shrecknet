@@ -160,8 +160,9 @@ def _dice(row: GameProcedure) -> dict[str, list[int]]:
     return {step: roll["dice"] for step, roll in (row.rolls or {}).items()}
 
 
-def _evaluate(row: GameProcedure, document: ProcedureDocument, start: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    return engine.evaluate(document, start or row.start, row.period, row.answers or {}, _dice(row))
+def _evaluate(row: GameProcedure, document: ProcedureDocument, start: Mapping[str, Any] | None = None,
+              until: str | None = None) -> dict[str, Any]:
+    return engine.evaluate(document, start or row.start, row.period, row.answers or {}, _dice(row), until)
 
 
 def _pages(document: ProcedureDocument, state: Mapping[str, Any]) -> list[tuple[str, list[dict[str, Any]]]]:
@@ -215,6 +216,8 @@ def read(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, princi
     calculated, problem, outdated, page = [], None, False, None
     if row.status == "open":
         page = current_page(document, state, row.closed or [])
+        if page is not None:  # what later pages would change isn't told before they are reached
+            state = _evaluate(row, document, until=page)
         outdated = _outside(row.start, obj)
         blueprint = rules.world_blueprint(session, row.ontology_id)
         request, unknown = build_request(blueprint, row, state)

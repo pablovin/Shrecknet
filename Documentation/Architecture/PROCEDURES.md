@@ -235,7 +235,9 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
 
 ### What it looks like
 
-`draft` in a response is the whole state, worked out for this request:
+`draft` in a response is the state, worked out for this request. `steps`, `problems`, `agreed` and `record` cover all pages. The object itself (`name`,
+`values`, `entries`, `marks`, `linked`) and `changes` are **as the open page leaves them**, so what a later page does by itself isn't told before it is reached.
+`calculated` follows them. With every page closed they are the end result, which is what finishing writes:
 
 ```json
 {
@@ -289,7 +291,7 @@ address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses t
 `documentations/features/CHARACTER_SHEETS.md`.
 
 - Closed pages can be read, the open one is worked on, and later ones can't be opened. The last entry is the review with every change and roll.
-- Beside the steps stand the values so far and `draft.changes`, with a section for each linked object.
+- Beside the steps stand the values so far and `draft.changes`, with a section for each linked object. Both grow from page to page.
 - *Go on* is refused while the server reports a problem on the open page.
 
 ## Operations

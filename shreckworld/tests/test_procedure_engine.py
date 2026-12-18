@@ -141,6 +141,23 @@ def test_a_run_begins_with_the_object_and_tells_what_is_different():
     assert result["marks"] == [["Weld", 1]] and result["problems"] == [] and result["record"] is None
 
 
+def test_until_a_page_the_object_is_as_that_page_leaves_it_and_the_steps_are_complete():
+    step_ = lambda key, **more: {"key": key, "title": key, "steps": [{"key": key + "_", "kind": "apply", **more}]}
+    doc = document(pages=[
+        step_("one", add={"Weld": 1}), step_("two", add={"Weld": 1}, vars={"seen": 5}),
+        step_("three", add={"Weld": 1}, set={"Seen": True}, linked=[{"objects": "carts", "set": {"Load": 9}}]),
+        {"key": "four", "title": "Four", "steps": [{"key": "ask", "kind": "choice", "options": [{"key": "a", "label": "A"}]}]}],
+        record={"list": "Log", "field": "what", "values": {"seen": {"var": "seen"}}})
+    start = begin()
+    whole, first, last = (engine.evaluate(doc, start, 42, {}, {}, until) for until in (None, "one", "four"))
+    assert first["values"] == {**VALUES, "Weld": 13, "Last Service": 42}
+    assert first["changes"] == [{"kind": "value", "name": "Weld", "before": 12, "after": 13}]
+    assert first["linked"]["carts"][0]["values"]["Load"] == 5
+    assert (first["steps"], first["problems"], first["record"]) == (whole["steps"], whole["problems"], whole["record"])
+    assert [item["key"] for item in first["steps"]] == ["one_", "two_", "three_", "ask"] and messages(first) == ["Choose one"]
+    assert last == whole and whole["values"]["Weld"] == 15 and whole["linked"]["carts"][0]["values"]["Load"] == 9
+
+
 def test_the_period_is_worked_out_from_the_object():
     doc = document()
     assert engine.period_of(doc, begin()) == 42

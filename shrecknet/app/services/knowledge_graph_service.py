@@ -3,8 +3,8 @@
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:
 every signed-in user may read a world's objects; only the owner or an admin may
-change or delete one, except that a Game Master may change the values of any, may create objects for
-another user, and in a batch may give any object new things and let its things go. Blueprint drift is
+change or delete one, except that a Game Master may change the values and the pictures of any, may create
+objects for another user, and in a batch may give any object new things and let its things go. Blueprint drift is
 reported, never migrated. Values with a formula are calculated on every
 read and never stored (`knowledge_graph_formulas`). A batch creates several objects and their links in one
 transaction, once per idempotency key. What a batch lets go (sold, lost) stays for a number of days and is
@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config_store import get_settings
@@ -66,8 +67,10 @@ from app.services.knowledge_graph_store import (
     StoredBatch,
     encode_values,
 )
+from app.services.media_service import ImageValidationError, MediaService
 
 MAX_VALUES_JSON_CHARS = 512_000
+PICTURE_CATEGORY = "knowledge-graph"  # folder under the media root
 BlueprintLoader = Callable[[int, str, Iterable[str]], Awaitable[dict[str, Any]]]
 
 
@@ -147,13 +150,13 @@ class KnowledgeGraphService:
         return self._can_edit(obj, actor) or _is_game_master(actor)
 
     def _require_update(self, obj: dict[str, Any], actor: User, payload: KGObjectUpdate) -> None:
-        """A Game Master writes values on any object and nothing else of it."""
+        """A Game Master writes values and the portrait of any object and nothing else of it."""
         if self._can_edit(obj, actor):
             return
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
-        if payload.model_fields_set - {"expected_revision", "values"}:
-            raise KGForbidden("A Game Master can change only the values of someone else's object")
+        if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url"}:
+            raise KGForbidden("A Game Master can change only the values and the portrait of someone else's object")
 
     @staticmethod
     def _encode(values: dict[str, Any]) -> str:
@@ -308,6 +311,46 @@ class KnowledgeGraphService:
         if updated is None:
             raise KGNotFound("Object not found")
         return await self._full_read(ontology_id, updated, actor, token)
+
+    async def set_picture(self, ontology_id: int, object_id: str, upload: UploadFile, *, expected_revision: int,
+                          property_id: str | None, media: MediaService, actor: User, token: str) -> KGObjectRead:
+        """Store an uploaded picture as the object's portrait, or as the value of an image property.
+
+        Everything that can refuse the request is checked before the file is stored. The picture it
+        replaces stays on disk: an imported copy of the object may show the same file.
+        """
+        await self._require_ontology(ontology_id)
+        obj = await self._object(ontology_id, object_id)
+        if not self._can_change_values(obj, actor):
+            raise KGForbidden("Only the object's owner, a Game Master or an admin can change its pictures")
+        if obj["revision"] != expected_revision:
+            raise KGConflict("Object revision conflict; reload before editing")
+        if property_id is not None:
+            blueprint = await self._blueprint(ontology_id, token)
+            prop = blueprint.entity_properties(obj["entity_id"]).get(property_id)
+            if (prop is None or prop.get("data_type") != "image" or prop.get("cardinality") == "many"
+                    or rules.CURRENT_VALUE in rules.formula_slots(prop)):
+                raise KGInvalid("The property can't hold an uploaded picture")
+        try:
+            url, file = await media.save_picture(upload, category=PICTURE_CATEGORY, identifier=object_id)
+        except ImageValidationError as exc:
+            raise KGInvalid(str(exc)) from exc
+
+        def stored_in(current: dict[str, Any] | None) -> str | None:
+            if current is None or property_id is None:
+                return (current or {}).get("node_avatar_url")
+            return (current["values"].get(property_id) or {}).get(rules.CURRENT_VALUE)
+
+        change = {"node_avatar_url": url} if property_id is None else {
+            "values": {property_id: {**(obj["values"].get(property_id) or {}), rules.CURRENT_VALUE: url}}}
+        try:
+            return await self.update_object(ontology_id, object_id, KGObjectUpdate(
+                expected_revision=expected_revision, **change), actor=actor, token=token)
+        except Exception:
+            # The answer can fail after the object was saved; then the file is in use.
+            if stored_in(await self.store.get(ontology_id, object_id)) != url:
+                file.unlink(missing_ok=True)
+            raise
 
     async def delete_object(self, ontology_id: int, object_id: str, *, actor: User) -> None:
         await self._require_ontology(ontology_id)

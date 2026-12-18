@@ -70,7 +70,7 @@ sides: the weapon stores the *name* of its skill, and the sheet shows the knight
 A `reserved` block draws empty ruled space (history) with the note "Not tracked yet". It
 never shows data, and is replaced when a later slice adds the data model.
 
-### 6. Values are read only on the sheet, except experience checks and removing list entries
+### 6. Values are read only on the sheet, except experience checks, removing list entries and pictures
 
 Everything else is edited in the Ledger, one button away. Two editors of the same object would need
 two sets of validation and conflict handling.
@@ -83,8 +83,11 @@ may change values applies (the owner, Game Masters and administrators). It is no
 In the same way an `entries` block with `"remove": true` lets them take an entry out of its list, after a second
 click: a wound entered by mistake, or one the Game Master declares healed. Removing a wound doesn't give its hit points back.
 
+Since 2026-12-18 they also [upload, change and remove](../API/KNOWLEDGE_GRAPH_API.md#pictures) the pictures of `portrait` blocks there,
+the portrait included (Manuel: Game Masters too).
+
 The Ledger still follows `can_edit`. So a Game Master changes another player's values from the play sheet, through
-rules, checks and removed entries, and not by typing in the Ledger.
+rules, checks, removed entries and pictures, and not by typing in the Ledger.
 
 ### 7. The layout says which rule a click rolls
 
@@ -239,6 +242,12 @@ What fills such a list is world data. In Pendragon *Gain Glory* writes a deed th
 Session Glory, and *Tally Glory* moves the sum to the knight's Glory and marks the deeds as counted. Taking out a deed by hand lowers
 the Session Glory if it was not counted yet, and changes nothing otherwise.
 
+### 17. Paper shows the whole sheet and nothing to click
+
+(2026-12-18.) Printing uses the same blocks as the screen, so a layout needs nothing of its own for it, and the browser's
+print dialog makes the PDF. The page is white instead of the theme's `paper`, to save ink; every other theme colour is kept.
+Art is not generated: players make or bring their own pictures and upload them.
+
 ## Layout document
 
 ```json
@@ -299,7 +308,7 @@ offers next (decision 15).
 | `type` | Shows | Own keys |
 | --- | --- | --- |
 | `identity` | The object's name with short fields under it | `fields` |
-| `portrait` | The portrait, or the picture address in a property | `property` |
+| `portrait` | The portrait, or the picture address in a property. With a property of `data_type` `image` it also offers the upload | `property` |
 | `stats` | Boxes, label above value | fields or group, `roll`, `then` |
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `then`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side), `then` (both sides) |
@@ -332,7 +341,8 @@ still shows the rest of a newer layout.
 
 ## API
 
-There is no new endpoint. ShreckWorld's Ontology Studio API carries the field:
+Pictures have an [upload endpoint](../API/KNOWLEDGE_GRAPH_API.md#pictures) in Shrecknet. The layout has no endpoint of its own:
+ShreckWorld's Ontology Studio API carries the field:
 
 - entity objects in `GET /ontology`, `GET /blueprint`, revisions and mutation responses have
   `sheet_layout` (the document, or `null`);
@@ -354,6 +364,10 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   first shows the dry run, with a choice between a copy and the object that is already there.
 - **Market** on a sheet opens the [market](MARKET.md) in place of the sheet. The button is there for those who may change the character's values, where its
   type or an ancestor has a market.
+- **Pictures**: under each `portrait` block, *Upload a picture*, *Change* and *Remove* (after a second click), for those who may
+  change the character's values. A file over 5 MB is refused before it is sent.
+- **Print** prints every page of the layout on A4 landscape, each starting on a new sheet of paper, without dice, buttons and
+  links. A page is made smaller, to 60% at the least, until it fits on one sheet; one that doesn't fit even then is printed at 70% and runs on.
 - The sheet loads only the linked objects its layout names.
 - **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
   its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
@@ -386,6 +400,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
 - `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
+- Pictures need no migration. Deploy Shrecknet before ShreckOS: an older Shrecknet has no upload endpoint and refuses a portrait
+  from a Game Master. Uploaded files are in the media folder, which backups include.
 - Rules are world data, not part of a release: the world needs the named rules in its active ruleset
   version (Game Rules, *Rule packs*, then publish).
 - Deploy ShreckWorld before ShreckOS. An older ShreckWorld sends no `sheet_layout`, and Character
@@ -395,4 +411,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Portrait upload, a print view, and procedures that run from a sheet (a yearly phase, a manor).
+Procedures that run from a sheet (a yearly phase, a manor).

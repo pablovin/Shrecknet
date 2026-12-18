@@ -42,7 +42,7 @@ Neo4j 5 Community has a single user database, so this graph is isolated by label
 | `entity_definition_id` | Blueprint entity type id (`OntologyEntity.id`, UUID). The API calls it `entity_id`. |
 | `alias`, `normalized_name` | Display name, and the case-folded name used for search and ordering. |
 | `text` | Description or background. |
-| `node_avatar_url` | Optional portrait URL. |
+| `node_avatar_url` | Optional portrait URL, typed or of an [uploaded picture](#pictures). |
 | `properties` | JSON string of values keyed by blueprint property id (see below). |
 | `owner_id` | Shrecknet user id of the creator. |
 | `revision` | Object revision; starts at 1 and increases by one on every edit. |
@@ -174,9 +174,10 @@ converters or rename-by-mapping, are out of scope.
   Game Masters and admins can also create objects **for** another user, with the batch and import routes.
 - Only the owner or an admin can edit or delete an object, or add and remove
   its outgoing links. `can_edit` in the response reports this for the caller.
-- A Game Master (`gm` role) may also change the **values** of any object, in any world:
-  a `PATCH` that holds only `expected_revision` and `values`. With any other field
-  (`alias`, `text`, `node_avatar_url`, `remove_property_ids`, `drop_retired_values`)
+- A Game Master (`gm` role) may also change the **values** and the **pictures** of any object, in any world:
+  a `PATCH` that holds only `expected_revision`, `values` and `node_avatar_url`, or an
+  [uploaded picture](#pictures). With any other field
+  (`alias`, `text`, `remove_property_ids`, `drop_retired_values`)
   it returns 403 for someone else's object, even if the field repeats the stored
   value. `can_change_values` reports this: true for the owner, admins and Game Masters.
 - In a [batch](#several-objects-at-once) a Game Master may also give any object something **new** (a link from a stored
@@ -199,6 +200,7 @@ token. Request bodies reject unknown fields (HTTP 422).
 | GET | `/objects/{object_id}` | Full object with values, links and drift |
 | GET | `/objects/{object_id}/export` | The object and what belongs to it as a portable file |
 | PATCH | `/objects/{object_id}` | Edit with `expected_revision` |
+| POST | `/objects/{object_id}/picture` | Upload the portrait or the picture of an image property, see [below](#pictures) |
 | DELETE | `/objects/{object_id}` | Delete the object and its links (204) |
 | POST | `/objects/{object_id}/links` | Link to another object through a blueprint relationship (201) |
 | DELETE | `/objects/{object_id}/links/{link_id}` | Remove an outgoing link (204) |
@@ -263,6 +265,27 @@ PATCH /knowledge-graph/ontologies/3/objects/<id>
 - A property listed in both `values` and `remove_property_ids` returns 422.
 - A stale `expected_revision` returns 409. The store compares revisions
   again under the node's write lock.
+
+### Pictures
+
+`POST /objects/{object_id}/picture` takes a `multipart/form-data` body and answers with the object (200):
+
+| Field | Meaning |
+| --- | --- |
+| `file` | PNG, JPEG, WebP, GIF (its first frame) or BMP, up to `max_image_upload_bytes` (5 MiB) and 50 million pixels |
+| `expected_revision` | As in an edit: a stale one returns 409 |
+| `property_id` | The property that gets the picture's address as its `current_value`. Without it the picture is the portrait (`node_avatar_url`) |
+
+- The property must belong to the object's type, have the `data_type` `image` and the cardinality `one`, and have no
+  formula. Its other value slots are kept.
+- The owner, admins and Game Masters may upload. Removing is an ordinary edit: `node_avatar_url: null`, or the
+  property's `current_value: null`.
+- The picture is stored as WebP within 1200 x 1600 pixels ([image processing](MEDIA_UPLOADS.md)), always under a new file
+  name. A refused request stores no file.
+- A property that can't hold a picture, and a file that is too large, damaged or not a picture, return 422.
+- A replaced or removed picture, and those of a deleted object, stay on disk: an imported copy of the object may show
+  the same file.
+- Files under `/media` are served without a login to anyone who has the address.
 
 ### Links
 

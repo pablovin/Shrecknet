@@ -16,11 +16,16 @@ Create an object of a blueprint entity type; values are `{property_id: {slot: va
 
 Fetch one object with values, links and blueprint drift warnings.
 
-### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, values=None, remove_property_ids=None, drop_retired_values=False)`
+### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False)`
 
 Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
-Only what is given is sent: a Game Master may send `values` and nothing else for someone else's object.
+Only what is given is sent: a Game Master may send `values` and `node_avatar_url` and nothing else for
+someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
+
+### `set_picture(self, ontology_id, object_id, content, *, expected_revision, filename='picture', property_id=None)`
+
+Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property.
 
 ### `delete(self, ontology_id, object_id)`
 

@@ -248,6 +248,45 @@ class GameCreation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class GameProcedure(Base):
+    """One run of a stored object through its type's procedure document, such as a character's winter.
+
+    An object has one open run at most (`open_key`). Runs are never deleted, only `abandoned`. Contract:
+    Documentation/Architecture/PROCEDURES.md.
+    """
+
+    __tablename__ = "game_engine_procedures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    world_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    object_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    object_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # The object's id while the run is open or finishing, null afterwards.
+    open_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    # A copy: a later change to the blueprint's document doesn't reach runs that have begun.
+    document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    period: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The object and its linked objects as the run found them, with their revisions.
+    start: Mapped[dict] = mapped_column(JSON, nullable=False)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # {step: {"dice", "by", "at"}}: the dice that count.
+    rolls: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # Dice that don't count any more: {"step", "dice", "by", "at", "why"}.
+    past: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    closed: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # page keys
+    # How often a Game Master opened a page again.
+    reopened: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="open", nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The batch sent to Shrecknet, kept while its answer is unknown so that the same one can be sent again.
+    request: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class GameTrade(Base):
     """One purchase or sale of a character (Documentation/Architecture/MARKET.md).
 

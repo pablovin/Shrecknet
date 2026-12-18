@@ -134,6 +134,55 @@ All sums are whole numbers of the money's smallest unit.
 | another `4xx` | Shrecknet refused the trade, with its message. Nothing was traded. |
 | `503` | No clear answer from Shrecknet. Send exactly the same request again: nothing is paid twice. |
 
+## Procedure runs
+
+Take a stored Knowledge Graph object through its type's guided steps, such as a character's winter. The document, the answers, the `draft`
+state and why dice and closed pages stand are in [Procedures](../Architecture/PROCEDURES.md); this table is the transport.
+
+Base path: `/api/v1/game-engine/worlds/{world_id}`. Every route is for those who may change the object's values (its owner, Game Masters,
+administrators; others `403`). A run of another world is `404`.
+
+| Method and path | Request | Response / behavior |
+| --- | --- | --- |
+| `GET /objects/{object_id}/procedure` | — | `ProcedureRead`. `404` when neither the object's type nor an ancestor has a procedure. |
+| `POST /objects/{object_id}/procedure` | `{again?}` | `201 RunRead`. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
+| `GET /procedures/{id}` | — | `RunRead`. |
+| `PATCH /procedures/{id}` | `{expected_revision, answers}` | `RunRead`. `answers` is `{step: answer}`: each replaces that step's answer, `null` clears it. Only steps of the open page (`409`), and not those before a roll (`409`). `422` for an answer the step can't take, `403` for an option of a Game Master. An answer that is the stored one is always accepted. |
+| `POST /procedures/{id}/rolls` | `{expected_revision, step}` | `RunRead`. Throws the dice of one step on the server, once (`409` afterwards). An `improve` that stopped at a full group goes on with its next die. `422` when the step has no dice or something before it on the page isn't done. |
+| `POST /procedures/{id}/close` | `{expected_revision, page}` | `RunRead`. Goes on from the open page; pages after it that ask for nothing are passed at once. `422` with `{message, errors: [{message}]}` while something is left to do. |
+| `POST /procedures/{id}/reopen` | `{expected_revision, page}` | `RunRead`. Game Masters and administrators only: opens this page and all after it. Their dice move to `past`. |
+| `POST /procedures/{id}/refresh` | `{expected_revision}` | `RunRead`. Takes over the values that the objects have now. `409` when the object is in another period by now. |
+| `POST /procedures/{id}/finish` | `{expected_revision, accept_problems?}` | `RunRead` with `status: "finished"`. Writes everything in one batch. Safe to repeat, also without knowing how the first try ended. |
+| `DELETE /procedures/{id}?expected_revision={n}` | — | `204`. Gives the run up (`abandoned`). Once dice were rolled, for Game Masters and administrators only. |
+
+`ProcedureRead` has `title`, `text`, `label` (the period the object is in now, or `null`), `problem` (why no run can start, or `null`), `again` (true when the
+problem is that this period was finished, which a Game Master may overrule), `open` (a `RunSummary` or `null`) and `runs` (the newest 50).
+
+`RunSummary` has `id`, `object_id`, `object_name`, `period`, `label`, `status` (`open`, `finishing`, `finished`, `abandoned`), `revision`, `created_by`,
+`created_at` and `updated_at`.
+
+`RunRead` adds:
+
+- `document`, the run's copy of the procedure document, and `answers`, as they are stored;
+- `rolls`: `{step: {dice, by, at}}`, and `past`: `[{step, dice, by, at, why}]`, dice that don't count any more (`why` is `changed` or `reopened`);
+- `closed`: page keys, `page`: the open one (`null` when every page is closed), and `locked`: its steps whose answers stand;
+- `reopened`: how often a Game Master opened a page again;
+- `game_master`: whether the caller may choose the options of a Game Master, open pages again and accept problems;
+- `outdated`: a stored object changed since the run copied it, so `refresh` is needed;
+- `draft`: the state so far ([What it looks like](../Architecture/PROCEDURES.md#what-it-looks-like));
+- `calculated`: `[{object_id, property_id, name, slot, value, problem}]`, the blueprint's formulas for every changed object. It is empty when Shrecknet can't
+  work them out, with the reason in `calculation_problem`, and always for a run that is not `open`.
+
+Errors of `finish`:
+
+| Status | Meaning |
+| --- | --- |
+| `403` | `accept_problems` from a player. |
+| `409` | Another revision of the run, or an object changed meanwhile: `refresh` first. |
+| `422` | Pages are left, or the world lacks a name of the document: `detail` is `{message, errors: [{message}]}`. Game Masters and administrators can repeat the latter with `accept_problems: true`. |
+| another `4xx` | Shrecknet refused the changes, with its message. Nothing was written, and the run is open again. |
+| `503` | No clear answer from Shrecknet. The run stays `finishing`: finish it again. |
+
 ## Compatibility and operations
 
 New SQL tables are created additively by ShreckWorld's existing `create_schema` startup path. Existing `shreckworlds`, library items, source routes, read-only rule review, and ontology IDs are unchanged. The current ShreckWorld database and media are included in the existing `shreckworlds` backup category; restore should retain registry rows and must not reconcile dangling references by display name. Deploy ShreckWorld API/worker before the ShreckOS UI. Rollback may hide the app/disable new routes but must retain persisted drafts, runs, versions, and tables.

@@ -304,7 +304,7 @@ the same world. The response is the source object.
 ### Several objects at once
 
 `POST /objects/batch` creates up to 200 objects and up to 1000 links between them, or to objects that exist, can let up to
-200 things go, and can write the values of one stored object. All of it happens in one transaction or nothing does.
+200 things go, and can write the values of stored objects. All of it happens in one transaction or nothing does.
 
 ```json
 POST /knowledge-graph/ontologies/3/objects/batch
@@ -314,7 +314,8 @@ POST /knowledge-graph/ontologies/3/objects/batch
               {"ref": "horse", "entity_id": "<Horse id>", "alias": "Grey"}],
   "links": [{"relationship_id": "<rides id>", "source": {"ref": "knight"}, "target": {"ref": "horse"}}],
   "release": [{"object_id": "<object id>", "link_id": "<link id>"}],
-  "change": {"object_id": "<object id>", "expected_revision": 4, "values": {"<Money property id>": {"current_value": 240}}}
+  "change": {"object_id": "<object id>", "expected_revision": 4, "values": {"<Money property id>": {"current_value": 240}}},
+  "changes": [{"object_id": "<horse id>", "expected_revision": 2, "values": {"<CON property id>": {"current_value": 12}}}]
 }
 ```
 
@@ -324,16 +325,20 @@ POST /knowledge-graph/ontologies/3/objects/batch
 - `owner_id` is the caller when omitted. Only Game Masters and admins may name another user (403).
 - A link **from** a stored object needs the right to edit it, or a Game Master and a new object at the other end. `change` (optional)
   needs `can_change_values` and the current revision (409).
+- `changes` (optional) does the same for up to 200 objects, such as a character with its horses and armor; `change` is the short
+  form for one. An object may appear once in both together (422). One refused change refuses the batch. Formulas in the answer know
+  every change, in whatever order they are given.
 - `release` (optional) removes links, in either direction, and starts the deletion of the things at their other end
   ([Let-go objects](#let-go-objects)). It needs `can_change_values` on `object_id`; a link that is gone returns 404. A batch needs
-  `objects` or `release`.
+  `objects`, `release` or `changes`.
 - `idempotency_key` belongs to the world. Repeating a request with its key makes nothing new and returns the objects of
   the first one that still exist (200), also when both arrive at the same time. The same key with other content, or from another user,
   returns 409. The mark is a `:KGBatch` node (`kg_batch_key_unique`). A refusal (4xx) therefore means that no request with this key
   has done anything.
 - `dry_run: true` checks and calculates everything and stores nothing (200).
 
-The response is `{created, objects: [{ref, object}], changed}`, with 201 when `created` is true.
+The response is `{created, objects: [{ref, object}], changed, changes}`, with 201 when `created` is true. `changed` is the object of
+`change` and `changes` the list of the others, in the order of the request; a repeated request leaves out what was deleted since.
 
 ### Let-go objects
 

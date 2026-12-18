@@ -24,7 +24,7 @@ def create_schema() -> None:
         ShreckWorld, ShreckWorldAgentJob, ShreckWorldDocumentChunk,
         ShreckWorldDocumentBookMap, ShreckWorldEmbeddingJob, ShreckWorldLibraryItem,
         ShreckWorldSettings,
-        GameBinding, GameCreation, GameDefinition, GameExecution, GameGenerationRun, GameRule, GameRuleset, GameRulesetReview,
+        GameBinding, GameCreation, GameDefinition, GameExecution, GameGenerationRun, GameProcedure, GameRule, GameRuleset, GameRulesetReview,
         GameRulesetVersion, ShreckTable, ShreckTableParticipant,
         WorldOntology, OntologyEntity, OntologyProperty, OntologyRelationship,
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,
@@ -89,8 +89,8 @@ def create_schema() -> None:
                     connection.execute(text(
                         f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
-                # Entity types without these documents keep the generated form and have no market.
-                for name in ("sheet_layout", "creation", "market"):
+                # Entity types without these documents keep the generated form and have no market or procedure.
+                for name in ("sheet_layout", "creation", "market", "procedure"):
                     if table == "shreckworld_ontology_entities" and name not in columns:
                         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} JSON"))
                 # Until someone says otherwise, what a relationship points at belongs to its source.

@@ -39,15 +39,16 @@ Link the object to another one through a blueprint relationship; returns the sou
 
 Remove one outgoing link.
 
-### `create_batch(self, ontology_id, *, idempotency_key, objects, links=None, change=None, owner_id=None, dry_run=False, release=None)`
+### `create_batch(self, ontology_id, *, idempotency_key, objects, links=None, change=None, owner_id=None, dry_run=False, release=None, changes=None)`
 
 Create several objects and their links in one transaction, once per idempotency key.
 
 Each object has a `ref` of its own besides the arguments of `create()`; the ends of a link are
 `{"ref": ...}` or `{"object_id": ...}`. `change` writes the values of one stored object with it.
 `release` lets things go (sold, lost): `{"object_id": ..., "link_id": ...}` removes that link of the
-object, and the thing at its other end is deleted later unless something links to it before. With a
-`release`, `objects` may be empty.
+object, and the thing at its other end is deleted later unless something links to it before. `changes`
+writes the values of several stored objects, each with its `expected_revision`, all or none. With a
+`release` or `changes`, `objects` may be empty.
 
 ### `export(self, ontology_id, object_id)`
 

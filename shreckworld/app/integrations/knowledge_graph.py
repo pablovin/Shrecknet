@@ -82,6 +82,8 @@ class ObjectWriteError(Exception):
 ObjectWriter = Callable[[int, str, str, int, dict[str, dict]], KnowledgeGraphObject]
 # (ontology_id, token, request) -> the new objects by their `ref`
 BatchWriter = Callable[[int, str, dict[str, Any]], dict[str, KnowledgeGraphObject]]
+# (ontology_id, token, request) -> the objects of its `changes`, as they are now
+ObjectsChanger = Callable[[int, str, dict[str, Any]], list[KnowledgeGraphObject]]
 
 
 def _detail(exc: HTTPError) -> str:
@@ -126,9 +128,22 @@ def create_batch(ontology_id: int, token: str, request: dict[str, Any]) -> dict[
     The same request twice, with its idempotency key, makes them once. With `dry_run` nothing is
     stored and the objects come back as they would be, with their calculated values.
     """
-    raw = _send("POST", f"/knowledge-graph/ontologies/{ontology_id}/objects/batch", token, request,
-                timeout=10 if request.get("dry_run") else 30)
+    raw = _batch(ontology_id, token, request)
     try:
         return {item["ref"]: KnowledgeGraphObject.model_validate(item["object"]) for item in raw["objects"]}
     except (KeyError, TypeError, ValidationError) as exc:
         raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc
+
+
+def change_batch(ontology_id: int, token: str, request: dict[str, Any]) -> list[KnowledgeGraphObject]:
+    """The same for a request that changes several stored objects: returns those, in the order of `changes`."""
+    raw = _batch(ontology_id, token, request)
+    try:
+        return [KnowledgeGraphObject.model_validate(item) for item in raw["changes"]]
+    except (KeyError, TypeError, ValidationError) as exc:
+        raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc
+
+
+def _batch(ontology_id: int, token: str, request: dict[str, Any]) -> Any:
+    return _send("POST", f"/knowledge-graph/ontologies/{ontology_id}/objects/batch", token, request,
+                 timeout=10 if request.get("dry_run") else 30)

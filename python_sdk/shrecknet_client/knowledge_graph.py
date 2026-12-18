@@ -99,6 +99,7 @@ class KnowledgeGraphBatch(BaseModel):
     created: bool
     objects: list[KnowledgeGraphBatchObject]
     changed: KnowledgeGraphObject | None = None
+    changes: list[KnowledgeGraphObject] = Field(default_factory=list)
 
 
 class KnowledgeGraphLeftOut(BaseModel):
@@ -218,14 +219,16 @@ class KnowledgeGraphAPI:
     async def create_batch(self, ontology_id: int, *, idempotency_key: str, objects: list[dict[str, Any]],
                            links: list[dict[str, Any]] | None = None, change: dict[str, Any] | None = None,
                            owner_id: int | None = None, dry_run: bool = False,
-                           release: list[dict[str, str]] | None = None) -> KnowledgeGraphBatch:
+                           release: list[dict[str, str]] | None = None,
+                           changes: list[dict[str, Any]] | None = None) -> KnowledgeGraphBatch:
         """Create several objects and their links in one transaction, once per idempotency key.
 
         Each object has a `ref` of its own besides the arguments of `create()`; the ends of a link are
         `{"ref": ...}` or `{"object_id": ...}`. `change` writes the values of one stored object with it.
         `release` lets things go (sold, lost): `{"object_id": ..., "link_id": ...}` removes that link of the
-        object, and the thing at its other end is deleted later unless something links to it before. With a
-        `release`, `objects` may be empty.
+        object, and the thing at its other end is deleted later unless something links to it before. `changes`
+        writes the values of several stored objects, each with its `expected_revision`, all or none. With a
+        `release` or `changes`, `objects` may be empty.
         """
         payload: dict[str, Any] = {"idempotency_key": idempotency_key, "objects": objects, "links": links or [],
                                    "dry_run": dry_run}
@@ -233,6 +236,8 @@ class KnowledgeGraphAPI:
             payload["release"] = release
         if change is not None:
             payload["change"] = change
+        if changes:
+            payload["changes"] = changes
         if owner_id is not None:
             payload["owner_id"] = owner_id
         data = await self._client.raw_request("POST", self._path(ontology_id, "/batch"), json=payload)

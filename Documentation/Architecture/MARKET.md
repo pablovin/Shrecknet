@@ -189,4 +189,4 @@ Limits: a list property holds at most 200 entries, so a counted trade is refused
 
 - Haggling by dice, fairs and places with their own prices: agree on another price.
 - Selling to another player's character: let the thing go, then link it to the other one in the Ledger.
-- Yearly income and upkeep, which belong to the yearly procedures of a later slice.
+- Yearly income and upkeep, which belong to a [procedure](PROCEDURES.md).

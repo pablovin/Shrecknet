@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -275,7 +276,7 @@ class FakeStore:
     async def batch(self, ontology_id, key):
         return self.batches.get((ontology_id, key))
 
-    async def create_batch(self, ontology_id, key, batch, nodes, links, change, created_at, releases=()):
+    async def create_batch(self, ontology_id, key, batch, nodes, links, changes, created_at, releases=()):
         if (ontology_id, key) in self.batches:
             return self.batches[(ontology_id, key)]
         before = copy.deepcopy((self.nodes, self.edges))
@@ -292,8 +293,9 @@ class FakeStore:
                 await self.create(node)
             for link in links:
                 await self.create_link(ontology_id, link.source_id, link.target_id, link.link, single=link.single)
-            if change and await self.update(ontology_id, change.object_id, change.expected_revision, change.changes) is None:
-                raise LookupError(change.object_id)
+            for change in changes:
+                if await self.update(ontology_id, change.object_id, change.expected_revision, change.changes) is None:
+                    raise LookupError(change.object_id)
         except Exception:
             self.nodes, self.edges = before
             del self.batches[(ontology_id, key)]
@@ -852,8 +854,70 @@ async def test_calculated_values_of_the_answer_know_what_was_let_go(world):
     assert (await service.get_object(7, knight.id, actor=OWNER, token="t")).values[GLORY] == {"current_value": 4}
 
 
+def _change(obj, values, revision=None):
+    return {"object_id": obj.id, "expected_revision": revision or obj.revision, "values": values}
+
+
+@pytest.mark.asyncio
+async def test_a_batch_changes_several_stored_objects_together_or_none(world):
+    service, store = world["service"], world["store"]
+    knight, sword, link = await _owned(world)
+
+    def winter(key, *changes, **more):
+        return KGBatchCreate.model_validate({"idempotency_key": key, "changes": list(changes), **more})
+
+    older, blunter = _change(knight, {GLORY: {"current_value": 7}}), _change(sword, {WEIGHT: {"current_value": 2}})
+    with pytest.raises(KGForbidden):
+        await service.create_batch(7, winter("w", older, blunter), actor=OTHER, token="t")
+    with pytest.raises(KGConflict, match="revision"):
+        await service.create_batch(7, winter("w", older, {**blunter, "expected_revision": 9}), actor=OWNER, token="t")
+    with pytest.raises(KGNotFound):
+        await service.create_batch(7, winter("w", older, {**blunter, "object_id": "gone"}), actor=OWNER, token="t")
+    assert [node["revision"] for node in store.nodes.values()] == [1, 1]
+    tried = await service.create_batch(7, winter("w", older, blunter, dry_run=True), actor=OWNER, token="t")
+    assert [item.revision for item in tried.changes] == [1, 1] and tried.changes[1].values[WEIGHT] == {"current_value": 2}
+
+    done = await service.create_batch(7, winter("w", older, blunter), actor=GAME_MASTER, token="t")
+    assert done.created and done.objects == [] and done.changed is None
+    assert [(item.id, item.revision) for item in done.changes] == [(knight.id, 2), (sword.id, 2)]
+    again = await service.create_batch(7, winter("w", older, blunter), actor=GAME_MASTER, token="t")
+    assert not again.created and [item.revision for item in again.changes] == [2, 2]
+    with pytest.raises(KGConflict, match="already used"):
+        await service.create_batch(7, winter("w", older), actor=GAME_MASTER, token="t")
+    # With everything else a batch can do: the sword goes, and both are written.
+    both = await service.create_batch(7, winter("x", _change(sword, {WEIGHT: {"current_value": 1}}, 2),
+                                                change=_change(knight, {GLORY: {"current_value": 8}}, 2),
+                                                release=[{"object_id": knight.id, "link_id": link}]),
+                                      actor=OWNER, token="t")
+    assert both.changed.values[GLORY] == {"current_value": 8} and both.changed.links == []
+    assert both.changes[0].values[WEIGHT] == {"current_value": 1}
+
+
+@pytest.mark.asyncio
+async def test_formulas_of_a_batch_know_every_change_whatever_their_order(world):
+    service, data = world["service"], world["blueprint"]
+    next(p for p in data["properties"] if p["id"] == GLORY)["value_schema"]["current_value"]["formula"] = {
+        "default": [{"property": "Weight", "linked": {"relationship": "owns", "entity": "Weapon"}}, 0]}
+    knight, sword, _ = await _owned(world)
+    done = await service.create_batch(7, KGBatchCreate.model_validate({"idempotency_key": "w", "changes": [
+        _change(knight, {SWORD: {"current_value": 9}}), _change(sword, {WEIGHT: {"current_value": 4}})]}),
+        actor=OWNER, token="t")
+    assert done.changes[0].values[GLORY] == {"current_value": 4}
+    assert done.changes[0] == await service.get_object(7, knight.id, actor=OWNER, token="t")
+
+
+def test_a_request_without_changes_keeps_the_digest_it_had():
+    digest = KnowledgeGraphService._digest(_outfit(), 1)
+    assert digest == KnowledgeGraphService._digest(_outfit(changes=[], release=[]), 1)
+    content = {**_outfit().model_dump(mode="json", exclude={"idempotency_key", "dry_run", "release", "changes"}), "owner_id": 1}
+    assert digest == hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 @pytest.mark.parametrize("changes", [
     {"objects": [], "links": []},
+    {"changes": [{"object_id": "x", "expected_revision": 1, "values": {"p": {}}}] * 2},
+    {"changes": [{"object_id": "x", "expected_revision": 1, "values": {"p": {}}}],
+     "change": {"object_id": "x", "expected_revision": 1, "values": {"p": {}}}},
     {"release": [{"object_id": "a", "link_id": "l"}, {"object_id": "b", "link_id": "l"}]},
     {"objects": [{"ref": "a", "entity_id": HORSE, "alias": "A"}, {"ref": "a", "entity_id": HORSE, "alias": "B"}]},
     {"links": [{"relationship_id": RIDES, "source": {"ref": "nobody"}, "target": {"ref": "horse"}}]},

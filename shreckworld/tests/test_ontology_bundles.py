@@ -168,7 +168,7 @@ def test_export_then_import_into_an_empty_world_is_lossless_in_one_revision(db):
     assert result["revision"] == 1 and result["base_revision"] == 0
     assert portable(result["graph"]) == portable(source)
     assert result["created"]["entities"] == ["Item", "Player Knight", "Weapon"]
-    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": []}
+    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": []}
     snapshots = db.scalars(select(OntologyRevision).where(OntologyRevision.author_id == "admin",
                                                           OntologyRevision.root_id == studio.root(db, 8).id)).all()
     assert len(snapshots) == 1
@@ -215,7 +215,7 @@ def test_reimporting_the_same_bundle_changes_nothing(db):
     first = bundles.import_bundle(db, 8, bundles.read_bundle(data), 0, "admin")
     again = bundles.import_bundle(db, 8, bundles.read_bundle(data), first["revision"], "admin")
     assert again["revision"] == first["revision"]
-    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": []}
+    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": []}
     assert len(again["unchanged"]["properties"]) == 3 and not again["conflicts"]
 
 
@@ -265,7 +265,7 @@ def base_bundle(**changes) -> dict:
 
 
 @pytest.mark.parametrize("document,message", [
-    (base_bundle(format_version=5), "newer than this server supports"),
+    (base_bundle(format_version=6), "newer than this server supports"),
     (base_bundle(format="other"), "format"),
     (base_bundle(blueprints=[{"name": "Knight"}, {"name": "knight"}]), "appears twice"),
     (base_bundle(blueprints=[{"name": "Knight", "parent": "Squire"}, {"name": "Horse"}]), "not in the bundle"),

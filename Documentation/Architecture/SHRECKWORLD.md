@@ -107,6 +107,17 @@ object with everything that belongs to it to Shrecknet's Knowledge Graph as one
 batch, with the caller's token (`app/services/game_creations.py`). Design, format
 and API: [Character creation](CHARACTER_CREATION.md).
 
+## Procedure runs
+
+An entity type can also carry a procedure document: guided steps that take a
+stored object through something, such as a character's winter. The steps are
+those of creation (`app/services/step_engine.py`); checks, limited groups and
+linked objects are added by `app/services/procedure_engine.py`. A run
+(`game_engine_procedures`) works on a copy of the objects and writes every
+change in one Knowledge Graph batch at the end
+(`app/services/game_procedures.py`). Design, format and rules:
+[Procedures](PROCEDURES.md).
+
 ## Structured indexing pipeline
 
 Indexing attempts (including retries) force fresh source parsing before structural

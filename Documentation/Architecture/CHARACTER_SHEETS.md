@@ -7,7 +7,7 @@ Related pages: [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md) (where a layout 
 and exported), [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the values a sheet shows),
 [Game Engine play](GAME_ENGINE_PLAY.md) (the dice on a sheet), [Calculated values](CALCULATED_VALUES.md)
 (formulas behind damage, hit points and the like), [List properties](LIST_PROPERTIES.md) (wounds and bonuses),
-[Character creation](CHARACTER_CREATION.md) (how a character is made step by step), [The market](MARKET.md) (buying and selling),
+[Character creation](CHARACTER_CREATION.md) (how a character is made step by step), [The market](MARKET.md) (buying and selling), [Procedures](PROCEDURES.md) (guided sequences such as a winter),
 [Export and import](KNOWLEDGE_GRAPH_TRANSFER.md) (a character as a file).
 
 ## What it does
@@ -364,6 +364,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   first shows the dry run, with a choice between a copy and the object that is already there.
 - **Market** on a sheet opens the [market](MARKET.md) in place of the sheet. The button is there for those who may change the character's values, where its
   type or an ancestor has a market.
+- **Guided steps**: a button with the name of the [procedure](PROCEDURES.md#the-run-in-shreckos) (*Winter Phase*) starts a run or continues the open one, for those who may
+  change the character's values, where its type or an ancestor has a procedure. A run has its own address, `&runId=<run id>` beside `objectId`.
 - **Pictures**: under each `portrait` block, *Upload a picture*, *Change* and *Remove* (after a second click), for those who may
   change the character's values. A file over 5 MB is refused before it is sent.
 - **Print** prints every page of the layout on A4 landscape, each starting on a new sheet of paper, without dice, buttons and
@@ -411,4 +413,4 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 
 ## Later slices
 
-Procedures that run from a sheet (a yearly phase, a manor).
+Solos, events and afflictions in a knight's winter, the household and family, and the manor.

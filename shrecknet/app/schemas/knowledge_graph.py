@@ -146,7 +146,7 @@ class KGBatchLink(_Strict):
 
 
 class KGBatchChange(_Strict):
-    """Values written to one object that exists, together with the new ones."""
+    """Values written to an object that exists."""
     object_id: str = Field(min_length=1, max_length=64)
     expected_revision: int = Field(ge=0)
     values: ObjectValues = Field(min_length=1)
@@ -168,11 +168,19 @@ class KGBatchCreate(_Strict):
     links: list[KGBatchLink] = Field(default_factory=list, max_length=MAX_BATCH_LINKS)
     release: list[KGBatchRelease] = Field(default_factory=list, max_length=MAX_BATCH_OBJECTS)
     change: KGBatchChange | None = None
+    changes: list[KGBatchChange] = Field(default_factory=list, max_length=MAX_BATCH_OBJECTS,
+                                         description="More stored objects to write, such as a character and its horses.")
+
+    def all_changes(self) -> list[KGBatchChange]:
+        return [*([self.change] if self.change else []), *self.changes]
 
     @model_validator(mode="after")
     def _known_refs(self):
-        if not self.objects and not self.release:
-            raise ValueError("give 'objects' to create or links to 'release'")
+        if not self.objects and not self.release and not self.changes:
+            raise ValueError("give 'objects' to create, links to 'release' or 'changes'")
+        changed = [item.object_id for item in self.all_changes()]
+        if len(set(changed)) != len(changed):
+            raise ValueError("an object can be changed once")
         if len({item.link_id for item in self.release}) != len(self.release):
             raise ValueError("a link can be released once")
         refs = [item.ref for item in self.objects]
@@ -194,3 +202,5 @@ class KGBatchRead(BaseModel):
     created: bool = Field(description="False for a dry run and for a repeated request, whose objects already exist.")
     objects: list[KGBatchObjectRead]
     changed: KGObjectRead | None = Field(default=None, description="The object of `change`, as it is now.")
+    changes: list[KGObjectRead] = Field(default_factory=list,
+                                        description="The objects of `changes` that still exist, as they are now.")

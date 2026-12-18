@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.integrations.knowledge_graph import BatchWriter, ObjectWriteError
@@ -30,10 +30,11 @@ from app.schemas.creation import CreationDocument
 from app.schemas.game_creations import CreationFinish, CreationPatch, CreationRestart, CreationRoll, CreationStart
 from app.services import creation_engine as engine
 from app.services import game_rules as rules
+from app.services import guided_drafts as drafts
 from app.services import ontology_studio as studio
 from app.services.game_engine import _cursor, _decode_cursor, now
-from app.services.game_play import ROLL_ROLES
 from app.services.game_rule_engine import Blueprint
+from app.services.guided_drafts import MAX_RECORD_CHARS, agreed_text, is_game_master, placed, settle, times
 from app.services.object_requests import entity_named, link_between, values_by_id
 
 if TYPE_CHECKING:
@@ -41,15 +42,10 @@ if TYPE_CHECKING:
 
 MAX_OPEN_DRAFTS = 20  # per maker and world
 MAX_ROLLS, MAX_RESTARTS = 50, 50  # of one step, of one draft
-MAX_RECORD_CHARS = 2000
 MAIN = "main"  # the new object's `ref` in the batch
 
 
 # --- Reading -------------------------------------------------------------------------------
-
-def is_game_master(principal: ShrecknetPrincipal) -> bool:
-    return principal.role in ROLL_ROLES
-
 
 def _types(session: Session, ontology_id: int) -> list[OntologyEntity]:
     owner = studio.root(session, ontology_id)
@@ -166,15 +162,7 @@ def _require_draft(row: GameCreation, expected_revision: int) -> None:
 
 
 def _save(session: Session, row: GameCreation, was: str = "draft", **changes: Any) -> None:
-    """Write `changes` if the row is still what was read: two requests at once can't both win."""
-    result = session.execute(update(GameCreation).where(
-        GameCreation.id == row.id, GameCreation.revision == row.revision, GameCreation.status == was,
-    ).values(revision=row.revision + 1, updated_at=now(), **changes).execution_options(synchronize_session=False))
-    if result.rowcount != 1:
-        session.rollback()
-        raise HTTPException(409, "The draft changed meanwhile. Reload it.")
-    session.commit()
-    session.refresh(row)
+    drafts.save(session, row, was, "The draft", **changes)
 
 
 def _method(document: CreationDocument, wanted: str | None) -> str:
@@ -319,19 +307,6 @@ def build_request(blueprint: Blueprint, row: GameCreation, state: Mapping[str, A
             "links": links}, problems
 
 
-def _times(number: int) -> str:
-    return "once" if number == 1 else "twice" if number == 2 else f"{number} times"
-
-
-def _placed(document: CreationDocument, problem: Mapping[str, Any]) -> str:
-    """A step's problem with the title of its step, else of its page: "Traits: 1 point left"."""
-    for page in document.pages:
-        for step in page.steps:
-            if step.key == problem.get("step"):
-                return f"{step.title or page.title}: {problem['message']}"
-    return problem["message"]
-
-
 def record_text(row: GameCreation, document: CreationDocument, state: Mapping[str, Any],
                 waived: Iterable[str]) -> str:
     """How the object was made, for its own record."""
@@ -339,13 +314,12 @@ def record_text(row: GameCreation, document: CreationDocument, state: Mapping[st
     parts = [f"{document.title}: {method}."]
     rerolls, needed = _rerolls(row)
     if rerolls:
-        parts.append(f"Rolled again {_times(rerolls)}"
-                     + (f" ({_times(needed)} because an earlier choice changed)" if needed else "") + ".")
+        parts.append(f"Rolled again {times(rerolls)}"
+                     + (f" ({times(needed)} because an earlier choice changed)" if needed else "") + ".")
     if row.past:
-        parts.append(f"Started over {_times(len(row.past))}.")
+        parts.append(f"Started over {times(len(row.past))}.")
     if state["agreed"]:
-        parts.append("To be agreed with the Game Master: " + ", ".join(
-            f"{item['label']} {item['value']} (standard {item['standard']})" for item in state["agreed"]) + ".")
+        parts.append(agreed_text(state["agreed"]))
     waived = list(waived)
     if waived:
         parts.append("Accepted by a Game Master although: " + "; ".join(waived) + ".")
@@ -373,7 +347,7 @@ def finish(session: Session, world: WorldScope, creation_id: str, payload: Creat
                 {"message": message} for message in problems]})
         if problems and not is_game_master(principal):
             raise HTTPException(403, "Only a Game Master or an administrator can accept what is still wrong")
-        waived = [_placed(document, problem) for problem in state["problems"]] + unbuilt
+        waived = [placed(document, problem) for problem in state["problems"]] + unbuilt
         request, _ = build_request(blueprint, row, state, record_text(row, document, state, waived))
         _save(session, row, status="finishing", request=request)
     try:
@@ -382,18 +356,10 @@ def finish(session: Session, world: WorldScope, creation_id: str, payload: Creat
         # A second try that isn't let in says nothing about the first one; any other refusal comes
         # after Shrecknet looked for a batch with this key, so there is none.
         if exc.refused and not (again and exc.status in (401, 403)):
-            _settle(session, row, status="draft", request=None)
+            settle(session, row, "The draft", status="draft", request=None)
         if exc.refused:
             raise HTTPException(exc.status, str(exc)) from exc
         raise HTTPException(503, "Shrecknet gave no clear answer, so it may have been created or not. Finish again: "
                                  f"nothing is made twice. ({exc})") from exc
-    _settle(session, row, status="finished", request=None, object_id=made[MAIN].id if MAIN in made else None)
+    settle(session, row, "The draft", status="finished", request=None, object_id=made[MAIN].id if MAIN in made else None)
     return row
-
-
-def _settle(session: Session, row: GameCreation, **changes: Any) -> None:
-    """End `finishing`; another request with the same answer may have done so already."""
-    try:
-        _save(session, row, "finishing", **changes)
-    except HTTPException:
-        session.refresh(row)

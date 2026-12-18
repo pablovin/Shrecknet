@@ -184,6 +184,16 @@ def test_values_are_cleared_and_entries_changed_or_removed():
         {"kind": "removed", "name": "Bonds", "entry": BONDS[0]}, {"kind": "removed", "name": "Bonds", "entry": BONDS[1]}]
 
 
+def test_a_property_without_a_value_counts_from_zero():
+    doc = document({"key": "a", "kind": "apply", "add": {"Oil": 5}},
+                   {"key": "b", "kind": "pick", "properties": ["Cook"], "add": 1},
+                   {"key": "c", "kind": "numbers", "properties": ["Weld"], "points": 2})
+    result = evaluate(doc, {"b": {"picks": [prop("Cook")]}, "c": {"points": {"Weld": 2}}},
+                      start=begin(Oil=None, Cook=None, Weld=None))
+    assert messages(result) == []
+    assert (result["values"]["Oil"], result["values"]["Cook"], result["values"]["Weld"]) == (5, 1, 2)
+
+
 def test_linked_objects_change_where_they_fit():
     doc = document({"key": "a", "kind": "apply", "linked": [
         {"objects": "carts", "where": {"rusty": [None, False]}, "set": {"Rusty": True}, "add": {"load": -8}, "floor": 2,

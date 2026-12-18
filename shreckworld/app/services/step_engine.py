@@ -313,7 +313,8 @@ class Evaluation:
         return self.names.setdefault(name.strip().casefold(), name.strip())
 
     def get(self, name: str, default: Any = None) -> Any:
-        return self.draft.values.get(self.known(name), default)
+        found = self.draft.values.get(self.known(name))
+        return default if found is None else found  # a stored object names its empty properties, too
 
     def put(self, name: str, value: Any) -> None:
         self.draft.values[self.known(name)] = whole(value)

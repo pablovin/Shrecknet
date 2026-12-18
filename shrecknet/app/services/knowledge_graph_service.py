@@ -555,17 +555,21 @@ class KnowledgeGraphService:
             links[obj["id"]].append({**common, "direction": direction, "object_id": other["id"],
                                      "object_alias": other["alias"], "object_entity_id": other["entity_id"]})
 
-    async def _repeated_batch(self, ontology_id: int, payload: KGBatchCreate, done: StoredBatch, digest: str,
+    async def _repeated_batch(self, ontology_id: int, payload: KGBatchCreate | None, done: StoredBatch, digest: str,
                               actor: User, token: str) -> KGBatchRead:
-        """What the first request with this key made, as it is now; objects deleted since are left out."""
+        """What the first request with this key made, as it is now; objects deleted since are left out.
+
+        `payload` is None for an import, which only creates.
+        """
         if done.digest != digest:
             raise KGConflict("This idempotency key was already used for another request")
-        wanted = [*done.object_ids.values(), *(item.object_id for item in payload.all_changes())]
+        change, changes = (payload.change, payload.changes) if payload else (None, [])
+        wanted = [*done.object_ids.values(), *(item.object_id for item in (payload.all_changes() if payload else []))]
         found = await self.store.get_many(ontology_id, wanted)
         reads = {object_id: await self._full_read(ontology_id, found[object_id], actor, token)
                  for object_id in wanted if object_id in found}
-        return KGBatchRead(created=False, changed=reads.get(payload.change.object_id) if payload.change else None,
-                           changes=[reads[item.object_id] for item in payload.changes if item.object_id in reads],
+        return KGBatchRead(created=False, changed=reads.get(change.object_id) if change else None,
+                           changes=[reads[item.object_id] for item in changes if item.object_id in reads],
                            objects=[KGBatchObjectRead(ref=ref, object=reads[object_id])
                                     for ref, object_id in done.object_ids.items() if object_id in reads])
 

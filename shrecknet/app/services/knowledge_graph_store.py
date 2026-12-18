@@ -284,12 +284,12 @@ class KnowledgeGraphStore:
         return _stored_batch(await result.single())
 
     async def create_batch(self, ontology_id: int, key: str, batch: StoredBatch, nodes: list[dict[str, Any]],
-                           links: list[BatchLink], change: BatchChange | None, created_at: str,
+                           links: list[BatchLink], changes: Iterable[BatchChange], created_at: str,
                            releases: Iterable[BatchRelease] = ()) -> StoredBatch | None:
-        """Release links, create the objects, then their links, then write the change: all of it or nothing.
+        """Release links, create the objects, then their links, then write the changes: all of it or nothing.
 
         Returns the stored batch, having written nothing, when another request with this key was
-        faster. Raises LinkRejected, RevisionConflict, or LookupError when the changed object is gone.
+        faster. Raises LinkRejected, RevisionConflict, or LookupError when a changed object is gone.
         """
         async def work(tx):
             # The unique key makes a second request with it wait here until the first has ended.
@@ -309,8 +309,9 @@ class KnowledgeGraphStore:
             await tx.run("UNWIND $nodes AS node CREATE (o:KGObject) SET o = node", nodes=nodes)
             for link in links:
                 await self._create_link(tx, ontology_id, link.source_id, link.target_id, link.link, link.single)
-            if change is not None and await self._update(
-                    tx, ontology_id, change.object_id, change.expected_revision, change.changes) is None:
-                raise LookupError(change.object_id)
+            for change in changes:
+                if await self._update(tx, ontology_id, change.object_id, change.expected_revision,
+                                      change.changes) is None:
+                    raise LookupError(change.object_id)
             return None
         return await self.session.execute_write(work)

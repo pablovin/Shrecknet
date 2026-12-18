@@ -82,6 +82,21 @@ async def test_a_release_is_sent_only_when_given_and_the_marks_are_read():
 
 
 @pytest.mark.asyncio
+async def test_several_stored_objects_are_changed_at_once():
+    sent = []
+
+    async def request(_method, _path, **kwargs):
+        sent.append(kwargs["json"])
+        return {"created": True, "objects": [], "changes": [OBJECT]}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    changes = [{"object_id": "knight", "expected_revision": 4, "values": {"age": {"current_value": 22}}}]
+    done = await api.create_batch(3, idempotency_key="a", objects=[], changes=changes)
+    assert sent == [{"idempotency_key": "a", "objects": [], "links": [], "dry_run": False, "changes": changes}]
+    assert [item.id for item in done.changes] == [OBJECT["id"]] and done.changed is None
+
+
+@pytest.mark.asyncio
 async def test_pictures_are_uploaded_and_the_portrait_can_be_removed():
     sent = []
 

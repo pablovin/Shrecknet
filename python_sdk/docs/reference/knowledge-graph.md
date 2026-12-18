@@ -39,7 +39,7 @@ Link the object to another one through a blueprint relationship; returns the sou
 
 Remove one outgoing link.
 
-### `create_batch(self, ontology_id, *, idempotency_key, objects, links=None, change=None, owner_id=None, dry_run=False, release=None)`
+### `create_batch(self, ontology_id, *, idempotency_key, objects, links=None, change=None, owner_id=None, dry_run=False, release=None, changes=None)`
 
 Create several objects and their links in one transaction, once per idempotency key.
 

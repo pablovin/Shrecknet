@@ -32,7 +32,6 @@ from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
     MAX_BATCH_LINKS,
     MAX_BATCH_OBJECTS,
-    KGBatchChange,
     KGBatchCreate,
     KGBatchObjectRead,
     KGBatchRead,
@@ -406,8 +405,8 @@ class KnowledgeGraphService:
     # -- several objects at once -------------------------------------------
     async def create_batch(self, ontology_id: int, payload: KGBatchCreate, *, actor: User,
                            token: str) -> KGBatchRead:
-        """Create objects, links between them and to stored objects, let things go, and write one stored
-        object's values.
+        """Create objects, links between them and to stored objects, let things go, and write the values of
+        stored objects.
 
         All of it happens or nothing, and only once per idempotency key. A dry run answers the same
         without storing anything, with the calculated values the objects would have.
@@ -418,7 +417,7 @@ class KnowledgeGraphService:
         if not payload.dry_run:
             done = await self.store.batch(ontology_id, payload.idempotency_key)
             if done is not None:
-                return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
+                return await self._repeated_batch(ontology_id, payload, done, digest, actor, token)
         blueprint = await self._blueprint(ontology_id, token)
         try:
             return await self._make_batch(ontology_id, payload, owner_id, digest, blueprint, actor, token)
@@ -428,7 +427,7 @@ class KnowledgeGraphService:
             done = None if payload.dry_run else await self.store.batch(ontology_id, payload.idempotency_key)
             if done is None:
                 raise
-            return await self._repeated_batch(ontology_id, payload.change, done, digest, actor, token)
+            return await self._repeated_batch(ontology_id, payload, done, digest, actor, token)
 
     async def _make_batch(self, ontology_id: int, payload: KGBatchCreate, owner_id: int, digest: str,
                           blueprint: rules.BlueprintView, actor: User, token: str) -> KGBatchRead:
@@ -476,25 +475,25 @@ class KnowledgeGraphService:
             link = self._new_link(item.relationship_id, source, target, blueprint, actor)
             self._add_link(data.links, link, source, target)
             links.append(link)
-        change = None
-        if payload.change is not None:
-            obj = await stored(payload.change.object_id)
+        changes = []
+        for item in payload.all_changes():
+            obj = await stored(item.object_id)
             if not self._can_change_values(obj, actor):
                 raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
-            if obj["revision"] != payload.change.expected_revision:
+            if obj["revision"] != item.expected_revision:
                 raise KGConflict("Object revision conflict; reload before editing")
-            values = {**obj["values"], **await self._written_values(ontology_id, obj, payload.change.values, blueprint)}
-            change = BatchChange(obj["id"], payload.change.expected_revision, {
-                "properties": self._encode(values), "blueprint_revision": blueprint.revision, "updated_at": _now(),
-                "updated_by": actor.id})
+            values = {**obj["values"], **await self._written_values(ontology_id, obj, item.values, blueprint)}
+            now = _now()
+            changes.append(BatchChange(obj["id"], item.expected_revision, {
+                "properties": self._encode(values), "blueprint_revision": blueprint.revision, "updated_at": now,
+                "updated_by": actor.id}))
             data.objects[obj["id"]] = {**obj, "values": values, "blueprint_revision": blueprint.revision,
-                                       "updated_at": change.changes["updated_at"],
-                                       "revision": obj["revision"] + (0 if payload.dry_run else 1)}
+                                       "updated_at": now, "revision": obj["revision"] + (0 if payload.dry_run else 1)}
         if not payload.dry_run:
             batch = StoredBatch(digest, {ref: obj["id"] for ref, obj in new.items()})
             try:
                 faster = await self.store.create_batch(ontology_id, payload.idempotency_key, batch, nodes, links,
-                                                       change, _now(), releases)
+                                                       changes, _now(), releases)
             except LinkRejected as exc:
                 raise self._rejected(exc.reason) from exc
             except RevisionConflict as exc:
@@ -502,14 +501,15 @@ class KnowledgeGraphService:
             except LookupError as exc:
                 raise KGNotFound("Object not found") from exc
             if faster is not None:
-                return await self._repeated_batch(ontology_id, payload.change, faster, digest, actor, token)
+                return await self._repeated_batch(ontology_id, payload, faster, digest, actor, token)
 
         async def read(obj: dict[str, Any]) -> KGObjectRead:
             return await self._read(obj, data.links[obj["id"]], blueprint, actor, data)
 
         return KGBatchRead(created=not payload.dry_run,
                            objects=[KGBatchObjectRead(ref=ref, object=await read(obj)) for ref, obj in new.items()],
-                           changed=await read(data.objects[change.object_id]) if change else None)
+                           changed=await read(data.objects[payload.change.object_id]) if payload.change else None,
+                           changes=[await read(data.objects[item.object_id]) for item in payload.changes])
 
     async def _batch_owner(self, owner_id: int | None, actor: User) -> int:
         """Who owns the new objects. Creating for someone else is for Game Masters and admins."""
@@ -525,8 +525,9 @@ class KnowledgeGraphService:
     def _digest(payload: KGBatchCreate | KGImportCreate, owner_id: int) -> str:
         """What a repeated request must have in common with the first one."""
         content = {**payload.model_dump(mode="json", exclude={"idempotency_key", "dry_run", "preview"}), "owner_id": owner_id}
-        if not content.get("release"):  # as before there were releases, for requests repeated since
-            content.pop("release", None)
+        for later in ("release", "changes"):  # as before the field existed, for requests repeated since
+            if not content.get(later):
+                content.pop(later, None)
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     @staticmethod
@@ -554,17 +555,19 @@ class KnowledgeGraphService:
             links[obj["id"]].append({**common, "direction": direction, "object_id": other["id"],
                                      "object_alias": other["alias"], "object_entity_id": other["entity_id"]})
 
-    async def _repeated_batch(self, ontology_id: int, change: KGBatchChange | None, done: StoredBatch, digest: str,
+    async def _repeated_batch(self, ontology_id: int, payload: KGBatchCreate, done: StoredBatch, digest: str,
                               actor: User, token: str) -> KGBatchRead:
         """What the first request with this key made, as it is now; objects deleted since are left out."""
         if done.digest != digest:
             raise KGConflict("This idempotency key was already used for another request")
-        wanted = {**done.object_ids, **({None: change.object_id} if change else {})}
-        found = await self.store.get_many(ontology_id, list(wanted.values()))
-        reads = {key: await self._full_read(ontology_id, found[object_id], actor, token)
-                 for key, object_id in wanted.items() if object_id in found}
-        return KGBatchRead(created=False, changed=reads.pop(None, None),
-                           objects=[KGBatchObjectRead(ref=ref, object=read) for ref, read in reads.items()])
+        wanted = [*done.object_ids.values(), *(item.object_id for item in payload.all_changes())]
+        found = await self.store.get_many(ontology_id, wanted)
+        reads = {object_id: await self._full_read(ontology_id, found[object_id], actor, token)
+                 for object_id in wanted if object_id in found}
+        return KGBatchRead(created=False, changed=reads.get(payload.change.object_id) if payload.change else None,
+                           changes=[reads[item.object_id] for item in payload.changes if item.object_id in reads],
+                           objects=[KGBatchObjectRead(ref=ref, object=reads[object_id])
+                                    for ref, object_id in done.object_ids.items() if object_id in reads])
 
     # -- export and import -------------------------------------------------
     async def export_object(self, ontology_id: int, object_id: str, *, token: str) -> KGTransferFile:

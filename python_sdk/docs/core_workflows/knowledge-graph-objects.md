@@ -58,6 +58,14 @@ await sdk.knowledge_graph.create_batch(3, idempotency_key="sale-1", objects=[],
             "values": {money_id: {"current_value": 2400}}})
 ```
 
+Change several stored objects together, or none of them when one has another revision by now:
+
+```python
+await sdk.knowledge_graph.create_batch(3, idempotency_key="winter-510", objects=[], changes=[
+    {"object_id": knight.id, "expected_revision": knight.revision, "values": {age_id: {"current_value": 22}}},
+    {"object_id": horse.id, "expected_revision": horse.revision, "values": {con_id: {"current_value": 12}}}])
+```
+
 Upload a portrait, or the picture of a property with the `data_type` `image`; an empty address removes the portrait:
 
 ```python

@@ -382,3 +382,55 @@ def test_an_option_can_be_agreed_with_the_game_master():
     assert evaluate(doc, {"away": {"option": "no"}})["agreed"] == []
     assert evaluate(doc, {"away": {"option": "yes"}})["agreed"] == [
         {"step": "away", "field": "yes", "label": "Away?", "value": "A quest", "standard": None}]
+
+
+# ------------------------------------------------------------------ several steps, other numbers
+
+def test_steps_that_share_a_name_count_as_one():
+    first = {**against({"key": "first", "property": "Weld"}, BRAVE), "shares": "year"}
+    second = {**against({"key": "second", "property": "Weld"}, {"key": "again", "property": "Brave/Careful"}),
+              "key": "later", "shares": "year"}
+    alone = {**against({"key": "alone", "property": "Weld"}), "key": "alone"}
+    doc = document(first, second, alone, groups=USUAL)
+    result = evaluate(doc, rolls={"roll": [5, 15], "later": [9], "alone": [3]})
+    later = step(result, "later")["tests"]
+    # Weld has its check from the first step; Brave failed there, so it is rolled again.
+    assert [(row["test"], row.get("skipped", False), row.get("die")) for row in later] == [
+        ("second", True, None), ("again", False, 9)]
+    assert step(result, "alone")["tests"][0]["die"] == 3  # another name, or none: rolled as usual
+    assert result["problems"] == []
+
+
+def test_a_roll_can_be_against_a_number_that_is_not_the_objects():
+    lord = {"key": "lord", "label": "The lord's mercy", "value": {"add": [{"property": "Age"}, 8]}, "modifier": 5,
+            "outcomes": [{"on": ["success"], "label": "Spared", "add": {"Oil": 1}}]}
+    more = [{"key": "a", "kind": "apply", "each": [{"test": "lord", "add": 3, "check": True}]}]
+    before = evaluate(document(against(lord), *more, groups=USUAL))
+    assert rows(before) == [{"id": "lord", "test": "lord", "label": "The lord's mercy", "value": 15}]
+    result = rolled(lord, results=[9], more=more, start=begin(Oil=0))
+    assert (rows(result)[0]["result"], rows(result)[0]["said"], result["values"]["Oil"]) == ("success", ["Spared"], 1)
+    # No check, and nothing of the object changes but what the outcome says.
+    assert result["marks"] == [] and result["values"]["Age"] == 2
+    assert rows(rolled({"key": "x", "value": 6}, results=[6]))[0]["label"] == "Value"
+
+
+def test_a_group_can_offer_only_values_of_at_least_some_number():
+    strong = {"key": "strong", "label": "A strong skill", "groups": ["skills"], "least": {"property": "Age"}}
+    asked = evaluate(document(against({**strong, "least": 10}), groups=USUAL))
+    assert [option["label"] for option in step(asked, "roll")["choose"][0]["options"]] == ["Weld", "Cook"]
+    # Only one is left: nobody is asked.
+    only = rolled({**strong, "least": 15}, results=[4])
+    assert [row["label"] for row in rows(only)] == ["Cook"] and step(only, "roll")["choose"] == []
+    assert rows(evaluate(document(against({**strong, "least": 21}))))[:1] == []
+
+
+def test_how_many_rolls_ended_so_can_be_counted():
+    count = {"key": "count", "kind": "apply", "set": {
+        "Fame": {"mul": [10, {"rolled": ["roll", "critical"]}]}, "Rust": {"rolled": ["weld", "failure", "fumble"]},
+        "Oil": {"rolled": ["roll", "won", "success"]}}}
+    rolls = ({"key": "weld", "property": "Weld", "usual": "none"}, {**BRAVE, "usual": "none"}, ANY)
+    result = rolled(*rolls, results=[12, 13, 20, 9], answer={"picks": {"any": [prop("Cook"), prop("Drive")]}}, more=[count])
+    assert [row["result"] for row in rows(result)] == ["critical", "critical", "critical", "failure"]
+    assert (result["values"]["Fame"], result["values"]["Rust"], result["values"]["Oil"]) == (30, 0, 0)
+    assert rolled(*rolls, results=[15, 1, 3, 2], answer={"picks": {"any": [prop("Cook"), prop("Drive")]}},
+                  more=[count])["values"]["Rust"] == 1

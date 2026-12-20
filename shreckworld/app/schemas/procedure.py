@@ -129,7 +129,8 @@ class Test(Strict):
     """A roll against one value: equal is a critical, less a success, more a failure, the die's highest number a fumble.
 
     The value is a side of a property, or `count` values of some groups that the player chooses (nobody is
-    asked where there is no choice). `when` may look at the results of the tests before it."""
+    asked where there is no choice), or a number that isn't the object's own, such as somebody else's value.
+    `when` may look at the results of the tests before it."""
     key: Key
     label: Label | None = None
     when: Expression | None = None
@@ -137,6 +138,10 @@ class Test(Strict):
     side: int = Field(default=1, ge=1, le=2)
     groups: list[Key] | None = Field(default=None, min_length=1, max_length=20)
     count: Expression = 1
+    # Of the groups, only values of at least this are offered.
+    least: Expression | None = None
+    # Or a number of its own: it never gets a check, and nothing raises it.
+    value: Expression | None = None
     modifier: Expression = 0
     versus: Versus | None = None
     # A success gives a check, and a fumble does what the value's group says; only the former; or neither.
@@ -148,10 +153,14 @@ class Test(Strict):
 
     @model_validator(mode="after")
     def _one_target(self):
-        if (self.property is None) == (self.groups is None):
-            raise ValueError("give either 'property' or 'groups'")
-        if self.groups and self.side == 2:
+        if sum(target is not None for target in (self.property, self.groups, self.value)) != 1:
+            raise ValueError("give one of 'property', 'groups' and 'value'")
+        if self.side == 2 and self.property is None:
             raise ValueError("'side' is for a property")
+        if self.least is not None and self.groups is None:
+            raise ValueError("'least' is for groups")
+        if self.value is not None and self.improve:
+            raise ValueError("a 'value' of its own can't be raised by an experience roll")
         return self
 
 
@@ -160,14 +169,16 @@ class TestsStep(BaseStep):
     kind: Literal["tests"]
     dice: OneDie = "1D20"
     tests: list[Test] = Field(min_length=1, max_length=40)
+    # Steps that share a name count as one: a value that got its check in one of them isn't rolled again in the others.
+    shares: Key | None = None
 
     @model_validator(mode="after")
     def _choices_come_first(self):
         unique("test", [test.key for test in self.tests])
-        own = {test.key for test in self.tests}
+        own = {test.key for test in self.tests} | {self.key}
         for test in self.tests:
-            asked = [test.when, test.count] if test.groups else []
-            if any(key == "result" and value[0] in own for key, value in references(asked)):
+            asked = [test.when, test.count, test.least] if test.groups else []
+            if any(key in ("result", "rolled") and value[0] in own for key, value in references(asked)):
                 raise ValueError(f"what {test.key} rolls against is chosen before the dice, so it can't depend on them")
         return self
 
@@ -261,7 +272,8 @@ class ProcedureDocument(Strict):
         _all_known("linked key", [*_named(content, "linked"), *_named(content, "objects")], linked)
         if any(_lists(content["pages"], "objects")):
             raise ValueError("a procedure can't create objects yet")
-        check_references(self, steps, variables=["period"], tests=tests)
+        rolled = [*tests, *(step.key for step in steps if isinstance(step, TestsStep))]
+        check_references(self, steps, variables=["period"], tests=tests, rolled=rolled)
         return self
 
 

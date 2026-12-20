@@ -289,6 +289,9 @@ class Draft:
     # By test: how its rolls ended, and what they were made against.
     results: dict[str, set[str]] = field(default_factory=dict)
     tested: dict[str, list[Any]] = field(default_factory=dict)
+    # Every roll as (step, test, how it ended), and by the `shares` of steps what got a check there.
+    rolled: list[tuple[str, str, frozenset[str]]] = field(default_factory=list)
+    shared: dict[str, set[Any]] = field(default_factory=dict)
 
 
 class View(dict):
@@ -373,6 +376,9 @@ class Evaluation:
             return self.draft.chosen.get(value[0]) in value[1:]
         if key == "result":
             return not self.draft.results.get(value[0], set()).isdisjoint(value[1:])
+        if key == "rolled":
+            return sum(value[0] in (step, test) and not results.isdisjoint(value[1:])
+                       for step, test, results in self.draft.rolled)
         if key == "given":
             return self.draft.vars.get(value) is not None
         if key == "is":

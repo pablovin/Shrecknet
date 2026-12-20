@@ -191,7 +191,7 @@ Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole docume
 | `cases` | does nothing: the first of the `cases` whose `when` is true changes values | `cases` |
 | `marks` | ticks checks by hand: any number, or exactly `count` | `groups`, `count` |
 | `improve` | puts the checks in order and rolls for them | `groups`, `dice` (one die, default `1D20`) |
-| `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`) |
+| `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`), `shares` |
 | `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var` |
 
 **`improve`** throws one die for every check in its groups. A die above the value raises it by 1, and so does the die's highest number, whatever the
@@ -221,7 +221,8 @@ A `tests` step holds up to 40 rolls. One click throws all their dice, in order:
 | `key` | Unique among all tests of the document. `label` says what the roll is about. |
 | `when` | The roll is made only while this is true. It may look at the results of the rolls before it, also of the same step. |
 | `property`, `side` | What is rolled against: a property, or the second side of a two-sided one. |
-| `groups`, `count` | Or `count` (default 1) different values of these groups, which the player chooses before the dice. Values that the object doesn't have aren't offered. Where there is no choice nobody is asked, so a group with `where` also finds "the entry whose name begins with Hate". Such a roll can't depend on dice of the same step. |
+| `groups`, `count` | Or `count` (default 1) different values of these groups, which the player chooses before the dice. Values that the object doesn't have aren't offered, and with `least` only those of at least that number. Where there is no choice nobody is asked, so a group with `where` also finds "the entry whose name begins with Hate". Such a roll can't depend on dice of the same step. |
+| `value` | Or a number that isn't the object's own, such as the value of somebody else: the lord's mercy, a hired lawyer's skill. The row is called by the test's `label`. It never gets a check, and nothing raises it. |
 | `modifier` | Is added to the value. |
 | `versus` | An opponent: `label`, and as its value `value` plus `dice`, kept in `var`. It rolls against that value too; with `fixed: true` it doesn't roll, and a success has to pass the value. |
 | `usual` | What every roll brings. `all` (the default): a success or critical checks the value, and a fumble does what the value's group says. `check`: only the former. `none`: neither. A value in no group never gets a check. |
@@ -234,7 +235,8 @@ success, and nothing fails from a value of 20 on. A value of 0 or less always fa
 **Against an opponent** there is a second result: `won` (a success above the opponent's, or the only success; a critical is above everything), `partial` (a success, but the opponent's is higher), `tie`,
 `lost` (a failure against a success) or `both_failed`. Against a `fixed` value a failure is always `lost`.
 
-A value that got its check from this step isn't rolled a second time in it, except with `usual: "none"`.
+A value that got its check from this step isn't rolled a second time in it, except with `usual: "none"`. Steps with the same `shares` count as one for this: a scenario
+whose rolls don't fit in one step, or that is rolled in parts, gives every value at most one check. A failed value is rolled again where it comes up again.
 
 Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field for the object's name or text, and new objects (`objects`).
 
@@ -261,6 +263,7 @@ Those of [character creation](CHARACTER_CREATION.md#expressions), and:
 | --- | --- |
 | `{"var": "period"}` | The number of the period. |
 | `{"result": ["race", "won", "tie"]}` | True if a roll of this test ended like one of these. False before it was made. |
+| `{"rolled": ["storm", "critical"]}` | How many rolls of a `tests` step, or of one test, ended like one of these, such as "10 Fame for each critical". Skipped rolls don't count. |
 | `{"count": "skills", "from": 16, "to": 19}` | How many values of a group lie in this range, both sides of two-sided ones included. `from` and `to` are optional. |
 | `{"linked": "carts", "where": {"Rusty": true}}` | How many linked objects fit; with `"property": "Load"`, the sum of that property. |
 
@@ -312,7 +315,7 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
   not), `lowered` (what went down), `notes`, and `unavailable` (options whose `needs` aren't met, with the reason).
 - An `improved` row without `die` waits for its roll; with `gone: true` its check isn't there any more.
 - Of `tests`: `choose` (what the player chooses: `test`, `label`, `count`, `options`, `chosen`) and `tests`, one row for each roll: its `id`, the `test`, what it is against (`property` or `entry`, `side`, `label`), `about` (the test's label) and the
-  `value` with its modifier. Once rolled also `die`, `result`, `said` (the labels of what followed), `versus` (`label`, `value`, `die`, `result`), `contest` (the result against the opponent) and `improved` (`die`, `before`, `after`). `skipped` is a value that has its check already.
+  `value` with its modifier; a roll against a `value` of its own has only `label`. Once rolled also `die`, `result`, `said` (the labels of what followed), `versus` (`label`, `value`, `die`, `result`), `contest` (the result against the opponent) and `improved` (`die`, `before`, `after`). `skipped` is a value that has its check already.
   A roll that depends on dice of the step is listed only when it is made.
 - Of `which`: `options` (`which`, `label`). Of `marks` with a `count`: `count`. `idle` is true for a step that has nothing to ask now.
 - `rerolls` is how many the document gives in all; `rerolls_left` of the run says how many are left.

@@ -148,7 +148,7 @@ administrators; others `403`). A run of another world is `404`.
 | `POST /objects/{object_id}/procedure` | `{again?}` | `201 RunRead`. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
 | `GET /procedures/{id}` | — | `RunRead`. |
 | `PATCH /procedures/{id}` | `{expected_revision, answers}` | `RunRead`. `answers` is `{step: answer}`: each replaces that step's answer, `null` clears it. Only steps of the open page (`409`), and not those before a roll (`409`). `422` for an answer the step can't take, `403` for an option of a Game Master. An answer that is the stored one is always accepted. |
-| `POST /procedures/{id}/rolls` | `{expected_revision, step}` | `RunRead`. Throws the dice of one step on the server, once (`409` afterwards). An `improve` that stopped at a full group goes on with its next die. `422` when the step has no dice or something before it on the page isn't done. |
+| `POST /procedures/{id}/rolls` | `{expected_revision, step, repeat?}` | `RunRead`. Throws the dice of one step on the server, once (`409` afterwards). An `improve` or `tests` step that stopped at a full group goes on with its next die. `422` when the step has no dice, something before it on the page isn't done, or it isn't chosen what is rolled. With `repeat`, the `id` of a roll of a `tests` step, that roll is made again: `409` without a reroll left, when more dice have fallen since or it was repeated already, `422` when there is no such roll. |
 | `POST /procedures/{id}/close` | `{expected_revision, page}` | `RunRead`. Goes on from the open page; pages after it that ask for nothing are passed at once. `422` with `{message, errors: [{message}]}` while something is left to do. |
 | `POST /procedures/{id}/reopen` | `{expected_revision, page}` | `RunRead`. Game Masters and administrators only: opens this page and all after it. Their dice move to `past`. |
 | `POST /procedures/{id}/refresh` | `{expected_revision}` | `RunRead`. Takes over the values that the objects have now. `409` when the object is in another period by now. |
@@ -164,7 +164,8 @@ problem is that this period was finished, which a Game Master may overrule), `op
 `RunRead` adds:
 
 - `document`, the run's copy of the procedure document, and `answers`, as they are stored;
-- `rolls`: `{step: {dice, by, at}}`, and `past`: `[{step, dice, by, at, why}]`, dice that don't count any more (`why` is `changed` or `reopened`);
+- `rolls`: `{step: {dice, by, at, repeated?}}`, and `past`: `[{step, dice, by, at, why}]`, dice that don't count any more (`why` is `changed`, `reopened` or `repeated`). `repeated` is `[{test, was}]`: the rolls made again, and their first die;
+- `rerolls_left`: how many rolls of `tests` steps may still be repeated. `0` for a run that is not `open`;
 - `closed`: page keys, `page`: the open one (`null` when every page is closed), and `locked`: its steps whose answers stand;
 - `reopened`: how often a Game Master opened a page again;
 - `game_master`: whether the caller may choose the options of a Game Master, open pages again and accept problems;

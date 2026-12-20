@@ -793,3 +793,107 @@ def test_a_run_is_shown_without_calculated_values_when_they_can_not_be_had(world
     monkeypatch.setattr("app.integrations.knowledge_graph.change_batch", refuse)
     run = call("POST", status=201)
     assert run["calculated"] == [] and "Expected a integer value" in run["calculation_problem"] and run["outdated"] is False
+
+
+# ------------------------------------------------------------------------- rolls against a value
+
+# One page: a roll that can fill the group Skills, an errand whose roll is chosen, and a new bond.
+TESTS = {
+    **DOCUMENT, "groups": [{**DOCUMENT["groups"][0], "max": 20}, {**DOCUMENT["groups"][1], "fumble": "other_side"},
+                           {**DOCUMENT["groups"][2], "max": 12}],
+    "rerolls": {"property": "Rust"},
+    "pages": [
+        {"key": "none", "title": "None", "steps": [{"key": "idle", "kind": "tests", "tests": [
+            {"key": "never", "property": "Weld", "when": {"gt": [{"property": "Age"}, 50]}}]}]},
+        {"key": "day", "title": "Day", "steps": [
+            {"key": "shift", "kind": "tests", "title": "Shift", "tests": [
+                {"key": "weld", "property": "Weld", "improve": True},
+                {"key": "errand", "label": "Errand", "groups": ["skills", "manners"]}]},
+            {"key": "made", "kind": "roll", "title": "New friend", "dice": {"envy": "1D6"}, "outcomes": [{"entries": [
+                {"list": "Bonds", "values": {"what": "Envy", "strength": {"var": "envy"}}}]}]},
+            {"key": "note", "kind": "form", "fields": [{"key": "n", "label": "Note", "var": "note"}]}]}]}
+
+
+@pytest.fixture
+def rolls(world, ids):
+    """`world` with the document TESTS and a run on its page "day"; Bolt may repeat one roll."""
+    call, graph, dice = world
+    edit(lambda db, revision: studio.update_entity(db, 7, ids["Machine"], {"procedure": TESTS}, revision, "1"))
+    graph.objects["bolt"].values[ids["Rust"]]["current_value"] = 1
+    return call, dice, call("POST", status=201)
+
+
+BRAVE = {"property": "Brave/Careful", "side": 1}
+
+
+def test_a_page_whose_rolls_do_not_apply_is_passed(rolls):
+    _, _, run = rolls
+    assert (run["closed"], run["page"], run["rerolls_left"]) == (["none"], "day", 1)
+
+
+def test_rolls_go_on_after_what_they_filled(rolls):
+    call, dice, run = rolls
+    assert "Errand: choose 1" in act(call, run, "rolls", 422, step="shift")["detail"]
+    run = answer(call, run, shift={"picks": {"errand": [BRAVE]}})
+    run = roll(call, dice, run, "shift", 12, 13)
+    assert words(run["draft"]["problems"]) == ["Skills holds 20 at most: choose what goes down", "Roll the dice"]
+    drive = [{"property": "Drive"}]
+    # What was chosen before the dice stands, and only the last one that fell can be answered.
+    for wrong in ({"picks": {"errand": drive}, "lower": {"weld": drive}}, {"picks": {"errand": [BRAVE]}, "lower": {"errand": drive}}):
+        assert "The dice have fallen" in answer(call, run, 409, shift=wrong)["detail"]
+    run = answer(call, run, shift={"picks": {"errand": [BRAVE]}, "lower": {"weld": drive}})
+    run = roll(call, dice, run, "shift", 20)
+    assert run["rolls"]["shift"]["dice"] == [12, 13, 20] and run["past"] == []
+    # Drive's point belongs to a die that isn't the last one any more.
+    assert "The dice have fallen" in answer(call, run, 409, shift={"picks": {"errand": [BRAVE]}})["detail"]
+    assert "stands" in act(call, run, "rolls", 409, step="shift")["detail"]
+    assert run["draft"]["marks"] == [["Weld", 1], ["Brave/Careful", 2]]
+
+
+def test_dice_that_fill_a_group_ask_before_the_page_is_closed(rolls):
+    call, dice, run = rolls
+    run = roll(call, dice, answer(call, run, shift={"picks": {"errand": [BRAVE]}}), "shift", 5, 5)
+    run = roll(call, dice, run, "made", 6)  # Love 9 and Envy 6
+    assert close(call, run, "day", 422)["detail"]["errors"] == [
+        {"message": "New friend: Bonds holds 12 at most: choose what goes down"}]
+    run = answer(call, run, made={"lower": [{"entry": "Love"}] * 3})
+    assert close(call, run, "day")["page"] is None
+
+
+def test_a_roll_is_repeated_once_where_the_document_allows_it(rolls):
+    call, dice, run = rolls
+    repeat = lambda run, which, *results, status=200: (dice.extend(results), act(
+        call, run, "rolls", status, step="shift", repeat=which))[1]
+    assert "no such roll" in repeat(run, "weld", status=422)["detail"]
+    run = roll(call, dice, answer(call, run, shift={"picks": {"errand": [BRAVE]}}), "shift", 12, 13)
+    assert "no such roll" in repeat(run, "errand", status=422)["detail"]  # it hasn't been made yet
+    run = answer(call, run, shift={"picks": {"errand": [BRAVE]}, "lower": {"weld": [{"property": "Drive"}]}})
+    run = roll(call, dice, run, "shift", 20)
+    run = repeat(run, "weld", 15)
+    assert dice == [] and run["rolls"]["shift"]["dice"] == [15, 20]
+    assert run["rolls"]["shift"]["repeated"] == [{"test": "weld", "was": 12}] and run["rerolls_left"] == 0
+    assert [(item["dice"], item["why"]) for item in run["past"]] == [([12, 13, 20], "repeated")]
+    # What went down for the old result went with it.
+    assert run["answers"]["shift"] == {"picks": {"errand": [BRAVE]}} and run["draft"]["values"]["Drive"] == 8
+    assert "no reroll left" in repeat(run, "errand", status=409)["detail"]
+    _as("gm", "4")
+    again = act(call, run, "reopen", page="day")
+    assert (again["rerolls_left"], again["answers"]) == (1, {"shift": {"picks": {"errand": [BRAVE]}}})
+
+
+def test_only_the_last_roll_can_be_repeated_and_the_second_one_stands(rolls, ids, world):
+    _, graph, _ = world
+    call, dice, run = rolls
+    graph.objects["bolt"].values[ids["Rust"]]["current_value"] = 2
+    graph.objects["bolt"].revision += 1
+    run = act(call, run, "refresh")
+    run = roll(call, dice, answer(call, run, shift={"picks": {"errand": [BRAVE]}}), "shift", 15, 15)
+    dice.append(16)
+    run = act(call, run, "rolls", step="shift", repeat="errand")
+    assert run["rerolls_left"] == 1
+    assert "repeated already" in act(call, run, "rolls", 409, step="shift", repeat="errand")["detail"]
+    run = roll(call, dice, run, "made", 1)
+    assert "More dice have fallen" in act(call, run, "rolls", 409, step="shift", repeat="weld")["detail"]
+    run = act(call, close(call, run, "day"), "finish")
+    assert graph.sent[0]["changes"][0]["values"][ids["Log"]]["current_value"][-1]["what"] == (
+        "Service 42. A free reroll was used once.")

@@ -10,7 +10,7 @@ Canonical design: `Documentation/Architecture/CHARACTER_CREATION.md` (the steps)
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal, Union, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -58,15 +58,22 @@ _OPERANDS = {
     "rounds": _text,  # how many rounds of a `rounds` step are filled in
     "chosen": _texts,  # [step, option, ...]: one of these options was chosen
     "is": _texts,  # [property, text, ...]: the property holds one of these texts
+    "result": _texts,  # [test, result, ...]: a roll of this `tests` step's test ended like that
 }
+
+# How a roll against a value can end, and how it compares with an opponent's (`tests` of a procedure).
+TestResult = Literal["critical", "success", "failure", "fumble", "won", "partial", "tie", "lost", "both_failed"]
 
 
 def _where(where: Any) -> bool:
-    """{property or field: value, or a list of values that fit; null stands for a missing one}."""
+    """{property or field: value, or a list of values that fit}. Null stands for a missing one, and
+    {"starts": text} for every text that begins like that."""
+    def wanted(item: Any) -> bool:
+        if isinstance(item, dict):
+            return set(item) == {"starts"} and _text(item["starts"])
+        return item is None or isinstance(item, (bool, int, float, str))
     return isinstance(where, dict) and all(
-        _text(key) and all(item is None or isinstance(item, (bool, int, float, str))
-                           for item in (value if isinstance(value, list) else [value]))
-        for key, value in where.items())
+        _text(key) and all(map(wanted, value if isinstance(value, list) else [value])) for key, value in where.items())
 
 
 def _operand(path: str, expr: Any) -> bool:
@@ -74,10 +81,8 @@ def _operand(path: str, expr: Any) -> bool:
         return False
     if "entries" in expr:
         # The sum of a number field over the entries of a list property.
-        where = expr.get("where", {})
         if (set(expr) - {"entries", "field", "where"} or not _text(expr["entries"]) or not _text(expr.get("field"))
-                or not isinstance(where, dict)
-                or not all(_text(key) and isinstance(value, (bool, int, float, str)) for key, value in where.items())):
+                or not _where(expr.get("where", {}))):
             _fail(path, "'entries' takes the name of a list, a 'field' and optionally 'where': {field: value}")
         return True
     if "count" in expr:
@@ -99,7 +104,8 @@ def _operand(path: str, expr: Any) -> bool:
         return False
     if not _OPERANDS[key](value):
         _fail(path, "'chosen' takes [step, option, ...]" if key == "chosen" else
-              "'is' takes [property, text, ...]" if key == "is" else f"{key!r} takes a name")
+              "'is' takes [property, text, ...]" if key == "is" else
+              "'result' takes [test, result, ...]" if key == "result" else f"{key!r} takes a name")
     return True
 
 
@@ -148,7 +154,7 @@ class NewObject(Strict):
 
 def _selection(where: dict[str, Any]) -> dict[str, Any]:
     if not _where(where):
-        raise ValueError("'where' takes {name: value} or {name: [value, ...]}")
+        raise ValueError("'where' takes {name: value}, {name: [value, ...]} or {name: {\"starts\": text}}")
     return where
 
 
@@ -160,12 +166,36 @@ class EntryChange(Strict):
     list: Name
     where: Where = Field(default_factory=dict)
     values: dict[Key, Value] = Field(default_factory=dict, max_length=20)
+    # Numbers of the entry that go up or down, not below `floor`.
+    add: dict[Key, Expression] = Field(default_factory=dict, max_length=20)
+    floor: int | None = None
     remove: bool = False
 
     @model_validator(mode="after")
     def _does_something(self):
-        if self.remove == bool(self.values):
+        if self.remove == bool(self.values or self.add):
             raise ValueError("give either 'values' or 'remove': true")
+        return self
+
+
+class EachChange(Strict):
+    """In a procedure: one value, every value of a group, or what a test rolled against gets a check or
+    loses it, and goes up or down (never below 0). What the object doesn't have is left alone."""
+    property: Name | None = None
+    side: int = Field(default=1, ge=1, le=2)
+    group: Key | None = None
+    test: Key | None = None
+    add: Expression | None = None
+    check: bool | None = None
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if sum(value is not None for value in (self.property, self.group, self.test)) != 1:
+            raise ValueError("give one of 'property', 'group' or 'test'")
+        if self.side == 2 and self.property is None:
+            raise ValueError("'side' is for a property")
+        if self.add is None and self.check is None:
+            raise ValueError("give 'add', 'check' or both")
         return self
 
 
@@ -184,13 +214,15 @@ class LinkedChange(Strict):
 
 
 class Changes(Strict):
-    """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `entries`, `change`, `linked`, `objects`."""
+    """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
+    `objects`."""
     vars: dict[Key, Expression] = Field(default_factory=dict, max_length=20)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=200)
     add: dict[Name, Expression] = Field(default_factory=dict, max_length=200)
     cap: Expression | None = None
     # Properties left without a value.
     clear: "list[Name]" = Field(default_factory=list, max_length=50)
+    each: "list[EachChange]" = Field(default_factory=list, max_length=20)
     entries: "list[NewEntry]" = Field(default_factory=list, max_length=20)
     change: "list[EntryChange]" = Field(default_factory=list, max_length=20)
     linked: "list[LinkedChange]" = Field(default_factory=list, max_length=20)
@@ -229,6 +261,8 @@ class Option(Changes):
     game_master: bool = False
     # It can be chosen only while this is true; otherwise it is shown with this message.
     needs: Need | None = None
+    # Choosing it is to be agreed with the Game Master: the draft lists it, and nobody has to wait.
+    agree: bool = False
 
 
 class ChoiceStep(BaseStep):
@@ -455,6 +489,10 @@ class Row(Strict):
     on: Range
     results: list[Result] = Field(min_length=1, max_length=10)
     repeat: bool = True
+    # It counts only as the first row that the table gives, or only while this is true. Otherwise the
+    # dice are rolled anew.
+    first: bool = False
+    when: Expression | None = None
 
 
 class Table(Strict):
@@ -530,35 +568,38 @@ def depth(table: Table) -> int:
     return 1 + max((depth(result.table) for row in table.rows for result in row.results if result.table), default=0)
 
 
-def check_references(document: BaseModel, steps: Iterable[Any], *, variables: Iterable[str] = ()) -> None:
-    """Every `chosen`, `rounds`, `var` and `given` of an expression names something the document has."""
+def check_references(document: BaseModel, steps: Iterable[Any], *, variables: Iterable[str] = (),
+                     tests: Iterable[str] = ()) -> None:
+    """Every `chosen`, `rounds`, `result`, `var` and `given` of an expression names something the document has."""
     steps = list(steps)
     options = {step.key: {option.key for option in step.options} for step in steps if isinstance(step, ChoiceStep)}
     rounds = {step.key for step in steps if isinstance(step, RoundsStep)}
     content = document.model_dump(exclude_none=True)
-    known = {*_vars(content), *variables}
-    for key, value in _references(content):
+    known, tests = {*_vars(content), *variables}, set(tests)
+    for key, value in references(content):
         if key == "chosen" and (value[0] not in options or not set(value[1:]) <= options[value[0]]):
             raise ValueError(f"'chosen' names an unknown step or option: {', '.join(value)}")
         if key == "rounds" and value not in rounds:
             raise ValueError(f"'rounds' names the unknown step {value!r}")
+        if key == "result" and (value[0] not in tests or not set(value[1:]) <= set(get_args(TestResult))):
+            raise ValueError(f"'result' names an unknown test or result: {', '.join(value)}")
         if key in ("var", "given") and value not in known:
             raise ValueError(f"no step fills the var {value!r}")
 
 
-def _references(node: Any) -> Iterator[tuple[str, Any]]:
-    """Every one-key `chosen`, `rounds`, `var` or `given` operand anywhere in the document."""
+def references(node: Any) -> Iterator[tuple[str, Any]]:
+    """Every one-key `chosen`, `rounds`, `result`, `var` or `given` operand anywhere in the document."""
     if isinstance(node, dict):
         if len(node) == 1:
             (key, value), = node.items()
-            if key in ("chosen", "rounds", "var", "given") and _OPERANDS[key](value):
+            if key in ("chosen", "rounds", "result", "var", "given") and _OPERANDS[key](value):
                 yield key, value
                 return
         for value in node.values():
-            yield from _references(value)
+            yield from references(value)
     elif isinstance(node, list):
         for value in node:
-            yield from _references(value)
+            yield from references(value)
 
 
 def _vars(document: dict[str, Any]) -> Iterator[str]:

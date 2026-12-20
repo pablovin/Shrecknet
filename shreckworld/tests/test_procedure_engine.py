@@ -67,6 +67,11 @@ def prop(name, side=1):
     return {"property": name, "side": side}
 
 
+def against(*rolls, **more):
+    """A step of rolls against values."""
+    return {"key": "roll", "kind": "tests", "tests": list(rolls), **more}
+
+
 def limited(most, **more):
     """The groups, with a limit on the skills."""
     return [{**GROUPS[0], "max": most, **more}, *GROUPS[1:]]
@@ -110,6 +115,33 @@ IMPROVE = {"key": "learn", "kind": "improve", "groups": ["skills", "bonds", "man
     ([{**APPLY, "change": [{"list": "Bonds", "values": {"a": 1}, "remove": True}]}], {}, "give either 'values' or 'remove'"),
     ([{"key": "f", "kind": "form", "fields": [
         {"key": "n", "label": "N", "property": "P", "units": [{"label": "d", "size": 1}]}]}], {}, "are for integers"),
+    ([{**APPLY, "change": [{"list": "Bonds", "add": {"a": 1}, "remove": True}]}], {}, "give either 'values' or 'remove'"),
+    ([{**APPLY, "change": [{"list": "Bonds", "where": {"what": {"ends": "x"}}, "remove": True}]}], {}, "'where' takes"),
+    ([{**APPLY, "each": [{"add": 1}]}], {}, "give one of 'property', 'group' or 'test'"),
+    ([{**APPLY, "each": [{"property": "P", "group": "skills", "add": 1}]}], {}, "give one of 'property', 'group' or 'test'"),
+    ([{**APPLY, "each": [{"group": "skills", "side": 2, "add": 1}]}], {}, "'side' is for a property"),
+    ([{**APPLY, "each": [{"property": "P"}]}], {}, "give 'add', 'check' or both"),
+    ([{**APPLY, "each": [{"group": "hats", "add": 1}]}], {}, "there is no group 'hats'"),
+    ([{**APPLY, "each": [{"test": "gone", "add": 1}]}], {}, "there is no test 'gone'"),
+    ([], {"groups": [{**GROUPS[0], "fumble": "other_side"}]}, "only a two-sided group has an 'other_side'"),
+    ([against({"key": "t"})], {}, "give either 'property' or 'groups'"),
+    ([against({"key": "t", "property": "P", "groups": ["skills"]})], {}, "give either 'property' or 'groups'"),
+    ([against({"key": "t", "groups": ["skills"], "side": 2})], {}, "'side' is for a property"),
+    ([against({"key": "t", "groups": ["hats"]})], {}, "there is no group 'hats'"),
+    ([against({"key": "t", "property": "P"}, {"key": "t", "property": "Q"})], {}, "the test 't' appears twice"),
+    ([against({"key": "t", "property": "P"}), {**against({"key": "t", "property": "P"}), "key": "more"}], {},
+     "the test 't' appears twice"),
+    ([against({"key": "t", "property": "P"}, {"key": "u", "groups": ["skills"], "when": {"result": ["t", "success"]}})], {},
+     "what u rolls against is chosen before the dice"),
+    ([against({"key": "t", "property": "P", "outcomes": [{"on": ["luck"]}]})], {}, "on.0"),
+    ([{**against({"key": "t", "property": "P"}), "dice": "2D6"}], {}, "must be one die"),
+    ([against({"key": "t", "property": "P"})], {"marks": None}, "the step roll is about checks"),
+    ([{**APPLY, "set": {"P": {"result": ["gone", "won"]}}}], {}, "'result' names an unknown test or result: gone, won"),
+    ([against({"key": "t", "property": "P"}), {**APPLY, "set": {"P": {"result": ["t", "luck"]}}}], {},
+     "'result' names an unknown test or result: t, luck"),
+    ([{"key": "w", "kind": "which"}], {}, "give either 'linked' or 'entry'"),
+    ([{"key": "w", "kind": "which", "entry": {"list": "Bonds", "remove": True}}], {}, "'name' is the field that names an entry"),
+    ([{"key": "w", "kind": "which", "linked": {"objects": "boats", "release": True}}], {}, "there is no linked key 'boats'"),
 ])
 def test_the_schema_refuses(steps, more, message):
     with pytest.raises(ValidationError) as caught:
@@ -478,10 +510,17 @@ TICKS = {"key": "ticks", "kind": "marks", "groups": ["skills"]}
     ("ticks", {"marks": [{}]}, "give either a 'property' or an 'entry'"),
     ("nothing", {}, "There is no step 'nothing'"),
     ("a", {}, "this step takes no answer"),
+    ("roll", {"picks": {"weld": [prop("Weld")]}}, "there is no 'weld' here"),
+    ("roll", {"picks": {"any": [{}]}}, "give either a 'property' or an 'entry'"),
+    ("roll", {"lower": {"any": [{}]}}, "give either a 'property' or an 'entry'"),
+    ("roll", {"dice": [1]}, "Extra inputs are not permitted"),
+    ("which", {"which": ""}, "at least 1 character"),
 ])
 def test_answers_that_can_not_be_taken(key, answer, message):
+    rolls = against({"key": "weld", "property": "Weld"}, {"key": "any", "groups": ["skills"]})
+    which = {"key": "which", "kind": "which", "linked": {"objects": "carts", "release": True}}
     with pytest.raises(StepError) as caught:
-        check_answer(document(IMPROVE, TICKS, APPLY), key, answer, True)
+        check_answer(document(IMPROVE, TICKS, APPLY, rolls, which), key, answer, True)
     assert message in str(caught.value)
 
 

@@ -105,9 +105,24 @@ class MarksAnswer(AnswerModel):
     marks: list[Picked] = Field(default_factory=list, max_length=200)
 
 
+class RollAnswer(_Raising):
+    """Dice take no answer; only what they raised can ask for one."""
+
+
+class TestsAnswer(AnswerModel):
+    """By test what it rolls against, and by roll what goes down where it filled a group."""
+    picks: dict[str, list[Picked]] = Field(default_factory=dict, max_length=40)
+    lower: dict[str, list[Picked]] = Field(default_factory=dict, max_length=200)
+
+
+class WhichAnswer(AnswerModel):
+    which: str = Field(min_length=1, max_length=200)
+
+
 ANSWERS: dict[str, type[AnswerModel]] = {
     "choice": ChoiceAnswer, "form": FormAnswer, "numbers": NumbersAnswer, "pick": PickAnswer, "rounds": RoundsAnswer,
-    "kit": KitAnswer, "improve": ImproveAnswer, "marks": MarksAnswer}
+    "kit": KitAnswer, "improve": ImproveAnswer, "marks": MarksAnswer, "roll": RollAnswer, "tests": TestsAnswer,
+    "which": WhichAnswer}
 
 
 def find_step(document: Document, key: str) -> Any:
@@ -146,9 +161,7 @@ def _checked(where: str, step: Any, answer: Any) -> AnswerModel:
     except ValidationError as exc:
         first = exc.errors()[0]
         raise StepError(".".join([where, *map(str, first["loc"])]) + f": {first['msg']}") from exc
-    picks = getattr(value, "lower", [])
-    for pick in [*(picks.values() if isinstance(picks, dict) else picks), *getattr(value, "order", []),
-                 *getattr(value, "marks", [])]:
+    for pick in _all_picks([getattr(value, name, []) for name in ("lower", "order", "marks", "picks")]):
         one_of(where, pick)
     if isinstance(value, ChoiceAnswer):
         _known(where, [value.option], [option.key for option in step.options])
@@ -166,13 +179,14 @@ def _checked(where: str, step: Any, answer: Any) -> AnswerModel:
                if step.entries else [])
     elif isinstance(value, PickAnswer):
         for pick in value.picks:
-            one_of(where, pick)
             if pick.property is not None:
                 _known(where, [pick.property], step.properties)
             elif step.entries is None:
                 raise StepError(f"{where}: entries can't be picked here")
             if pick.side == 2 and (not step.two_sided or pick.property is None):
                 raise StepError(f"{where}: there is no second side to pick")
+    elif isinstance(value, TestsAnswer):
+        _known(where, value.picks, [test.key for test in step.tests if test.groups])
     elif isinstance(value, RoundsAnswer):
         options = {option.key: option.does for option in step.options}
         _known(where, [item.option for item in value.rounds], options)
@@ -180,6 +194,12 @@ def _checked(where: str, step: Any, answer: Any) -> AnswerModel:
             if item.answer is not None:
                 item.answer = stored(_checked(f"{where}, {step.round_label} {number}", options[item.option], item.answer))
     return value
+
+
+def _all_picks(found: Any) -> list[Picked]:
+    if isinstance(found, Picked):
+        return [found]
+    return [pick for item in (found.values() if isinstance(found, dict) else found) for pick in _all_picks(item)]
 
 
 def one_of(where: str, pick: Picked) -> None:
@@ -207,12 +227,14 @@ class OldRoll(Exception):
 class Dice:
     """The dice of one step: stored results read in order, or new ones when there is a `roll`.
 
-    With `go_on` new ones follow the stored ones instead of replacing them.
+    With `go_on` new ones follow the stored ones instead of replacing them. `kept` are results that count
+    before anything new is thrown, one by one; None among them is a die to throw.
     """
 
     def __init__(self, stored: list[int] | None, roll: Callable[[int], int] | None = None, go_on: bool = False):
         self.results = (list(stored or []) if go_on else []) if roll else stored
         self.roll, self.used = roll, 0
+        self.kept: list[int | None] = []
 
     @property
     def ready(self) -> bool:
@@ -225,7 +247,9 @@ class Dice:
             raise NeedsRoll()
         if self.roll:
             missing = self.used + dice.count - len(self.results)
-            self.results += [self.roll(dice.sides) for _ in range(missing)]
+            for _ in range(missing):
+                kept = self.kept.pop(0) if self.kept else None
+                self.results.append(self.roll(dice.sides) if kept is None else kept)
         rolls = self.results[self.used:self.used + dice.count]
         self.used += dice.count
         if len(rolls) < dice.count or any(not 1 <= value <= dice.sides for value in rolls):
@@ -243,7 +267,7 @@ def _has_dice(step: Any, method: str) -> bool:
         return bool(step.dice) and (step.dice_methods is None or method in step.dice_methods)
     if step.kind == "numbers":
         return step.dice is not None or isinstance(step.points, str)
-    return step.kind in ("table", "roll", "improve")
+    return step.kind in ("table", "roll", "improve", "tests")
 
 
 # --- The draft -----------------------------------------------------------------------------
@@ -262,6 +286,9 @@ class Draft:
     # Only of a stored object: its checks by (property, side), and what it is linked to, by key.
     marks: dict[tuple[str, int], bool] = field(default_factory=dict)
     linked: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    # By test: how its rolls ended, and what they were made against.
+    results: dict[str, set[str]] = field(default_factory=dict)
+    tested: dict[str, list[Any]] = field(default_factory=dict)
 
 
 class View(dict):
@@ -280,6 +307,8 @@ def find_name(names: Iterable[str], name: str) -> str:
 def fits(entry: Mapping[str, Any], where: Mapping[str, Any]) -> bool:
     """Whether an entry or the values of an object have what `where` asks for. Texts ignore case."""
     def same(have: Any, wanted: Any) -> bool:
+        if isinstance(wanted, Mapping):
+            return isinstance(have, str) and have.strip().casefold().startswith(wanted["starts"].strip().casefold())
         if isinstance(have, str) and isinstance(wanted, str):
             return have.strip().casefold() == wanted.strip().casefold()
         return have == wanted and isinstance(have, bool) == isinstance(wanted, bool)
@@ -290,6 +319,7 @@ def fits(entry: Mapping[str, Any], where: Mapping[str, Any]) -> bool:
 class Evaluation:
     """One draft worked out. A subclass may begin with more than an empty `Draft`."""
     groups: Mapping[str, Any] = {}  # groups of values by key, for `count`
+    go_on = False  # whether new dice of a `tests` step follow the ones it has
 
     def __init__(self, document: Document, method: str, answers: Mapping[str, Any],
                  rolls: Mapping[str, list[int]], rolling: str | None = None,
@@ -325,16 +355,15 @@ class Evaluation:
     def operand(self, expr: Mapping[str, Any]) -> Any:
         """The value of an operand (`schemas.steps._OPERANDS` and the longer ones) at this point."""
         if "entries" in expr:
-            where = expr.get("where") or {}
-            return sum(entry.get(expr["field"]) or 0 for entry in self.entries(expr["entries"])
-                       if all(entry.get(key) == value for key, value in where.items()))
+            where = self.where(expr.get("where") or {})
+            return sum(entry.get(expr["field"]) or 0 for entry in self.entries(expr["entries"]) if fits(entry, where))
         if "count" in expr:
             low, high = expr.get("from"), expr.get("to")
             return sum((low is None or value >= low) and (high is None or value <= high)
                        for value in self.group_values(expr["count"]))
         if "linked" in expr:
             found = [item for item in self.draft.linked.get(expr["linked"], [])
-                     if not item["released"] and fits(item["values"], expr.get("where") or {})]
+                     if not item["released"] and fits(item["values"], self.where(expr.get("where") or {}))]
             if "property" not in expr:
                 return len(found)
             values = [item["values"].get(find_name(item["values"], expr["property"])) for item in found]
@@ -342,6 +371,8 @@ class Evaluation:
         (key, value), = expr.items()
         if key == "chosen":
             return self.draft.chosen.get(value[0]) in value[1:]
+        if key == "result":
+            return not self.draft.results.get(value[0], set()).isdisjoint(value[1:])
         if key == "given":
             return self.draft.vars.get(value) is not None
         if key == "is":
@@ -362,6 +393,10 @@ class Evaluation:
             return self.draft.vars[value["var"]]  # a text that was typed
         return value if isinstance(value, str) else whole(self.number(value))
 
+    def where(self, where: Mapping[str, Any]) -> Mapping[str, Any]:
+        """What entries or objects are asked for. A procedure fills its texts in."""
+        return where
+
     def group_values(self, key: str) -> list[Any]:
         """Every value of a group, both sides of two-sided ones."""
         group = self.groups.get(key)
@@ -375,7 +410,7 @@ class Evaluation:
         return values
 
     def group_entries(self, group: Any) -> list[dict[str, Any]]:
-        return [entry for entry in self.entries(group.entries.list) if fits(entry, group.entries.where)]
+        return [entry for entry in self.entries(group.entries.list) if fits(entry, self.where(group.entries.where))]
 
     def throw(self, text: str, about: str | None = None) -> int:
         rolls, total = self.dice.throw(text)
@@ -395,22 +430,38 @@ class Evaluation:
         for name in changes.clear:
             if self.get(name) is not None:
                 self.put(name, None)
+        for item in changes.each:
+            self.change_each(item)
         for entry in changes.entries:
             self.entries(entry.list).append({key: self.value(value) for key, value in entry.values.items()})
         for change in changes.change:
-            entries = self.entries(change.list)
-            values = {key: self.value(value) for key, value in change.values.items()}
-            self.draft.entries[self.known(change.list)] = [
-                {**entry, **values} if fits(entry, change.where) else entry for entry in entries
-                if not (change.remove and fits(entry, change.where))]
+            self.change_entries(change)
         for item in changes.linked:
             self.change_linked(item)
         self.add_objects(changes.objects)
 
-    def change_linked(self, change: doc.LinkedChange) -> None:
+    def change_each(self, change: doc.EachChange) -> None:
+        raise ex.ExpressionError("'each' is for procedures")
+
+    def change_entries(self, change: doc.EntryChange, only: dict[str, Any] | None = None) -> None:
+        """Change the entries that fit, or of them `only` this one."""
+        where = self.where(change.where)
+        values = {key: self.value(value) for key, value in change.values.items()}
+        add = {key: self.number(by) for key, by in change.add.items()}
+        kept = []
+        for entry in self.entries(change.list):
+            if not fits(entry, where) or (only is not None and entry is not only):
+                kept.append(entry)
+            elif not change.remove:
+                kept.append({**entry, **values, **{key: lowered(entry.get(key) or 0, by, change.floor)
+                                                   for key, by in add.items()}})
+        self.draft.entries[self.known(change.list)] = kept
+
+    def change_linked(self, change: doc.LinkedChange, only: dict[str, Any] | None = None) -> None:
+        where = self.where(change.where)
         for item in self.draft.linked.get(change.objects, []):
             values = item["values"]
-            if item["released"] or not fits(values, change.where):
+            if item["released"] or not fits(values, where) or (only is not None and item is not only):
                 continue
             item["released"] = change.release
             for name, value in change.set.items():
@@ -418,8 +469,7 @@ class Evaluation:
             after = {name: _more_dice(values.get(find_name(values, name)), by) for name, by in change.dice.items()}
             for name, by in change.add.items():
                 before = values.get(find_name(values, name))
-                value = whole(before + self.number(by)) if ex.is_number(before) else None
-                after[name] = value if None in (value, change.floor) else max(value, min(before, change.floor))
+                after[name] = lowered(before, self.number(by), change.floor) if ex.is_number(before) else None
             for name, value in after.items():
                 if value is None:
                     self.view.setdefault("notes", []).append(f"{item['name']} has no {name} to change")
@@ -440,7 +490,7 @@ class Evaluation:
                                  rollable=_has_dice(step, self.method), rolled=False, needs_roll=False, dice=[])
         before, agreed = copy.deepcopy(self.draft), len(self.agreed)
         self.dice = Dice(self.rolls.get(step.key), self.roll if step.key == self.rolling else None,
-                         go_on=step.kind == "improve")
+                         go_on=step.kind == "improve" or (step.kind == "tests" and self.go_on))
         trouble, dice_missing = None, False
         try:
             if step.when is not None and not self.number(step.when):
@@ -495,6 +545,9 @@ class Evaluation:
         elif option is not None:
             self.draft.chosen[step.key] = option.key
             self.apply(option)
+            if option.agree:
+                self.agreed.append({"step": step.key, "field": option.key, "label": step.title or option.label,
+                                    "value": option.label, "standard": None})
         elif not step.optional:
             self.view.problem("Choose one")
 
@@ -680,7 +733,8 @@ class Evaluation:
             total = self.throw(table.dice)
             index, row = next((i, row) for i, row in enumerate(table.rows) if row.on[0] <= total <= row.on[1])
             times = seen.get((id(table), index), 0)
-            if times >= len(row.results) and not row.repeat:
+            if ((times >= len(row.results) and not row.repeat) or (row.first and any(key[0] == id(table) for key in seen))
+                    or (row.when is not None and self.number(row.when) is not True)):
                 self.view["dice"][-1]["again"] = True
                 continue
             seen[(id(table), index)] = times + 1
@@ -727,6 +781,12 @@ def _more_dice(text: Any, by: int) -> str | None:
     if dice is None or not dice.count:
         return None
     return str(replace(dice, count=max(1, dice.count + by)))
+
+
+def lowered(before: Any, by: Any, floor: int | None) -> Any:
+    """`before` with `by` added, but `by` doesn't take it below `floor`."""
+    after = whole(before + by)
+    return after if floor is None else max(after, min(before, floor))
 
 
 def whole(value: Any) -> Any:

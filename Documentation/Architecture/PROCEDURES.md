@@ -25,8 +25,8 @@ changed, on the character and on its horses or armor, is written at once.
 Code:
 
 - `shreckworld/app/schemas/steps.py`: the steps, shared with character creation; `schemas/procedure.py`: what only a procedure has.
-- `shreckworld/app/services/step_engine.py`: works the shared steps out; `services/procedure_engine.py`: checks, limited groups and
-  the differences to the start. Both are pure functions without IO.
+- `shreckworld/app/services/step_engine.py`: works the shared steps out; `services/procedure_engine.py`: rolls against a value, checks,
+  limited groups and the differences to the start. Both are pure functions without IO.
 - `shreckworld/app/services/game_procedures.py`: who may do what, the stored runs, finishing.
 - `shreckworld/app/services/guided_drafts.py`: saving without overwriting and the words of a record, shared with creation.
 - `shreckworld/app/api/routers/game_procedures.py`: the endpoints.
@@ -60,7 +60,8 @@ has something to do again is open again.
 The **open page** is the first one that isn't closed. Only its steps can be answered or rolled.
 
 - A page can be closed once none of its steps has a problem.
-- Pages that ask for nothing close by themselves: those with only `apply` and `cases` steps, or an `improve` without checks. A page
+- Pages that ask for nothing close by themselves: those with only `apply` and `cases` steps, or others that have nothing to ask now (an `improve` without checks, `tests` of which none
+  applies, a `which` without anything to choose from). A page
   without a step that takes part is skipped.
 - A closed page stands. Only a Game Master opens it again, and with it every page after it. Their dice move to `past`. The answers
   stay and can be changed, except those that belong to dice (the order of an `improve`).
@@ -71,6 +72,9 @@ A run is about a stored character, so dice can't be tried until they please. Thi
 
 - The dice of a step are thrown once, and only when every step before it on the page is done.
 - A roll **locks** the answers before it on its page, and its own. The steps after it stay free.
+- A document can allow some `rerolls` in a run: one roll of a `tests` step is then made again, and its second result stands. Only the last step that was
+  rolled can be repeated, so nothing that was decided since depends on the old result. Everything that followed from it goes: its own dice, its changes and what went down for them.
+  The other rolls of the step and the opponent's dice stay. The old dice are kept in `past`, and the `record` says that a reroll was used.
 - Dice are thrown again only when they no longer fit, because the copy was replaced. The old ones are kept in `past`.
 - A run with dice, also with dice in `past`, can be given up only by a Game Master. Otherwise that would be a way to roll again.
 
@@ -91,8 +95,9 @@ down by as much.
 - The run only asks for what the step added. A character who is over the limit already isn't stuck.
 - What was just raised can't be chosen to go down, and neither can a value of 0.
 - With `counts_to`, a value above that number counts as that number, and can't be chosen: lowering it would make no room.
-- In an `improve` step the dice **stop** at the check that filled the group. They go on after the choice, so the player doesn't know the next
+- In an `improve` and a `tests` step the dice **stop** at the roll that filled the group. They go on after the choice, so the player doesn't know the next
   dice while choosing.
+- A `roll` step asks as well when its outcome raises a value or adds an entry of such a group. Other steps don't: raise limited values in one of these.
 
 ### 8. Finishing writes everything once
 
@@ -167,7 +172,8 @@ A complete small one, for an invented game:
 | `period` | `value`: the whole number a run is about. `label`: its name, with `{period}` for the number. `property`: where the last finished one is kept. |
 | `marks` | Optional. Where checks are kept: the true/false value `slots` of a property (the second one for the second side of a two-sided property), and the field of a list `entry`. |
 | `linked` | Up to 10 kinds of linked objects that the run copies and may change: `key`, `entity` (types below it included), `relationship`, `direction`. |
-| `groups` | Up to 50 groups of values: `key`, `label`, `properties`, `two_sided`, `entries` (`list`, the fields for its `name` and `value`, `where`), `max`, `counts_to`. |
+| `groups` | Up to 50 groups of values: `key`, `label`, `properties`, `two_sided`, `entries` (`list`, the fields for its `name` and `value`, `where`), `max`, `counts_to`, and `fumble`: what a fumbled [roll](#rolls-against-a-value) does, `other_side` (a check for the opposite side) or `lower` (the value loses a point). A value in several groups belongs to the first of them. |
+| `rerolls` | Optional. An expression: how many rolls of `tests` steps may be repeated in a run. |
 | `needs` | Up to 10 requirements for starting: `when` and the `message` when it isn't met. |
 | `pages` | 1 to 30 pages with `key`, `title`, `text` and 1 to 40 `steps`. |
 | `record` | Optional. Where the object says that the run took place: a `list` property, its text `field`, other `values` of the entry. |
@@ -183,29 +189,69 @@ Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole docume
 | `kind` | The player | Own fields |
 | --- | --- | --- |
 | `cases` | does nothing: the first of the `cases` whose `when` is true changes values | `cases` |
-| `marks` | ticks checks by hand | `groups` |
+| `marks` | ticks checks by hand: any number, or exactly `count` | `groups`, `count` |
 | `improve` | puts the checks in order and rolls for them | `groups`, `dice` (one die, default `1D20`) |
+| `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`) |
+| `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var` |
 
 **`improve`** throws one die for every check in its groups. A die above the value raises it by 1, and so does the die's highest number, whatever the
 value is. With a D20, 20 therefore rises only on a 20, and so does 21. Afterwards the checks of these groups are gone. The order matters
 only where a group is full; it is kept with the first die. A check that disappears later, because the copy was replaced, keeps its die for nobody, and a new one gets a
 die of its own at the end.
 
+**`which`** takes one change of [the kinds below](#changes), either `linked` (`{"objects": "carts", "where": {...}, "release": true}`) or `entry` (as in `change`, with the field `name`
+that names an entry), and offers everything that fits its `where`. `var` keeps the name of what was chosen, for a text such as `"Lost {cart}"`. Where nothing fits, nobody is asked.
+
+#### Rolls against a value
+
+A `tests` step holds up to 40 rolls. One click throws all their dice, in order:
+
+```json
+{"key": "storm", "kind": "tests", "title": "The storm", "tests": [
+  {"key": "brave", "property": "Brave/Careful", "improve": true,
+   "outcomes": [{"on": ["critical"], "label": "A hero", "add": {"Fame": 10}}]},
+  {"key": "careful", "property": "Brave/Careful", "side": 2, "when": {"result": ["brave", "failure"]}, "usual": "check"},
+  {"key": "race", "label": "Against the wind", "groups": ["skills"], "modifier": -5,
+   "versus": {"label": "The wind", "value": 8, "dice": "2D6", "var": "wind"},
+   "outcomes": [{"on": ["won"], "add": {"Fame": {"var": "wind"}}}, {"on": ["lost", "partial"], "dice": {"harm": "1D6"}, "add": {"Oil": {"sub": [0, {"var": "harm"}]}}}]}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `key` | Unique among all tests of the document. `label` says what the roll is about. |
+| `when` | The roll is made only while this is true. It may look at the results of the rolls before it, also of the same step. |
+| `property`, `side` | What is rolled against: a property, or the second side of a two-sided one. |
+| `groups`, `count` | Or `count` (default 1) different values of these groups, which the player chooses before the dice. Values that the object doesn't have aren't offered. Where there is no choice nobody is asked, so a group with `where` also finds "the entry whose name begins with Hate". Such a roll can't depend on dice of the same step. |
+| `modifier` | Is added to the value. |
+| `versus` | An opponent: `label`, and as its value `value` plus `dice`, kept in `var`. It rolls against that value too; with `fixed: true` it doesn't roll, and a success has to pass the value. |
+| `usual` | What every roll brings. `all` (the default): a success or critical checks the value, and a fumble does what the value's group says. `check`: only the former. `none`: neither. A value in no group never gets a check. |
+| `improve` | A critical also gives an experience roll at once, as in an `improve` step. The check stays. |
+| `outcomes` | Up to 20 of [changes](#changes), each `on` some results, with an optional `when`, a `label` for people and `dice` of its own. Each one that fits counts, in order. They come before the check and the experience roll. |
+
+**How a roll ends**, with a D20: equal to the value is a `critical`, less a `success`, more a `failure`, and 20 a `fumble`. What a value has above 20 is added to the die: 20 or more is then a critical, anything else a
+success, and nothing fails from a value of 20 on. A value of 0 or less always fails, and fumbles on one number more for each point below 0: at -2 from 18 on.
+
+**Against an opponent** there is a second result: `won` (a success above the opponent's, or the only success; a critical is above everything), `partial` (a success, but the opponent's is higher), `tie`,
+`lost` (a failure against a success) or `both_failed`. Against a `fixed` value a failure is always `lost`.
+
+A value that got its check from this step isn't rolled a second time in it, except with `usual: "none"`.
+
 Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field for the object's name or text, and new objects (`objects`).
 
 ### Changes
 
-The [changes of character creation](CHARACTER_CREATION.md#changes) without `objects`. Between `entries` and the end of a step, a procedure can also use:
+The [changes of character creation](CHARACTER_CREATION.md#changes) without `objects`. A procedure can also use:
 
 | Field | Does |
 | --- | --- |
-| `linked` | Changes the linked objects of one key: `{"objects": "carts", "where": {"Rusty": [null, false]}, ...}` |
+| `each` | After `clear`. Changes one value (`property`, `side`), every value of a `group`, or what a `test` was rolled against: `{"group": "bonds", "add": -1}`, `{"property": "Weld", "check": true}`. `check` ticks or clears its check; `add` never takes a value below 0 or a two-sided one past its sum. What the object doesn't have is left alone. |
+| `linked` | After `change`. Changes the linked objects of one key: `{"objects": "carts", "where": {"Rusty": [null, false]}, ...}` |
 
 Of a `linked` change, `set` and `add` work as for the object itself, and `add` doesn't go below `floor`. `dice` makes a text such as `6D6` so many dice more or fewer, at least
 one (`{"Engine": -1}` gives `5D6`). `release: true` removes the link: the object is [let go](../API/KNOWLEDGE_GRAPH_API.md#let-go-objects), and later steps don't see it. A value that an object
 lacks stays missing, and the step's `notes` say so.
 
-`{period}` and `{name}` in a text that is set become the period's number and the object's name.
+`{period}` and `{name}` in a text that is set, or that a `where` asks for, become the period's number and the object's name, and `{who}` the content of the `var` who. A name without a value stays as it is written.
 
 ### Expressions
 
@@ -214,10 +260,11 @@ Those of [character creation](CHARACTER_CREATION.md#expressions), and:
 | Operand | Value |
 | --- | --- |
 | `{"var": "period"}` | The number of the period. |
+| `{"result": ["race", "won", "tie"]}` | True if a roll of this test ended like one of these. False before it was made. |
 | `{"count": "skills", "from": 16, "to": 19}` | How many values of a group lie in this range, both sides of two-sided ones included. `from` and `to` are optional. |
 | `{"linked": "carts", "where": {"Rusty": true}}` | How many linked objects fit; with `"property": "Load"`, the sum of that property. |
 
-In `where`, a list names several values that fit, and `null` stands for a missing one.
+In `where`, a list names several values that fit, `null` stands for a missing one, and `{"starts": "Hate"}` for every text that begins like that.
 
 ## The run
 
@@ -231,7 +278,11 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
 | `improve` | `{"order": [...], "lower": {"0": {"property": "Drive"}}}`: the checks in order, and by their place in it (from 0) what goes down where a group was full |
 | `pick`, `numbers` | Also `"lower": [{"property": "Drive"}]`, one for each point that goes down where a group was full |
 
-`cases` takes no answer. After the first die of an `improve`, only `lower` for the last die can still be answered.
+| `tests` | `{"picks": {"race": [{"property": "Drive"}]}, "lower": {"brave": [{"property": "Cook"}]}}`: by test what it is rolled against, and by the `id` of a roll what goes down where it filled a group, one for each point |
+| `roll` | `{"lower": [{"entry": "Love"}]}`, only where its outcome filled a group |
+| `which` | `{"which": "..."}`: one of the `options` in its state |
+
+`cases` takes no answer. After the first die of an `improve` or `tests` step, only `lower` for the last roll can still be answered, and for the last `roll` its `lower`.
 
 ### What it looks like
 
@@ -260,6 +311,11 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
 - `steps` is as for a creation draft. Also: `checks` (of `marks`: what can be ticked, with the label of its `group`, and whether it was ticked before, `marked`), `order`, `improved`, `full` (what a full group asks for, answered or
   not), `lowered` (what went down), `notes`, and `unavailable` (options whose `needs` aren't met, with the reason).
 - An `improved` row without `die` waits for its roll; with `gone: true` its check isn't there any more.
+- Of `tests`: `choose` (what the player chooses: `test`, `label`, `count`, `options`, `chosen`) and `tests`, one row for each roll: its `id`, the `test`, what it is against (`property` or `entry`, `side`, `label`), `about` (the test's label) and the
+  `value` with its modifier. Once rolled also `die`, `result`, `said` (the labels of what followed), `versus` (`label`, `value`, `die`, `result`), `contest` (the result against the opponent) and `improved` (`die`, `before`, `after`). `skipped` is a value that has its check already.
+  A roll that depends on dice of the step is listed only when it is made.
+- Of `which`: `options` (`which`, `label`). Of `marks` with a `count`: `count`. `idle` is true for a step that has nothing to ask now.
+- `rerolls` is how many the document gives in all; `rerolls_left` of the run says how many are left.
 - `changes` is what is different from the start, for people: `value` (with `object` when it is a linked one's), `check` (`name`, `side`, `on`), `added` and
   `removed` (a list's `entry`), `released` (an `object`). The period's own property isn't listed.
 
@@ -278,6 +334,7 @@ Every change needs the `expected_revision` the client has read, so two windows c
 
 - **Leave everything to the server**: which page is open, what is locked, dice, limits, calculated values and problems come from the run.
 - **Send one change at a time**, each with the revision of the last answer. After a 409 it reads the run again.
+- **Offer a reroll** on the rolls of the last step that was rolled, while `rerolls_left` is more than 0, and say that the second result stands.
 - **Say beside a roll button that what is rolled stands**, and before closing a page that only a Game Master can open it again.
 - **Offer to take over the new values** when a run is `outdated`.
 - **Offer to finish again** when a run is `finishing`.
@@ -301,6 +358,7 @@ address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses t
 - The runs are part of ShreckWorld's database and so of the `shreckworlds` [backup category](../Deployment/BACKUPS.md).
 - Deploy Shrecknet first (the batch needs `changes`), then ShreckWorld, then ShreckOS. With an older Shrecknet, runs work without calculated
   values and can't be finished: it refuses the batch (422), and the run stays open.
+- A document that uses something newer than the ShreckWorld it is stored in is refused when it is saved. Deploy ShreckWorld and ShreckOS first, then change the document. A run keeps the document it began with.
 - The document is world data, not part of a release. A bundle with a `procedure` has format version 5, which an older ShreckWorld refuses.
 - Rollback: an older ShreckWorld ignores the column and the table. Open runs are kept for a later update; finished ones have written ordinary values.
 
@@ -312,4 +370,4 @@ Ledger, then take over the new values.
 - Several characters in one run, or steps for somebody else than the object's owner and the Game Master.
 - New objects, such as a child who is born.
 - More than one procedure for an entity type.
-- Rolls against a value with a critical and a fumble. A `roll` with `outcomes` covers a plain test.
+- A roll whose chosen value is gone after its dice fell (renamed or removed in the Ledger while the run was open): the step stays open, and a Game Master opens the page again.

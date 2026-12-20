@@ -198,7 +198,7 @@ of them isn't met.
 **`choice`**: each option has `key`, `label`, `text` and its changes. With `dice`, each option says in `on: [low, high]` which results mean
 it; every result must belong to exactly one option. `dice_methods` limits the dice to some methods; with the others the player
 chooses. An option with `game_master: true` is for Game Masters only. Once chosen it wins over the dice. An option with `needs` (`when`, `message`) can be
-chosen only while that is true.
+chosen only while that is true. One with `agree: true` is listed in `agreed` when it is chosen, and nobody has to wait for the answer.
 
 **`form`**: a field has `key`, `label`, `type` (`text`, the default, `integer` or `boolean`) and one target: a `property`, a `var`
 (a number or true/false for later steps), or the `object`'s `name` or `text`. Optional: `required`, `default`, `min` and `max` (integers), `hint`,
@@ -225,7 +225,8 @@ properties that have at least that value now can be picked. `entries` allows the
 `limit`.
 
 **`table`**: `dice` and `rows`. A row has `on: [low, high]` and `results`: the first time it comes up it gives the first result, the second
-time the second one. After the last result it gives that again, or with `repeat: false` the dice are rolled anew. A result has a `label`,
+time the second one. After the last result it gives that again, or with `repeat: false` the dice are rolled anew. They are also rolled anew for a row with `first: true` that isn't the first one the
+table gives, and for one whose `when` isn't true. A result has a `label`,
 its changes, and optionally `dice` (kept as `vars`), another `table` (at most 3 deep) and `again` (roll so many times more).
 
 **`roll`**: named `dice`, kept as `vars`, then the first of the `outcomes` whose `when` is true. An outcome without `when` always fits.
@@ -243,7 +244,7 @@ Options, table results, outcomes and `apply` steps change the new object. They a
 | `add` | Adds to properties, an empty one counting as 0. With `cap`, never above it, and never lowering a value that was above it already. |
 | `clear` | Leaves properties without a value: `["Nickname"]`. |
 | `entries` | Adds entries to list properties: `{"list": "Log", "values": {"year": 1, "event": "Built"}}`. |
-| `change` | Changes the entries of a list that fit, or removes them: `{"list": "Log", "where": {"event": "Built"}, "values": {"year": 2}}`, or `"remove": true` in place of `values`. |
+| `change` | Changes the entries of a list that fit, or removes them: `{"list": "Log", "where": {"event": "Built"}, "values": {"year": 2}}`, or `"remove": true` in place of `values`. `add` changes numbers of the entry, not below `floor`: `{"list": "Log", "add": {"year": 1}}`. `where` is that of [a procedure](PROCEDURES.md#expressions). |
 | `objects` | Adds objects that are created and linked with this one. |
 
 An object has `key`, `entity`, `name`, `relationship`, `direction` (`outgoing`, the default, or `incoming`), `text` and `values`. `{name}` in its name
@@ -262,7 +263,7 @@ Expressions use the operators of the shared package `shreckrules`, as in
 | `{"given": "spare"}` | Whether that `var` has a value. |
 | `{"is": ["Model", "T-1", "T-2"]}` | Whether the property holds one of these texts, ignoring case. |
 | `{"rounds": "training"}` | How many rounds are filled in. |
-| `{"entries": "Log", "field": "year", "where": {"event": "Built"}}` | The sum of a number field over the entries that fit; `where` is optional. |
+| `{"entries": "Log", "field": "year", "where": {"event": "Built"}}` | The sum of a number field over the entries that fit; `where` is optional, and that of [a procedure](PROCEDURES.md#expressions). |
 
 `{"default": [expression, fallback]}` uses the fallback when the first has no value yet. Without it, a step that reads a
 missing value is `waiting`. Steps, options and vars that the document doesn't have are refused when it is saved.

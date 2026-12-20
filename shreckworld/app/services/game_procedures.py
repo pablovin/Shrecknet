@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 MAX_RUNS_SHOWN = 50
 WHAT = "The run"
 _OTHER_WAY = {"outgoing": "incoming", "incoming": "outgoing"}
-_PASSED = {"apply", "cases"}  # steps that ask for nothing
+_PASSED = {"apply", "cases"}  # steps that ask for nothing; others say so with `idle`
 
 
 # --- The object ----------------------------------------------------------------------------
@@ -186,8 +186,7 @@ def _pass(document: ProcedureDocument, state: Mapping[str, Any], closed: list[st
     for key, steps in _pages(document, state):
         if key in closed and _is_done(steps):
             continue
-        if not _is_done(steps) or any(step["kind"] not in _PASSED and not (
-                step["kind"] == "improve" and not step["rollable"]) for step in steps):
+        if not _is_done(steps) or any(step["kind"] not in _PASSED and not step.get("idle") for step in steps):
             break
         closed.append(key)
     return closed
@@ -232,7 +231,16 @@ def read(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, princi
             "past": row.past or [], "closed": row.closed or [], "page": page,
             "locked": locked_steps(state, row.rolls or {}, page), "reopened": row.reopened,
             "game_master": is_game_master(principal), "outdated": outdated, "draft": state, "calculated": calculated,
-            "calculation_problem": problem}
+            "rerolls_left": rerolls_left(row, state), "calculation_problem": problem}
+
+
+def rerolls_left(row: GameProcedure, state: Mapping[str, Any]) -> int:
+    return max(0, state["rerolls"] - _repeated(row)) if row.status == "open" else 0
+
+
+def _repeated(row: GameProcedure) -> int:
+    """How many rolls were repeated. One of a page that was opened again is given back with its dice."""
+    return sum(len(roll.get("repeated") or []) for roll in (row.rolls or {}).values())
 
 
 def _calculated(obj: KnowledgeGraphObject, blueprint: Blueprint) -> list[dict[str, Any]]:
@@ -315,7 +323,7 @@ def change(session: Session, row: GameProcedure, payload: RunPatch, principal: S
             raise HTTPException(403, str(exc)) from exc
         except StepError as exc:
             raise HTTPException(422, str(exc)) from exc
-        if key in locked and not _answers_the_die(state, key, answers.get(key) or {}, stored):
+        if key in locked and not (key == locked[-1] and _answers_the_die(state, key, answers.get(key) or {}, stored)):
             raise HTTPException(409, "The dice have fallen: what was decided before them stands")
         answers[key] = stored
         if stored is None:
@@ -325,13 +333,18 @@ def change(session: Session, row: GameProcedure, payload: RunPatch, principal: S
 
 def _answers_the_die(state: Mapping[str, Any], key: str, before: Mapping[str, Any],
                      after: Mapping[str, Any] | None) -> bool:
-    """Whether only the answer to the last die of an `improve` step changes: what goes down for what it raised."""
+    """Whether only the answer to the last die of a step changes: what goes down for what it raised."""
     view = next(step for step in state["steps"] if step["key"] == key)
-    if view["kind"] != "improve" or after is None or after.get("order") != before.get("order"):
+    if after is None or view["kind"] not in ("improve", "tests", "roll"):
         return False
-    last = max((at for at, item in enumerate(view.get("improved") or []) if "die" in item), default=-1)
+    if any((after.get(part) or None) != (before.get(part) or None) for part in ("order", "picks")):
+        return False
+    if view["kind"] == "roll":
+        return True
+    thrown = ([str(at) for at, item in enumerate(view.get("improved") or []) if "die" in item] if view["kind"] == "improve"
+              else [item["id"] for item in view.get("tests") or [] if "die" in item])
     old, new = before.get("lower") or {}, after.get("lower") or {}
-    return all(at == str(last) for at in {*old, *new} if old.get(at) != new.get(at))
+    return all(at == thrown[-1] for at in {*old, *new} if old.get(at) != new.get(at)) if thrown else old == new
 
 
 def roll(session: Session, row: GameProcedure, payload: RunRoll, principal: ShrecknetPrincipal,
@@ -350,20 +363,47 @@ def roll(session: Session, row: GameProcedure, payload: RunRoll, principal: Shre
         if step["status"] != "done":
             raise HTTPException(422, "Finish what comes before these dice first: "
                                      + placed(document, {"step": step["key"], **step["problems"][0]}))
-    old = rolls.get(payload.step)
+    old, past = rolls.get(payload.step), list(row.past or [])
+    thrown = {"by": principal.user_id, "at": now().isoformat()}
+    if payload.repeat is not None:
+        return _repeat(session, row, payload, document, state, thrown, roll_die)
     if old and not view["needs_roll"]:
         raise HTTPException(409, "These dice were rolled already: what is rolled stands")
     try:
         dice = engine.roll_step(document, row.start, row.period, answers, _dice(row), payload.step, roll_die)
     except StepError as exc:
         raise HTTPException(422, str(exc)) from exc
-    past = list(row.past or [])
     if old and dice[:len(old["dice"])] != old["dice"]:
         past.append({"step": payload.step, **old, "why": "changed"})
-    rolls[payload.step] = {"dice": dice, "by": principal.user_id, "at": now().isoformat()}
+    rolls[payload.step] = {"dice": dice, **thrown, **({"repeated": old["repeated"]} if old and old.get("repeated") else {})}
     if view["kind"] == "improve":  # the order stands from the first die on
         answers[payload.step] = {**answers.get(payload.step, {}), "order": view["order"]}
     return _save(session, row, rolls=rolls, past=past, answers=answers)
+
+
+def _repeat(session: Session, row: GameProcedure, payload: RunRoll, document: ProcedureDocument, state: Mapping[str, Any],
+            thrown: dict[str, Any], roll_die: Callable[[int], int]) -> GameProcedure:
+    """Throw one roll of a `tests` step again, where the document allows it. The second result stands."""
+    rolls, answers = dict(row.rolls or {}), dict(row.answers or {})
+    old = rolls.get(payload.step)
+    locked = locked_steps(state, rolls, current_page(document, state, row.closed or []))
+    if old is None:
+        raise HTTPException(422, "There is no such roll to repeat")
+    if payload.step != locked[-1]:
+        raise HTTPException(409, "More dice have fallen since: only the last roll can be repeated")
+    if not rerolls_left(row, state):
+        raise HTTPException(409, "There is no reroll left")
+    if any(item["test"] == payload.repeat for item in old.get("repeated") or []):
+        raise HTTPException(409, "This roll was repeated already: the second one stands")
+    try:
+        dice, was, answers[payload.step] = engine.repeat_test(
+            document, row.start, row.period, answers, _dice(row), payload.step, payload.repeat, roll_die)
+    except StepError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    rolls[payload.step] = {"dice": dice, **thrown,
+                           "repeated": [*(old.get("repeated") or []), {"test": payload.repeat, "was": was}]}
+    return _save(session, row, rolls=rolls, answers=answers,
+                 past=[*(row.past or []), {"step": payload.step, **old, "why": "repeated"}])
 
 
 def close(session: Session, row: GameProcedure, payload: RunPage) -> GameProcedure:
@@ -393,13 +433,18 @@ def reopen(session: Session, row: GameProcedure, payload: RunPage, principal: Sh
     after = set(keys[keys.index(payload.page):])
     kinds = {step.key: step.kind for page, step in document.steps() if page.key in after}
     gone = {key: rolled for key, rolled in (row.rolls or {}).items() if key in kinds}
+    def kept(key: str, answer: dict[str, Any]) -> dict[str, Any] | None:
+        """An order and what went down belong to the dice; every other answer stays and can be changed."""
+        if key not in gone or kinds[key] not in ("improve", "roll", "tests"):
+            return answer
+        return {"picks": answer["picks"]} if answer.get("picks") else None
+
+    answers = {key: kept(key, answer) for key, answer in (row.answers or {}).items()}
     return _save(
         session, row, closed=[key for key in row.closed or [] if key not in after],
         past=[*(row.past or []), *({"step": key, **rolled, "why": "reopened"} for key, rolled in gone.items())],
         rolls={key: rolled for key, rolled in (row.rolls or {}).items() if key not in gone},
-        # An order and what went down belong to the dice; every other answer stays and can be changed.
-        answers={key: answer for key, answer in (row.answers or {}).items()
-                 if not (key in gone and kinds[key] == "improve")},
+        answers={key: answer for key, answer in answers.items() if answer is not None},
         reopened=row.reopened + 1)
 
 
@@ -490,6 +535,8 @@ def record_text(row: GameProcedure, state: Mapping[str, Any], waived: list[str])
     parts = [f"{state['label']}."]
     if row.reopened:
         parts.append(f"A Game Master opened a step again {times(row.reopened)}.")
+    if _repeated(row):
+        parts.append(f"A free reroll was used {times(_repeated(row))}.")
     if state["agreed"]:
         parts.append(agreed_text(state["agreed"]))
     if waived:

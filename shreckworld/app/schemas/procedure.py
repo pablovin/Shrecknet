@@ -1,9 +1,9 @@
 """Procedure document (`shreck-procedure/1`): guided steps that take a stored object through something.
 
 A procedure is data on a blueprint entity type (`procedure`), such as a character's winter or a manor's
-year. Its steps are the shared ones of `app.schemas.steps`; new are the two about checks (`improve`,
-`marks`), the groups of values they and others use, and the linked objects that may change too. It
-knows no game. `app.services.procedure_engine` works a document out for one run; this module only
+year. Its steps are the shared ones of `app.schemas.steps`; new are rolls against a value (`tests`), the two
+about checks (`improve`, `marks`), one chosen thing (`which`), the groups of values they and others use, and
+the linked objects that may change too. It knows no game. `app.services.procedure_engine` works a document out for one run; this module only
 checks its shape. Names that the blueprint does not have are reported by the run.
 Canonical design: `Documentation/Architecture/PROCEDURES.md`.
 """
@@ -12,12 +12,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from app.schemas.creation import Record
 from app.schemas.steps import (
-    MAX_TABLE_DEPTH, ApplyStep, BaseStep, CasesStep, ChoiceStep, DiceText, Expression, FormStep, Help, Key, Label, Name,
-    Need, NumbersStep, PickStep, RollStep, RoundsStep, Strict, TableStep, Where, check_references, depth, unique,
+    MAX_TABLE_DEPTH, ApplyStep, BaseStep, CasesStep, ChoiceStep, DiceText, EntryChange, Expression, FormStep, Help, Key,
+    Label, LinkedChange, Name, Need, NumbersStep, Outcome, PickStep, RollStep, RoundsStep, Strict, TableStep, TestResult,
+    Where, check_references, depth, references, unique,
 )
 from shreckrules.dice import parse_dice
 
@@ -67,6 +68,8 @@ class Group(Strict):
     max: Expression | None = None
     # A value counts as this much at most towards `max`.
     counts_to: int | None = Field(default=None, ge=1)
+    # What a fumbled test against one of its values does: a check for the other side, or the value loses a point.
+    fumble: Literal["other_side", "lower"] | None = None
 
     @model_validator(mode="after")
     def _something(self):
@@ -75,7 +78,19 @@ class Group(Strict):
         unique("property", [name.casefold() for name in self.properties])
         if self.max is not None and self.two_sided:
             raise ValueError("a two-sided group can't have a 'max'")
+        if self.fumble == "other_side" and not self.two_sided:
+            raise ValueError("only a two-sided group has an 'other_side'")
         return self
+
+
+def _one_die(text: str) -> str:
+    dice = parse_dice(text)
+    if dice.count != 1 or dice.bonus:
+        raise ValueError("'dice' must be one die, such as \"1D20\"")
+    return text
+
+
+OneDie = Annotated[DiceText, AfterValidator(_one_die)]
 
 
 class ImproveStep(BaseStep):
@@ -83,25 +98,103 @@ class ImproveStep(BaseStep):
     the die's highest number always does. Then the checks are gone."""
     kind: Literal["improve"]
     groups: list[Key] = Field(min_length=1, max_length=20)
-    dice: DiceText = "1D20"
-
-    @model_validator(mode="after")
-    def _one_die(self):
-        dice = parse_dice(self.dice)
-        if dice.count != 1 or dice.bonus:
-            raise ValueError("'dice' must be one die, such as \"1D20\"")
-        return self
+    dice: OneDie = "1D20"
 
 
 class MarksStep(BaseStep):
-    """The player ticks checks by hand."""
+    """The player ticks checks by hand: as many as they like, or exactly `count`."""
     kind: Literal["marks"]
     groups: list[Key] = Field(min_length=1, max_length=20)
+    count: Expression | None = None
+
+
+class Versus(Strict):
+    """Who a test is against: a value, with `dice` added to it. The opponent rolls against it too, unless
+    it is `fixed`: then it is what a success has to pass."""
+    label: Label = "The opponent"
+    value: Expression = 0
+    dice: DiceText | None = None
+    fixed: bool = False
+    # Keeps the opponent's value.
+    var: Key | None = None
+
+
+class TestOutcome(Outcome):
+    """What these results bring, with dice of its own (kept as `vars`)."""
+    on: list[TestResult] = Field(min_length=1, max_length=9)
+    dice: dict[Key, DiceText] = Field(default_factory=dict, max_length=10)
+
+
+class Test(Strict):
+    """A roll against one value: equal is a critical, less a success, more a failure, the die's highest number a fumble.
+
+    The value is a side of a property, or `count` values of some groups that the player chooses (nobody is
+    asked where there is no choice). `when` may look at the results of the tests before it."""
+    key: Key
+    label: Label | None = None
+    when: Expression | None = None
+    property: Name | None = None
+    side: int = Field(default=1, ge=1, le=2)
+    groups: list[Key] | None = Field(default=None, min_length=1, max_length=20)
+    count: Expression = 1
+    modifier: Expression = 0
+    versus: Versus | None = None
+    # A success gives a check, and a fumble does what the value's group says; only the former; or neither.
+    usual: Literal["all", "check", "none"] = "all"
+    # A critical also gives an experience roll at once.
+    improve: bool = False
+    # Each one that fits, in this order.
+    outcomes: list[TestOutcome] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.property is None) == (self.groups is None):
+            raise ValueError("give either 'property' or 'groups'")
+        if self.groups and self.side == 2:
+            raise ValueError("'side' is for a property")
+        return self
+
+
+class TestsStep(BaseStep):
+    """Rolls against values of the object, all at once."""
+    kind: Literal["tests"]
+    dice: OneDie = "1D20"
+    tests: list[Test] = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def _choices_come_first(self):
+        unique("test", [test.key for test in self.tests])
+        own = {test.key for test in self.tests}
+        for test in self.tests:
+            asked = [test.when, test.count] if test.groups else []
+            if any(key == "result" and value[0] in own for key, value in references(asked)):
+                raise ValueError(f"what {test.key} rolls against is chosen before the dice, so it can't depend on them")
+        return self
+
+
+class WhichStep(BaseStep):
+    """One linked object, or one entry of a list, that the player names: only that one changes."""
+    kind: Literal["which"]
+    linked: LinkedChange | None = None
+    entry: EntryChange | None = None
+    # The field that names an entry.
+    name: Key | None = None
+    optional: bool = False
+    # Keeps the name of what was chosen, for texts.
+    var: Key | None = None
+
+    @model_validator(mode="after")
+    def _one_thing(self):
+        if (self.linked is None) == (self.entry is None):
+            raise ValueError("give either 'linked' or 'entry'")
+        if (self.entry is None) != (self.name is None):
+            raise ValueError("'name' is the field that names an entry")
+        return self
 
 
 ProcedureStep = Annotated[Union[
     ChoiceStep, FormStep, NumbersStep, PickStep, RoundsStep, TableStep, RollStep, CasesStep, ApplyStep, ImproveStep,
-    MarksStep], Field(discriminator="kind")]
+    MarksStep, TestsStep, WhichStep], Field(discriminator="kind")]
 
 
 class ProcedurePage(Strict):
@@ -122,6 +215,8 @@ class ProcedureDocument(Strict):
     groups: list[Group] = Field(default_factory=list, max_length=50)
     # What must be true of the object for a run to start.
     needs: list[Need] = Field(default_factory=list, max_length=10)
+    # How many rolls of `tests` steps may be repeated in this run. The second one stands.
+    rerolls: Expression | None = None
     pages: list[ProcedurePage] = Field(min_length=1, max_length=30)
     record: Record | None = None
 
@@ -149,16 +244,24 @@ class ProcedureDocument(Strict):
                 raise ValueError(f"the step {step.key} has tables more than {MAX_TABLE_DEPTH} deep")
             if isinstance(step, FormStep) and any(field.object for field in step.fields):
                 raise ValueError(f"the step {step.key} fills the object's name or text, which a procedure leaves alone")
-            if isinstance(step, (ImproveStep, MarksStep)):
-                if self.marks is None:
-                    raise ValueError(f"the step {step.key} is about checks: say in 'marks' where they are kept")
-                _all_known("group", step.groups, groups)
+            tests = step.tests if isinstance(step, TestsStep) else []
+            if self.marks is None and (isinstance(step, (ImproveStep, MarksStep)) or any(
+                    test.usual != "none" for test in tests)):
+                raise ValueError(f"the step {step.key} is about checks: say in 'marks' where they are kept")
+            for item in (step, *tests):
+                if isinstance(item, (ImproveStep, MarksStep, Test)):
+                    _all_known("group", item.groups or [], groups)
+        tests = [test.key for step in steps if isinstance(step, TestsStep) for test in step.tests]
+        unique("test", tests)
         content = self.model_dump(exclude_none=True)
+        each = [item for items in _lists(content["pages"], "each") for item in items]
+        _all_known("group", [item["group"] for item in each if "group" in item], groups)
+        _all_known("test", [item["test"] for item in each if "test" in item], set(tests))
         _all_known("group", _named(content, "count"), groups)
         _all_known("linked key", [*_named(content, "linked"), *_named(content, "objects")], linked)
         if any(_lists(content["pages"], "objects")):
             raise ValueError("a procedure can't create objects yet")
-        check_references(self, steps, variables=["period"])
+        check_references(self, steps, variables=["period"], tests=tests)
         return self
 
 

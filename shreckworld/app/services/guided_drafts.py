@@ -56,4 +56,5 @@ def placed(document: Any, problem: Mapping[str, Any]) -> str:
 
 def agreed_text(agreed: list[Mapping[str, Any]]) -> str:
     return "To be agreed with the Game Master: " + ", ".join(
-        f"{item['label']} {item['value']} (standard {item['standard']})" for item in agreed) + "."
+        f"{item['label']} {item['value']}" + ("" if item["standard"] is None else f" (standard {item['standard']})")
+        for item in agreed) + "."

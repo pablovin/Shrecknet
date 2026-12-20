@@ -33,6 +33,9 @@ class RunPatch(_Versioned):
 
 class RunRoll(_Versioned):
     step: str = Field(min_length=1, max_length=40)
+    repeat: str | None = Field(default=None, min_length=1, max_length=60, description=(
+        "Throw this roll of a `tests` step again, by its `id`. Only while `rerolls_left` is more than 0 and nothing "
+        "was rolled after the step."))
 
 
 class RunPage(_Versioned):
@@ -94,6 +97,8 @@ class RunRead(RunSummary):
     # Steps of that page whose answer stands, because dice fell after it.
     locked: list[str]
     reopened: int
+    # How many rolls of `tests` steps may still be repeated.
+    rerolls_left: int
     game_master: bool
     # The stored objects changed since the run copied them: `refresh` takes their values over.
     outdated: bool

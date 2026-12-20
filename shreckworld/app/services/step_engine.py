@@ -411,6 +411,10 @@ class Evaluation:
         values = [value for value in map(self.get, group.properties) if ex.is_number(value)]
         if group.two_sided:
             values += [group.two_sided - value for value in values]
+        for name, side in getattr(group, "sides", {}).items():
+            value = self.get(name)
+            if ex.is_number(value):
+                values.append(value if side == 1 else group.two_sided - value)
         if group.entries:
             values += [entry.get(group.entries.value) or 0 for entry in self.group_entries(group)]
         return values

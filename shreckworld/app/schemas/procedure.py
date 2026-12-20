@@ -64,6 +64,8 @@ class Group(Strict):
     label: Label
     properties: list[Name] = Field(default_factory=list, max_length=200)
     two_sided: int | None = Field(default=None, ge=1, le=1000)
+    # Of a two-sided group: properties of which only this side belongs to it.
+    sides: dict[Name, Literal[1, 2]] = Field(default_factory=dict, max_length=200)
     entries: GroupEntries | None = None
     max: Expression | None = None
     # A value counts as this much at most towards `max`.
@@ -73,9 +75,11 @@ class Group(Strict):
 
     @model_validator(mode="after")
     def _something(self):
-        if not self.properties and self.entries is None:
-            raise ValueError("give 'properties', 'entries' or both")
-        unique("property", [name.casefold() for name in self.properties])
+        if not self.properties and not self.sides and self.entries is None:
+            raise ValueError("give 'properties', 'sides', 'entries' or some of them")
+        unique("property", [name.casefold() for name in [*self.properties, *self.sides]])
+        if self.sides and not self.two_sided:
+            raise ValueError("'sides' are for a two-sided group")
         if self.max is not None and self.two_sided:
             raise ValueError("a two-sided group can't have a 'max'")
         if self.fumble == "other_side" and not self.two_sided:

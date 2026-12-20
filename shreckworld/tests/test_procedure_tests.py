@@ -434,3 +434,15 @@ def test_how_many_rolls_ended_so_can_be_counted():
     assert (result["values"]["Fame"], result["values"]["Rust"], result["values"]["Oil"]) == (30, 0, 0)
     assert rolled(*rolls, results=[15, 1, 3, 2], answer={"picks": {"any": [prop("Cook"), prop("Drive")]}},
                   more=[count])["values"]["Rust"] == 1
+
+
+def test_a_group_can_hold_only_one_side_of_a_pair():
+    groups = [*USUAL, {"key": "careful", "label": "Careful ways", "two_sided": 20, "properties": ["Weld"], "sides": {"Brave/Careful": 2}}]
+    doc = document(against({"key": "way", "groups": ["careful"], "label": "A careful way"}), groups=groups)
+    asked = evaluate(doc)
+    assert [option["label"] for option in step(asked, "roll")["choose"][0]["options"]] == ["Weld", "The second side of Weld", "Careful"]
+    # The side counts like that of the first group it is in: a fumble checks the other side.
+    result = rolled({"key": "way", "groups": ["careful"]}, results=[20], groups=groups, answer={"picks": {"way": [prop("Brave/Careful", 2)]}})
+    assert rows(result)[0]["label"] == "Careful" and rows(result)[0]["value"] == 7 and result["marks"] == [["Brave/Careful", 1]]
+    counted = evaluate(document({"key": "a", "kind": "apply", "set": {"Fame": {"count": "careful", "from": 7}}}, groups=groups))
+    assert counted["values"]["Fame"] == 3  # Weld 12, its other side 8 and Careful 7

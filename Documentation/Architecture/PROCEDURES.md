@@ -172,7 +172,7 @@ A complete small one, for an invented game:
 | `period` | `value`: the whole number a run is about. `label`: its name, with `{period}` for the number. `property`: where the last finished one is kept. |
 | `marks` | Optional. Where checks are kept: the true/false value `slots` of a property (the second one for the second side of a two-sided property), and the field of a list `entry`. |
 | `linked` | Up to 10 kinds of linked objects that the run copies and may change: `key`, `entity` (types below it included), `relationship`, `direction`. |
-| `groups` | Up to 50 groups of values: `key`, `label`, `properties`, `two_sided`, `entries` (`list`, the fields for its `name` and `value`, `where`), `max`, `counts_to`, and `fumble`: what a fumbled [roll](#rolls-against-a-value) does, `other_side` (a check for the opposite side) or `lower` (the value loses a point). A value in several groups belongs to the first of them. |
+| `groups` | Up to 50 groups of values: `key`, `label`, `properties`, `two_sided`, `sides` (of a two-sided group, properties of which only one side belongs to it: `{"Brave/Careful": 2}`), `entries` (`list`, the fields for its `name` and `value`, `where`), `max`, `counts_to`, and `fumble`: what a fumbled [roll](#rolls-against-a-value) does, `other_side` (a check for the opposite side) or `lower` (the value loses a point). A value in several groups belongs to the first of them. |
 | `rerolls` | Optional. An expression: how many rolls of `tests` steps may be repeated in a run. |
 | `needs` | Up to 10 requirements for starting: `when` and the `message` when it isn't met. |
 | `pages` | 1 to 30 pages with `key`, `title`, `text` and 1 to 40 `steps`. |

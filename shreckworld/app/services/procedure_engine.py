@@ -141,6 +141,7 @@ class _Run(Evaluation):
     def members(self, group: doc.Group) -> list[Member]:
         found = [Member(self.known(name), side, two_sided=group.two_sided) for name in group.properties
                  for side in ((1, 2) if group.two_sided else (1,))]
+        found += [Member(self.known(name), side, two_sided=group.two_sided) for name, side in group.sides.items()]
         if group.entries:
             found += [Member(str(entry.get(group.entries.name)), entries=group.entries)
                       for entry in self.group_entries(group) if entry.get(group.entries.name)]

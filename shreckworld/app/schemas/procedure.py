@@ -23,7 +23,7 @@ from app.schemas.steps import (
 from shreckrules.dice import parse_dice
 
 PROCEDURE_FORMAT = "shreck-procedure/1"
-MAX_PROCEDURE_CHARS = 200_000
+MAX_PROCEDURE_CHARS = 1_000_000
 
 Slot = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
 

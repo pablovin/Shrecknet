@@ -195,7 +195,8 @@ as one JSON document with `blueprints` and `relationships` inline),
   acyclic, and every property, `sheet_layout`, `creation`, `market` and `procedure` passes the same check as a
   manual create. Anything else is HTTP 422 with
   `Invalid blueprint bundle: <reason>`. A newer `format_version`, a file over
-  5 MB and an unsafe or missing archive path are also 422.
+  5 MB, a file in the zip over 8 MiB unpacked (all of them together at most 20 MiB; a blueprint with a long `procedure`,
+  written with indent 2, can need several MiB) and an unsafe or missing archive path are also 422.
 - Matching is by name, ignoring case: entity types by name, properties by name
   within their type, relationships by source, name and target.
 - **Existing definitions are never changed.** Missing entity types, properties,

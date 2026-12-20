@@ -179,7 +179,7 @@ A complete small one, for an invented game:
 | `record` | Optional. Where the object says that the run took place: a `list` property, its text `field`, other `values` of the entry. |
 
 Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole document. Unknown fields are refused. A document has at most
-200,000 characters.
+1,000,000 characters (a whole winter with all its solos has about 380,000).
 
 ### Steps
 
@@ -254,6 +254,7 @@ one (`{"Engine": -1}` gives `5D6`). `release: true` removes the link: the object
 lacks stays missing, and the step's `notes` say so.
 
 `{period}` and `{name}` in a text that is set, or that a `where` asks for, become the period's number and the object's name, and `{who}` the content of the `var` who. A name without a value stays as it is written.
+A var can also keep a text: `"vars": {"place": "Dock of {name}"}` in an option, a result or an `apply` step makes `{place}` in later texts "Dock of" and the object's name.
 
 ### Expressions
 

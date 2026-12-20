@@ -344,6 +344,16 @@ def test_one_linked_object_is_chosen():
     assert none["problems"] == [] and step(none, "lost")["idle"] is True
 
 
+def test_a_var_can_keep_a_text_for_later_texts():
+    doc = document({"key": "where", "kind": "choice", "title": "Where?", "options": [
+                       {"key": "dock", "label": "The dock", "vars": {"place": "Dock of {name}", "far": 2}}]},
+                   {"key": "a", "kind": "apply", "set": {"Motto": "Rusted at {place}"},
+                    "entries": [{"list": "Bonds", "values": {"what": "Love ({place})", "strength": {"var": "far"}}}]})
+    result = evaluate(doc, {"where": {"option": "dock"}})
+    assert result["problems"] == [] and result["values"]["Motto"] == "Rusted at Dock of Bolt"
+    assert result["entries"]["Bonds"][-1] == {"what": "Love (Dock of Bolt)", "strength": 2}
+
+
 def test_one_entry_is_chosen():
     which = {"key": "one", "kind": "which", "name": "what"}
     less = document({**which, "entry": {"list": "Bonds", "add": {"strength": -1}}})

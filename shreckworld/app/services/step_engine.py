@@ -429,7 +429,7 @@ class Evaluation:
 
     def apply(self, changes: doc.Changes) -> None:
         for name, expr in changes.vars.items():
-            self.draft.vars[name] = self.number(expr)
+            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
         cap = None if changes.cap is None else self.number(changes.cap)

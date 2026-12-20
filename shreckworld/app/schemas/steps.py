@@ -218,7 +218,8 @@ class LinkedChange(Strict):
 class Changes(Strict):
     """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
     `objects`."""
-    vars: dict[Key, Expression] = Field(default_factory=dict, max_length=20)
+    # A number worked out, or a text for `{var}` in later texts.
+    vars: dict[Key, Value] = Field(default_factory=dict, max_length=20)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=200)
     add: dict[Name, Expression] = Field(default_factory=dict, max_length=200)
     cap: Expression | None = None

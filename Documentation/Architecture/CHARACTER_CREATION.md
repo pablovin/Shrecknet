@@ -239,7 +239,7 @@ Options, table results, outcomes and `apply` steps change the new object. They a
 
 | Field | Does |
 | --- | --- |
-| `vars` | Keeps numbers for later steps. They are not stored in the object. |
+| `vars` | Keeps numbers (an expression) or texts (as they are written) for later steps. They are not stored in the object. |
 | `set` | Sets properties (`current_value`) to a number, true/false, a text or an expression. |
 | `add` | Adds to properties, an empty one counting as 0. With `cap`, never above it, and never lowering a value that was above it already. |
 | `clear` | Leaves properties without a value: `["Nickname"]`. |

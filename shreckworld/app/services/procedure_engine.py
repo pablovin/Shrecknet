@@ -170,7 +170,7 @@ class _Run(Evaluation):
     def mark(self, member: Member, on: bool) -> None:
         if not member.entries:
             self.draft.marks[(member.name, member.side)] = on
-        elif self.document.marks.entry:
+        elif self.document.marks.entry and on != self.marked(member):  # an entry that never had a check stays as it is
             self.entry(member)[self.document.marks.entry] = on
 
     def has(self, member: Member) -> bool:

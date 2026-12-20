@@ -389,6 +389,7 @@ def test_every_check_gets_a_die_and_then_it_is_gone():
     assert {name: result["values"][name] for name in ("Weld", "Drive", "Cook", "Brave/Careful")} == {
         "Weld": 12, "Drive": 9, "Cook": 21, "Brave/Careful": 12}
     assert result["entries"]["Bonds"][0] == {"what": "Love", "strength": 10, "kind": "heart", "checked": False}
+    assert result["entries"]["Bonds"][1] == BONDS[1]  # it never had a check, so nothing is written about one
     assert result["marks"] == [] and result["problems"] == []
 
 

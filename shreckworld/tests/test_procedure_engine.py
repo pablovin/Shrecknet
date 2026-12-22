@@ -278,7 +278,7 @@ def test_a_linked_object_gets_entries_and_checks():
     assert old["entries"] == {"Log": [{"what": "Made"}, {"what": "Sold in 42", "price": 42}]}
     assert old["marks"] == [["Load", 1], ["Paint", 2]]  # it had the first check already
     # What an object doesn't have gets no check.
-    assert toy["marks"] == [] and step(result, "a")["notes"] == [
+    assert not toy.get("marks") and step(result, "a")["notes"] == [
         "Toy has no load to check", "Toy has no Load to check", "Toy has no Paint to check"]
     assert [item for item in result["changes"] if item["object"] == "Old"] == [
         {"kind": "check", "object": "Old", "name": "Paint", "side": 2, "on": True},

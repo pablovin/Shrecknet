@@ -193,7 +193,7 @@ Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole docume
 | `improve` | puts the checks in order and rolls for them | `groups`, `dice` (one die, default `1D20`) |
 | `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`), `shares` |
 | `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var` |
-| `each` | works out its own steps once for every linked object that fits, one object after the other | `objects`, `where`, `steps` (up to 20, no `each` among them) |
+| `each` | works out its own steps once for every linked object that fits, one object after the other | `objects`, `where`, `order`, `place`, `steps` (up to 20, no `each` among them) |
 
 **`improve`** throws one die for every check in its groups. A die above the value raises it by 1, and so does the die's highest number, whatever the
 value is. With a D20, 20 therefore rises only on a 20, and so does 21. Afterwards the checks of these groups are gone. The order matters
@@ -251,6 +251,8 @@ Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field f
 ```
 
 - The objects are those that fit when the run gets to the step. One that is released on the way skips the rest of its steps, and one that is created on the way isn't among them.
+- `"order": "Load"` takes the smallest number first and those without one last; otherwise they come as they are linked. `"place": "row"` gives the
+  steps the object's number in that order, from 1, as a var: `{"eq": [{"var": "row"}, {"var": "hit"}]}` finds the one that a roll before the step named.
 - `{"this": "Load"}` is a value of the object, `{"this_is": ["Paint", "Red", "Blue"]}` says whether it holds one of these texts, `{this}` in a text is its name, and a `linked` change with
   `"objects": "this"` changes it alone. Outside an `each` step these are refused.
 - What the steps keep (`vars`, `chosen`, `rounds`, `result`) counts for that object only. To count over all of them, use a `linked` operand after the step.

@@ -224,6 +224,10 @@ class EachStep(Strict):
     when: Expression | None = None
     objects: Key
     where: Where = Field(default_factory=dict)
+    # A number property: the smallest first, those without it last. Otherwise as they are linked.
+    order: Name | None = None
+    # A var with the number of the object in that order, from 1, for the steps in it.
+    place: Key | None = None
     steps: list[InnerStep] = Field(min_length=1, max_length=20)
 
 

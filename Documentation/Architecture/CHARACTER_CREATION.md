@@ -261,7 +261,7 @@ Expressions use the operators of the shared package `shreckrules`, as in
 | `{"var": "spare"}` | A number or true/false kept by a step. |
 | `{"chosen": ["model", "digger", "scout"]}` | True if one of these options was chosen in that step. |
 | `{"given": "spare"}` | Whether that `var` has a value. |
-| `{"is": ["Model", "T-1", "T-2"]}` | Whether the property holds one of these texts, ignoring case. |
+| `{"is": ["Model", "T-1", "T-2"]}` | Whether the property holds one of these texts, ignoring case. `null` stands for a property without a value. |
 | `{"rounds": "training"}` | How many rounds are filled in. |
 | `{"entries": "Log", "field": "year", "where": {"event": "Built"}}` | The sum of a number field over the entries that fit; `where` is optional, and that of [a procedure](PROCEDURES.md#expressions). |
 

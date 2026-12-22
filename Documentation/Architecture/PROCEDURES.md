@@ -193,6 +193,7 @@ Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole docume
 | `improve` | puts the checks in order and rolls for them | `groups`, `dice` (one die, default `1D20`) |
 | `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`), `shares` |
 | `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var` |
+| `each` | works out its own steps once for every linked object that fits, one object after the other | `objects`, `where`, `steps` (up to 20, no `each` among them) |
 
 **`improve`** throws one die for every check in its groups. A die above the value raises it by 1, and so does the die's highest number, whatever the
 value is. With a D20, 20 therefore rises only on a 20, and so does 21. Afterwards the checks of these groups are gone. The order matters
@@ -238,7 +239,23 @@ success, and nothing fails from a value of 20 on. A value of 0 or less always fa
 A value that got its check from this step isn't rolled a second time in it, except with `usual: "none"`. Steps with the same `shares` count as one for this: a scenario
 whose rolls don't fit in one step, or that is rolled in parts, gives every value at most one check. A failed value is rolled again where it comes up again.
 
-Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field for the object's name or text, and new objects (`objects`).
+Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field for the object's name or text, and `objects`: a procedure creates objects with [`new`](#changes).
+
+#### Steps for every linked object
+
+```json
+{"key": "carts", "kind": "each", "title": "Every cart", "objects": "carts", "where": {"Rusty": true}, "steps": [
+  {"key": "road", "kind": "roll", "dice": {"luck": "1D6"}, "outcomes": [
+    {"when": {"eq": [{"var": "luck"}, 1]}, "label": "{this} broke", "linked": [{"objects": "this", "release": true}]},
+    {"when": {"lt": [{"this": "Load"}, 3]}, "label": "Light enough"}, {"label": "Fine"}]}]}
+```
+
+- The objects are those that fit when the run gets to the step. One that is released on the way skips the rest of its steps, and one that is created on the way isn't among them.
+- `{"this": "Load"}` is a value of the object, `{"this_is": ["Paint", "Red", "Blue"]}` says whether it holds one of these texts, `{this}` in a text is its name, and a `linked` change with
+  `"objects": "this"` changes it alone. Outside an `each` step these are refused.
+- What the steps keep (`vars`, `chosen`, `rounds`, `result`) counts for that object only. To count over all of them, use a `linked` operand after the step.
+- In a run, a step of an `each` has the key `<step>@<object id>` (`road@4f2c...`): answers, rolls, `locked` and problems use it, and its state has
+  `about` with the `id` and `name` of the object and `each`, the key of the `each` step. The `each` step itself has no state.
 
 ### Changes
 
@@ -248,13 +265,18 @@ The [changes of character creation](CHARACTER_CREATION.md#changes) without `obje
 | --- | --- |
 | `each` | After `clear`. Changes one value (`property`, `side`), every value of a `group`, or what a `test` was rolled against: `{"group": "bonds", "add": -1}`, `{"property": "Weld", "check": true}`. `check` ticks or clears its check; `add` never takes a value below 0 or a two-sided one past its sum. What the object doesn't have is left alone. |
 | `linked` | After `change`. Changes the linked objects of one key: `{"objects": "carts", "where": {"Rusty": [null, false]}, ...}` |
+| `new` | Last. Creates objects: `{"linked": "carts", "name": "{who}", "set": {"Load": 4}}`. Entity type and link are those of the linked key |
+
+A new object counts among the linked ones at once, with an id such as `new-1`. It is created and linked in the batch that finishes the run, by the player who finishes it. Without a name its step stays open.
 
 Of a `linked` change, `set` and `add` work as for the object itself, and `add` doesn't go below `floor`. `dice` makes a text such as `6D6` so many dice more or fewer, at least
 one (`{"Engine": -1}` gives `5D6`). `release: true` removes the link: the object is [let go](../API/KNOWLEDGE_GRAPH_API.md#let-go-objects), and later steps don't see it. A value that an object
 lacks stays missing, and the step's `notes` say so.
 
 `{period}` and `{name}` in a text that is set, or that a `where` asks for, become the period's number and the object's name, and `{who}` the content of the `var` who. A name without a value stays as it is written.
+The labels of results, and of a `tests` roll and its outcomes, are filled in the same way.
 A var can also keep a text: `"vars": {"place": "Dock of {name}"}` in an option, a result or an `apply` step makes `{place}` in later texts "Dock of" and the object's name.
+`{"property": "Model"}` as the value of a var or of a `set` takes over the text that the object holds.
 
 ### Expressions
 
@@ -321,7 +343,7 @@ As for [a creation draft](CHARACTER_CREATION.md#answers), and:
 - Of `which`: `options` (`which`, `label`). Of `marks` with a `count`: `count`. `idle` is true for a step that has nothing to ask now.
 - `rerolls` is how many the document gives in all; `rerolls_left` of the run says how many are left.
 - `changes` is what is different from the start, for people: `value` (with `object` when it is a linked one's), `check` (`name`, `side`, `on`), `added` and
-  `removed` (a list's `entry`), `released` (an `object`). The period's own property isn't listed.
+  `removed` (a list's `entry`), `released` (an `object`), `created` (an `object` with its `values`). The period's own property isn't listed.
 
 ### States
 
@@ -372,6 +394,6 @@ Ledger, then take over the new values.
 ## Not part of it
 
 - Several characters in one run, or steps for somebody else than the object's owner and the Game Master.
-- New objects, such as a child who is born.
+- A link between two linked objects, such as a child and its other parent.
 - More than one procedure for an entity type.
 - A roll whose chosen value is gone after its dice fell (renamed or removed in the Ledger while the run was open): the step stays open, and a Game Master opens the page again.

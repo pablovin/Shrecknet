@@ -50,6 +50,12 @@ def _texts(value: Any) -> bool:
     return isinstance(value, list) and len(value) >= 2 and all(map(_text, value))
 
 
+def _holds(value: Any) -> bool:
+    """[property, text, ...], where null stands for a missing value."""
+    return isinstance(value, list) and len(value) >= 2 and _text(value[0]) and all(
+        item is None or _text(item) for item in value[1:])
+
+
 # What an expression may read, and the form of each operand. One key each, except those below.
 _OPERANDS = {
     "property": _text,  # the value the object has at this point
@@ -57,9 +63,11 @@ _OPERANDS = {
     "given": _text,  # whether that `var` has a value
     "rounds": _text,  # how many rounds of a `rounds` step are filled in
     "chosen": _texts,  # [step, option, ...]: one of these options was chosen
-    "is": _texts,  # [property, text, ...]: the property holds one of these texts
+    "is": _holds,  # [property, text, ...]: the property holds one of these texts, or null for nothing
     "result": _texts,  # [test, result, ...]: a roll of this `tests` step's test ended like that
     "rolled": _texts,  # [tests step or test, result, ...]: how many of its rolls ended like that
+    "this": _text,  # a value of the linked object that an `each` step is at
+    "this_is": _holds,  # [property, text, ...]: that value is one of these texts, or null for nothing
 }
 
 # How a roll against a value can end, and how it compares with an opponent's (`tests` of a procedure).
@@ -105,7 +113,7 @@ def _operand(path: str, expr: Any) -> bool:
         return False
     if not _OPERANDS[key](value):
         _fail(path, "'chosen' takes [step, option, ...]" if key == "chosen" else
-              "'is' takes [property, text, ...]" if key == "is" else
+              f"{key!r} takes [property, text, ...]" if key in ("is", "this_is") else
               "'result' takes [test, result, ...]" if key == "result" else
               "'rolled' takes [step or test, result, ...]" if key == "rolled" else f"{key!r} takes a name")
     return True
@@ -202,7 +210,9 @@ class EachChange(Strict):
 
 
 class LinkedChange(Strict):
-    """What happens to linked objects of a procedure. A value that an object lacks stays missing."""
+    """What happens to linked objects of a procedure. A value that an object lacks stays missing.
+
+    `objects` is a linked key, or "this" in an `each` step for the one object it is at."""
     objects: Key
     where: Where = Field(default_factory=dict)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=50)
@@ -215,9 +225,16 @@ class LinkedChange(Strict):
     release: bool = False
 
 
+class NewLinked(Strict):
+    """A new object of a procedure, linked like the others of this linked key. Later steps see it among them."""
+    linked: Key
+    name: Label
+    set: dict[Name, Value] = Field(default_factory=dict, max_length=100)
+
+
 class Changes(Strict):
     """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
-    `objects`."""
+    `objects`, `new`."""
     # A number worked out, or a text for `{var}` in later texts.
     vars: dict[Key, Value] = Field(default_factory=dict, max_length=20)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=200)
@@ -230,6 +247,7 @@ class Changes(Strict):
     change: "list[EntryChange]" = Field(default_factory=list, max_length=20)
     linked: "list[LinkedChange]" = Field(default_factory=list, max_length=20)
     objects: "list[NewObject]" = Field(default_factory=list, max_length=30)
+    new: "list[NewLinked]" = Field(default_factory=list, max_length=10)
 
 
 # --- Steps ---------------------------------------------------------------------------------

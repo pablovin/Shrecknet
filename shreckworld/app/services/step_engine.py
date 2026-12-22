@@ -125,9 +125,14 @@ ANSWERS: dict[str, type[AnswerModel]] = {
     "which": WhichAnswer}
 
 
+def bare_key(key: str) -> str:
+    """The key that the document has for a step. In an `each` step a step is `<key>@<object>`."""
+    return key.partition("@")[0]
+
+
 def find_step(document: Document, key: str) -> Any:
-    step = next((step for _, step in document.steps() if step.key == key), None)
-    if step is None:
+    step = next((step for _, step in document.steps() if step.key == bare_key(key)), None)
+    if step is None or step.kind == "each":
         raise StepError(f"There is no step {key!r}")
     return step
 
@@ -334,7 +339,10 @@ class Evaluation:
         self.draft, self.dice, self.view = self.begin(), Dice(None), View()
         self.agreed: list[dict[str, Any]] = []
         self.steps: list[View] = []
-        for page, step in document.steps():
+        self.work()
+
+    def work(self) -> None:
+        for page, step in self.document.steps():
             self.step(page, step)
 
     def begin(self) -> Draft:
@@ -394,10 +402,23 @@ class Evaluation:
     def number(self, expr: Any) -> Any:
         return evaluate_formula(expr, self.operand)
 
+    def text(self, value: Any) -> str | None:
+        """The text that an operand stands for: one that was typed or kept, or one that the object holds."""
+        if not isinstance(value, Mapping) or len(value) != 1:
+            return None
+        (key, name), = value.items()
+        found = self.draft.vars.get(name) if key == "var" else self.get(name) if key == "property" else None
+        return found if isinstance(found, str) else None
+
     def value(self, value: Any) -> Any:
-        if isinstance(value, Mapping) and set(value) == {"var"} and isinstance(self.draft.vars.get(value["var"]), str):
-            return self.draft.vars[value["var"]]  # a text that was typed
-        return value if isinstance(value, str) else whole(self.number(value))
+        if isinstance(value, str):
+            return value
+        text = self.text(value)
+        return whole(self.number(value)) if text is None else text
+
+    def words(self, text: str) -> str:
+        """A label of the document as people read it. A procedure fills names in."""
+        return text
 
     def where(self, where: Mapping[str, Any]) -> Mapping[str, Any]:
         """What entries or objects are asked for. A procedure fills its texts in."""
@@ -429,7 +450,7 @@ class Evaluation:
 
     def apply(self, changes: doc.Changes) -> None:
         for name, expr in changes.vars.items():
-            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) else self.number(expr)
+            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) or self.text(expr) is not None else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
         cap = None if changes.cap is None else self.number(changes.cap)
@@ -449,6 +470,11 @@ class Evaluation:
         for item in changes.linked:
             self.change_linked(item)
         self.add_objects(changes.objects)
+        for item in changes.new:
+            self.add_linked(item)
+
+    def add_linked(self, item: doc.NewLinked) -> None:
+        raise ex.ExpressionError("'new' is for procedures")
 
     def change_each(self, change: doc.EachChange) -> None:
         raise ex.ExpressionError("'each' is for procedures")
@@ -750,7 +776,7 @@ class Evaluation:
             seen[(id(table), index)] = times + 1
             result = row.results[min(times, len(row.results) - 1)]
             if result.label:
-                self.view["results"].append(result.label)
+                self.view["results"].append(self.words(result.label))
             for key, text in result.dice.items():
                 self.draft.vars[key] = self.throw(text, result.label)
             self.apply(result)
@@ -772,7 +798,7 @@ class Evaluation:
         for outcome in outcomes:
             if outcome.when is None or self.number(outcome.when):
                 if outcome.label:
-                    self.view["results"].append(outcome.label)
+                    self.view["results"].append(self.words(outcome.label))
                 self.apply(outcome)
                 break
 

@@ -105,7 +105,7 @@ IMPROVE = {"key": "learn", "kind": "improve", "groups": ["skills", "bonds", "man
     ([{"key": "f", "kind": "form", "fields": [{"key": "n", "label": "Name", "object": "name"}]}], {},
      "fills the object's name or text"),
     ([{**APPLY, "objects": [{"key": "c", "entity": "Cart", "name": "C", "relationship": "pulls"}]}], {},
-     "a procedure can't create objects yet"),
+     "a procedure creates objects with 'new'"),
     ([{**APPLY, "set": {"P": {"var": "gone"}}}], {}, "no step fills the var 'gone'"),
     ([{**APPLY, "set": {"P": {"given": "gone"}}}], {}, "no step fills the var 'gone'"),
     ([{**APPLY, "set": {"P": {"is": ["Model"]}}}], {}, "'is' takes [property, text, ...]"),

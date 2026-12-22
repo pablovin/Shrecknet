@@ -282,10 +282,17 @@ class _Run(Evaluation):
         except ex.ExpressionError:  # what it waits for says so itself
             return
         where = self.where(step.where)
-        ids = [item["id"] for item in self.draft.linked.get(step.objects, [])
-               if not item["released"] and fits(item["values"], where)]
-        for one in ids:
+        found = [item for item in self.draft.linked.get(step.objects, [])
+                 if not item["released"] and fits(item["values"], where)]
+        if step.order:
+            def rank(item: Mapping[str, Any]) -> tuple[bool, Any]:
+                value = item["values"].get(find_name(item["values"], step.order))
+                return (False, value) if ex.is_number(value) else (True, 0)
+            found.sort(key=rank)
+        for place, one in enumerate([item["id"] for item in found], start=1):
             kept = {name: copy.copy(getattr(self.draft, name)) for name in _OWN}
+            if step.place:
+                self.draft.vars[step.place] = place
             for inner in step.steps:
                 # A step that failed puts back an earlier copy of the draft, so the object is looked up each time.
                 self.this = next(item for item in self.draft.linked[step.objects] if item["id"] == one)

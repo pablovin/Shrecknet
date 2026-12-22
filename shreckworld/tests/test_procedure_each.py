@@ -145,6 +145,20 @@ def test_one_that_is_made_for_each_is_not_among_them():
     assert [item["id"] for item in result["linked"]["carts"]][3:] == ["new-1", "new-2", "new-3"]
 
 
+def test_they_can_be_numbered_in_the_order_of_a_property():
+    line = {"key": "line", "kind": "roll", "dice": {"hit": "1D6"}, "outcomes": [{"label": "Rolled"}]}
+    hit = {"key": "hit", "kind": "apply", "when": {"eq": [{"var": "row"}, {"var": "hit"}]}, "linked": [{"objects": "this", "set": {"Paint": "Hit"}}]}
+    begun, doc = begin(carts=CARTS), document(line, each(hit, order="Load", place="row"))
+    for die, name in ((1, "New"), (2, "Old"), (3, "Bare"), (4, None)):  # no Load is the last one
+        result = evaluate(doc, rolls={"line": [die]}, start=begun)
+        assert result["problems"] == []
+        assert [one for one, (values, _) in carts(result).items() if values["Paint"] == "Hit"] == ([name] if name else [])
+    unordered = evaluate(document(line, each(hit, where={"Paint": "Red"}, place="row")), rolls={"line": [2]}, start=begun)
+    assert carts(unordered)["Bare"][0]["Paint"] == "Hit"
+    with pytest.raises(ValueError, match="no step fills the var 'row'"):
+        document(line, each(hit))
+
+
 @pytest.mark.parametrize(("steps", "message"), [
     ([{"key": "a", "kind": "apply", "set": {"Drive": LOAD}}], "'this' has a meaning only in an 'each' step"),
     ([{"key": "a", "kind": "apply", "linked": [{"objects": "this", "release": True}]}], "'this' has a meaning only"),

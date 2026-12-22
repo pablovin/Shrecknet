@@ -635,6 +635,8 @@ def _vars(document: dict[str, Any]) -> Iterator[str]:
                 yield from node["dice"]
             if isinstance(node.get("var"), str) and len(node) > 1:
                 yield node["var"]
+            if node.get("kind") == "each" and "place" in node:
+                yield node["place"]
             for value in node.values():
                 yield from walk(value)
         elif isinstance(node, list):

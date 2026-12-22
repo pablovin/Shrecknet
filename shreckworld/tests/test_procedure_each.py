@@ -89,6 +89,23 @@ def test_answers_are_given_for_one_object():
     assert [name for name, (_, released) in carts(result).items() if released] == ["New"] and result["problems"] == []
 
 
+def test_later_steps_know_what_was_chosen_filled_in_and_rolled_for_the_same_object():
+    keep = {"key": "keep", "kind": "choice", "options": [{"key": "yes", "label": "Keep"}, {"key": "no", "label": "Sell"}]}
+    sell = {"key": "sell", "kind": "apply", "when": {"chosen": ["keep", "no"]}, "linked": [{"objects": "this", "release": True}]}
+    trips = {"key": "trips", "kind": "rounds", "max": 3, "options": [{"key": "a", "label": "A", "does": {
+        "kind": "pick", "properties": ["Drive"], "add": 1}}]}
+    far = {"key": "far", "kind": "apply", "when": {"gte": [{"rounds": "trips"}, 1]}, "linked": [{"objects": "this", "set": {"Paint": "Worn"}}]}
+    pull = {"key": "pull", "kind": "tests", "tests": [{"key": "strain", "label": "Pull", "value": 10}]}
+    good = {"key": "good", "kind": "apply", "when": {"rolled": ["pull", "success"]}, "linked": [{"objects": "this", "set": {"Load": 9}}]}
+    answers = {f"keep@{one}": {"option": "no" if one == "new" else "yes"} for one in ("old", "new", "bare")}
+    answers["trips@bare"] = {"rounds": [{"option": "a", "answer": {"picks": [{"property": "Drive"}]}}]}
+    result = evaluate(document(each(keep, sell, trips, far, pull, good)), answers, {"pull@old": [5], "pull@bare": [15]}, begin(carts=CARTS))
+    assert result["problems"] == []
+    assert carts(result)["New"][1] is True and carts(result)["Bare"][0]["Paint"] == "Worn"
+    assert carts(result)["Old"] == ({"Load": 9, "Paint": "Red"}, False)
+    assert carts(result)["Bare"][0]["Load"] is None  # another one's success doesn't count
+
+
 BUILD = {"key": "build", "kind": "apply", "new": [{"linked": "carts", "name": "{who}", "set": {"Load": {"var": "period"}, "Paint": "Raw"}}]}
 NAMED = {"key": "who", "kind": "form", "fields": [{"key": "who", "label": "Name", "var": "who", "required": True}]}
 

@@ -16,7 +16,7 @@ from typing import Any
 
 from app.schemas import procedure as doc
 from app.schemas.steps import EachChange, references
-from app.services.step_engine import Draft, Evaluation, NoValue, StepError, find_name, find_step, fits, thrown_by, whole
+from app.services.step_engine import Draft, Evaluation, NoValue, StepError, bare_key, find_name, find_step, fits, thrown_by, whole
 from shreckrules import expressions as ex
 from shreckrules.dice import parse_dice
 
@@ -403,7 +403,7 @@ class _Run(Evaluation):
         for test in step.tests:
             if test.groups:
                 found = members.get(test.key, [])
-            elif waiting and any(key in ("result", "rolled") and value[0] in own | {step.key}
+            elif waiting and any(key in ("result", "rolled") and value[0] in own | {bare_key(step.key)}
                                  for key, value in references(test.when)):
                 continue  # whether it is rolled depends on dice that haven't fallen
             else:
@@ -457,7 +457,7 @@ class _Run(Evaluation):
             results.add(row["contest"])
         cuts.append(self.dice.used)
         self.draft.results.setdefault(test.key, set()).update(results)
-        self.draft.rolled.append((step.key, test.key, frozenset(results)))
+        self.draft.rolled.append((bare_key(step.key), test.key, frozenset(results)))
         self.draft.tested.setdefault(test.key, []).append(member)
         row["said"] = []
         for outcome in test.outcomes:
@@ -601,7 +601,7 @@ class _Run(Evaluation):
 
 
 # What the steps of an `each` keep for one object only.
-_OWN = ("vars", "chosen", "rounds", "results", "tested")
+_OWN = ("vars", "chosen", "rounds", "results", "rolled", "tested")
 
 
 def _without(entries: list[Any], others: list[Any]) -> list[Any]:

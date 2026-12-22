@@ -21,7 +21,7 @@ from app.services import ontology_studio as studio
 # One of every block type.
 LAYOUT = {
     "format": "shreck-sheet-layout/1",
-    "list": "Heroes",
+    "section": "Heroes",
     "theme": {"paper": "#f6e2c3", "heading": "#9B1C1F"},
     "pages": [{"title": "Hero", "columns": [
         {"width": 3, "blocks": [

@@ -579,7 +579,7 @@ class Evaluation:
         if option is not None and option.key in missing:
             self.view.problem(missing[option.key])
         elif option is not None:
-            self.draft.chosen[step.key] = option.key
+            self.draft.chosen[bare_key(step.key)] = option.key
             self.apply(option)
             if option.agree:
                 self.agreed.append({"step": step.key, "field": option.key, "label": step.title or option.label,
@@ -752,7 +752,7 @@ class Evaluation:
             outer.problem(f"{step.round_label}: {most} at most")
         elif len(rounds) < step.min:
             outer.problem(f"{step.round_label}: at least {step.min}, {step.min - len(rounds)} still to go")
-        self.draft.rounds[step.key] = min(len(rounds), most)
+        self.draft.rounds[bare_key(step.key)] = min(len(rounds), most)
 
     def do_table(self, step: doc.TableStep, _answer: Any) -> None:
         self.view["results"] = []

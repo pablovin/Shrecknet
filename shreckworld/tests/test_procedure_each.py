@@ -41,6 +41,7 @@ def test_the_steps_count_for_one_object_after_the_other():
     result = evaluate(doc, rolls=rolls, start=start)
     assert result["problems"] == []
     assert [item["key"] for item in result["steps"]] == ["road@old", "road@new", "repair@new", "road@bare"]
+    assert step(result, "road@old")["results"] == ["Old broke"]
     assert carts(result) == {"Old": ({"Load": 5, "Paint": "Red"}, True), "New": ({"Load": 1, "Paint": "Grey New"}, False),
                              "Bare": ({"Load": None, "Paint": "Red"}, False)}
 
@@ -72,6 +73,7 @@ def test_a_text_of_the_object_can_decide_and_tests_roll_against_its_values():
     result = evaluate(doc, rolls={"pull@old": [15], "pull@bare": [11]}, start=start)
     assert step(result, "pull@old")["tests"][0]["result"] == "critical"
     assert step(result, "pull@bare")["tests"][0]["result"] == "failure"
+    assert [step(result, key)["tests"][0]["label"] for key in ("pull@old", "pull@bare")] == ["Old", "Bare"]
     assert result["problems"] == []
 
 

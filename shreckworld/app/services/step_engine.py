@@ -416,6 +416,10 @@ class Evaluation:
         text = self.text(value)
         return whole(self.number(value)) if text is None else text
 
+    def words(self, text: str) -> str:
+        """A label of the document as people read it. A procedure fills names in."""
+        return text
+
     def where(self, where: Mapping[str, Any]) -> Mapping[str, Any]:
         """What entries or objects are asked for. A procedure fills its texts in."""
         return where
@@ -772,7 +776,7 @@ class Evaluation:
             seen[(id(table), index)] = times + 1
             result = row.results[min(times, len(row.results) - 1)]
             if result.label:
-                self.view["results"].append(result.label)
+                self.view["results"].append(self.words(result.label))
             for key, text in result.dice.items():
                 self.draft.vars[key] = self.throw(text, result.label)
             self.apply(result)
@@ -794,7 +798,7 @@ class Evaluation:
         for outcome in outcomes:
             if outcome.when is None or self.number(outcome.when):
                 if outcome.label:
-                    self.view["results"].append(outcome.label)
+                    self.view["results"].append(self.words(outcome.label))
                 self.apply(outcome)
                 break
 

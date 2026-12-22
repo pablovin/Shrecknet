@@ -132,6 +132,9 @@ class _Run(Evaluation):
         return re.sub(r"\{([a-z][a-z0-9_]*)\}",
                       lambda found: found[0] if known.get(found[1]) is None else str(known[found[1]]), text)
 
+    def words(self, text: str) -> str:
+        return self.filled(text)
+
     def where(self, where: Mapping[str, Any]) -> Mapping[str, Any]:
         def fill(item: Any) -> Any:
             if isinstance(item, Mapping):
@@ -366,7 +369,7 @@ class _Run(Evaluation):
     def against(self, test: doc.Test, picked: list[Mapping[str, Any]]) -> list[Member]:
         """What a test is rolled against. Where there is no choice, nobody is asked."""
         if test.value is not None:
-            return [Member(test.label or "Value", outside=True)]
+            return [Member(self.words(test.label or "Value"), outside=True)]
         if test.groups is None:
             return [self.single(test.property, test.side)]
         least = None if test.least is None else self.number(test.least)
@@ -409,7 +412,7 @@ class _Run(Evaluation):
                 key = f"{test.key}.{number}" if len(found) > 1 else test.key
                 worth = self.worth(member) if test.value is None else self.number(test.value)
                 row = {"id": key, "test": test.key, **member.pick, "label": member.label,
-                       **({} if member.outside else {"about": test.label}),
+                       **({} if member.outside else {"about": test.label and self.words(test.label)}),
                        "value": whole(worth + self.number(test.modifier))}
                 view["tests"].append(row)
                 if member.id in checked and test.usual != "none":
@@ -462,7 +465,7 @@ class _Run(Evaluation):
                 for key, text in outcome.dice.items():
                     self.draft.vars[key] = self.throw(text, outcome.label or row["label"])
                 if outcome.label:
-                    row["said"].append(outcome.label)
+                    row["said"].append(self.words(outcome.label))
                 self.apply(outcome)
         if test.usual != "none":
             self.usual(test, member, ours[0], checked)

@@ -274,6 +274,7 @@ one (`{"Engine": -1}` gives `5D6`). `release: true` removes the link: the object
 lacks stays missing, and the step's `notes` say so.
 
 `{period}` and `{name}` in a text that is set, or that a `where` asks for, become the period's number and the object's name, and `{who}` the content of the `var` who. A name without a value stays as it is written.
+The labels of results, and of a `tests` roll and its outcomes, are filled in the same way.
 A var can also keep a text: `"vars": {"place": "Dock of {name}"}` in an option, a result or an `apply` step makes `{place}` in later texts "Dock of" and the object's name.
 `{"property": "Model"}` as the value of a var or of a `set` takes over the text that the object holds.
 

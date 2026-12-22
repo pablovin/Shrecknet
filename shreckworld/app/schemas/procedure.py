@@ -254,7 +254,7 @@ class ProcedureDocument(Strict):
     needs: list[Need] = Field(default_factory=list, max_length=10)
     # How many rolls of `tests` steps may be repeated in this run. The second one stands.
     rerolls: Expression | None = None
-    pages: list[ProcedurePage] = Field(min_length=1, max_length=30)
+    pages: list[ProcedurePage] = Field(min_length=1, max_length=40)
     record: Record | None = None
 
     def steps(self) -> Iterator[tuple[ProcedurePage, Any]]:

@@ -103,6 +103,22 @@ def test_a_new_object_joins_the_others_for_later_steps():
     assert "Give the new one a name" in messages(unnamed)
 
 
+def test_a_new_object_takes_over_texts_that_the_object_holds():
+    named = {"not": {"is": ["Model", None]}}
+    move = {"key": "move", "kind": "apply", "when": named, "vars": {"who": {"property": "Model"}},
+            "new": [{"linked": "carts", "name": "{who}", "set": {"Paint": {"property": "Model"}}}]}
+    result = evaluate(document(move), start=begin(carts=[], Model="Hauler"))
+    assert result["problems"] == []
+    assert [(item["name"], item["values"]) for item in result["linked"]["carts"]] == [("Hauler", {"Paint": "Hauler"})]
+    assert evaluate(document(move), start=begin(carts=[], Model=None))["steps"] == []
+
+
+def test_an_object_without_a_text_can_be_told_apart():
+    sort = {"key": "sort", "kind": "apply", "when": {"this_is": ["Paint", None, "Blue"]}, "linked": [{"objects": "this", "release": True}]}
+    result = evaluate(document(each(sort)), start=begin(carts=[*CARTS, {"id": "raw", "name": "Raw", "values": {"Load": 1, "Paint": None}}]))
+    assert [name for name, (_, released) in carts(result).items() if released] == ["New", "Raw"]
+
+
 def test_one_that_is_made_for_each_is_not_among_them():
     twin = {"key": "twin", "kind": "apply", "new": [{"linked": "carts", "name": "Twin of {this}"}]}
     result = evaluate(document(each(twin)), start=begin(carts=CARTS))

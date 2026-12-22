@@ -402,10 +402,19 @@ class Evaluation:
     def number(self, expr: Any) -> Any:
         return evaluate_formula(expr, self.operand)
 
+    def text(self, value: Any) -> str | None:
+        """The text that an operand stands for: one that was typed or kept, or one that the object holds."""
+        if not isinstance(value, Mapping) or len(value) != 1:
+            return None
+        (key, name), = value.items()
+        found = self.draft.vars.get(name) if key == "var" else self.get(name) if key == "property" else None
+        return found if isinstance(found, str) else None
+
     def value(self, value: Any) -> Any:
-        if isinstance(value, Mapping) and set(value) == {"var"} and isinstance(self.draft.vars.get(value["var"]), str):
-            return self.draft.vars[value["var"]]  # a text that was typed
-        return value if isinstance(value, str) else whole(self.number(value))
+        if isinstance(value, str):
+            return value
+        text = self.text(value)
+        return whole(self.number(value)) if text is None else text
 
     def where(self, where: Mapping[str, Any]) -> Mapping[str, Any]:
         """What entries or objects are asked for. A procedure fills its texts in."""
@@ -437,7 +446,7 @@ class Evaluation:
 
     def apply(self, changes: doc.Changes) -> None:
         for name, expr in changes.vars.items():
-            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) else self.number(expr)
+            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) or self.text(expr) is not None else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
         cap = None if changes.cap is None else self.number(changes.cap)

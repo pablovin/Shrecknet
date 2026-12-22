@@ -50,6 +50,12 @@ def _texts(value: Any) -> bool:
     return isinstance(value, list) and len(value) >= 2 and all(map(_text, value))
 
 
+def _holds(value: Any) -> bool:
+    """[property, text, ...], where null stands for a missing value."""
+    return isinstance(value, list) and len(value) >= 2 and _text(value[0]) and all(
+        item is None or _text(item) for item in value[1:])
+
+
 # What an expression may read, and the form of each operand. One key each, except those below.
 _OPERANDS = {
     "property": _text,  # the value the object has at this point
@@ -57,11 +63,11 @@ _OPERANDS = {
     "given": _text,  # whether that `var` has a value
     "rounds": _text,  # how many rounds of a `rounds` step are filled in
     "chosen": _texts,  # [step, option, ...]: one of these options was chosen
-    "is": _texts,  # [property, text, ...]: the property holds one of these texts
+    "is": _holds,  # [property, text, ...]: the property holds one of these texts, or null for nothing
     "result": _texts,  # [test, result, ...]: a roll of this `tests` step's test ended like that
     "rolled": _texts,  # [tests step or test, result, ...]: how many of its rolls ended like that
     "this": _text,  # a value of the linked object that an `each` step is at
-    "this_is": _texts,  # [property, text, ...]: that value is one of these texts
+    "this_is": _holds,  # [property, text, ...]: that value is one of these texts, or null for nothing
 }
 
 # How a roll against a value can end, and how it compares with an opponent's (`tests` of a procedure).

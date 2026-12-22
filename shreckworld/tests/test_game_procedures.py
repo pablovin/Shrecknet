@@ -251,10 +251,12 @@ class FakeGraph:
 PROPERTIES = (("Built", "Robot", "integer"), ("Age", "Robot", "integer"), ("Last Service", "Robot", "integer"),
               ("Oil", "Robot", "integer"), ("Rust", "Robot", "integer"), ("Weld", "Robot", "integer"),
               ("Drive", "Robot", "integer"), ("Brave/Careful", "Robot", "integer"), ("Power", "Robot", "integer"),
-              ("Bonds", "Robot", "json"), ("Log", "Robot", "json"), ("Load", "Cart", "integer"))
-CHECKED = {"Weld": 1, "Drive": 1, "Brave/Careful": 2}
+              ("Bonds", "Robot", "json"), ("Log", "Robot", "json"), ("Load", "Cart", "integer"),
+              ("Trips", "Cart", "json"))
+CHECKED = {"Weld": 1, "Drive": 1, "Brave/Careful": 2, "Load": 1}
 FIELDS = {"Bonds": {"what": {"type": "text"}, "strength": {"type": "integer"}, "checked": {"type": "boolean"}},
-          "Log": {"year": {"type": "integer"}, "what": {"type": "text"}}}
+          "Log": {"year": {"type": "integer"}, "what": {"type": "text"}},
+          "Trips": {"year": {"type": "integer"}, "where": {"type": "text"}}}
 
 
 @pytest.fixture
@@ -898,6 +900,22 @@ def test_only_the_last_roll_can_be_repeated_and_the_second_one_stands(rolls, ids
     run = act(call, close(call, run, "day"), "finish")
     assert graph.sent[0]["changes"][0]["values"][ids["Log"]]["current_value"][-1]["what"] == (
         "Service 42. A free reroll was used once.")
+
+
+def test_entries_and_checks_of_linked_objects_are_written(world, ids):
+    call, graph, dice = world
+    graph.objects["wag"].values[ids["Trips"]] = {"current_value": [{"year": 41, "where": "Home"}]}
+    document = changed(["pages", 2, "steps", 1], {"key": "trips", "kind": "apply", "linked": [
+        {"objects": "carts", "entries": [{"list": "Trips", "values": {"year": {"var": "period"}, "where": "Town"}}],
+         "marks": [{"property": "Load"}]}]})
+    edit(lambda db, revision: studio.update_entity(db, 7, ids["Machine"], {"procedure": document}, revision, "1"))
+    run = answer(call, up_to_trip(call, dice), place={"option": "town"})
+    assert {"kind": "check", "object": "Wag", "name": "Load", "side": 1, "on": True} in run["draft"]["changes"]
+    act(call, close(call, close(call, run, "trip"), "pay"), "finish")
+    request, = graph.sent
+    written = {item["object_id"]: item["values"] for item in request["changes"]}["wag"]
+    assert written[ids["Trips"]] == {"current_value": [{"year": 41, "where": "Home"}, {"year": 42, "where": "Town"}]}
+    assert written[ids["Load"]]["checked"] is True
 
 
 def test_steps_for_every_cart_and_a_new_one(world, ids):

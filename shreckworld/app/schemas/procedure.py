@@ -309,6 +309,9 @@ class ProcedureDocument(Strict):
                    if not isinstance(step, EachStep)]
         if any(_uses_this(node) for node in outside):
             raise ValueError("'this' has a meaning only in an 'each' step")
+        if self.marks is None and any(
+                _lists([one for one in _walk(content["pages"], "linked") if not isinstance(one, str)], "marks")):
+            raise ValueError("a check of a linked object needs 'marks', which says where checks are kept")
         rolled = [*tests, *(step.key for step in steps if isinstance(step, TestsStep))]
         check_references(self, steps, variables=["period"], tests=tests, rolled=rolled)
         return self

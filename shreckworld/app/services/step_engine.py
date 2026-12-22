@@ -511,6 +511,16 @@ class Evaluation:
                     self.view.setdefault("notes", []).append(f"{item['name']} has no {name} to change")
                 else:
                     values[find_name(values, name)] = value
+            for entry in change.entries:
+                lists = item.setdefault("entries", {})
+                lists.setdefault(find_name(lists, entry.list), []).append(
+                    {key: self.value(value) for key, value in entry.values.items()})
+            for mark in change.marks:
+                name = find_name(values, mark.property)
+                if values.get(name) is None:
+                    self.view.setdefault("notes", []).append(f"{item['name']} has no {mark.property} to check")
+                elif [name, mark.side] not in item.setdefault("marks", []):
+                    item["marks"].append([name, mark.side])
 
     def add_objects(self, objects: Iterable[doc.NewObject]) -> None:
         for item in objects:

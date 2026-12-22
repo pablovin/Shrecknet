@@ -209,8 +209,14 @@ class EachChange(Strict):
         return self
 
 
+class LinkedMark(Strict):
+    """A check on a property of a linked object, on one of its sides."""
+    property: Name
+    side: int = Field(default=1, ge=1, le=2)
+
+
 class LinkedChange(Strict):
-    """What happens to linked objects of a procedure. A value that an object lacks stays missing.
+    """What happens to linked objects of a procedure. A value that an object lacks stays missing, and gets no check.
 
     `objects` is a linked key, or "this" in an `each` step for the one object it is at."""
     objects: Key
@@ -221,6 +227,10 @@ class LinkedChange(Strict):
     floor: int | None = None
     # A text such as "6D6" with so many dice more or fewer, never fewer than one.
     dice: dict[Name, int] = Field(default_factory=dict, max_length=10)
+    # Added to their lists.
+    entries: "list[NewEntry]" = Field(default_factory=list, max_length=20)
+    # Checks they get, in the slots that the procedure's `marks` names.
+    marks: "list[LinkedMark]" = Field(default_factory=list, max_length=20)
     # The object loses them: the link goes.
     release: bool = False
 

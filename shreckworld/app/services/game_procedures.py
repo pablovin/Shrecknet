@@ -94,6 +94,7 @@ def _copy(blueprint: Blueprint, obj: KnowledgeGraphObject, slots: list[str]) -> 
 def _take(blueprint: Blueprint, document: ProcedureDocument, obj: KnowledgeGraphObject, token: str,
           read_object: ObjectReader) -> dict[str, Any]:
     """The object and the linked objects that the document names, as they are stored now."""
+    slots = document.marks.slots if document.marks else []
     linked: dict[str, list[dict[str, Any]]] = {}
     for item in document.linked:
         wanted = entity_named(blueprint, item.entity)
@@ -106,8 +107,8 @@ def _take(blueprint: Blueprint, document: ProcedureDocument, obj: KnowledgeGraph
                 continue
             seen.add(link["object_id"])
             thing = read_object(obj.ontology_id, link["object_id"], token)
-            linked[item.key].append({**_copy(blueprint, thing, []), "link_id": link["id"]})
-    return {"object": _copy(blueprint, obj, document.marks.slots if document.marks else []), "linked": linked}
+            linked[item.key].append({**_copy(blueprint, thing, slots), "link_id": link["id"]})
+    return {"object": _copy(blueprint, obj, slots), "linked": linked}
 
 
 def _outside(start: Mapping[str, Any], obj: KnowledgeGraphObject) -> bool:
@@ -490,6 +491,18 @@ def _written(blueprint: Blueprint, begin: Mapping[str, Any], named: Mapping[str,
     return {pid: {**(begin["stored"].get(pid) or {}), **entry} for pid, entry in found.items()}
 
 
+def _marked(slots: list[str], before: list[Any], after: list[Any], problems: list[str]) -> dict[str, dict[str, bool]]:
+    """The checks that came or went, as slots of their properties."""
+    was, now = {tuple(mark) for mark in before}, {tuple(mark) for mark in after}
+    marks: dict[str, dict[str, bool]] = {}
+    for name, side in was ^ now:
+        if side > len(slots):
+            problems.append(f"{name} has no place for a check of its second side")
+        else:
+            marks.setdefault(name, {})[slots[side - 1]] = (name, side) in now
+    return marks
+
+
 def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, Any],
                   record: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """The Knowledge Graph batch that writes what the run changed, and the names this world lacks."""
@@ -508,13 +521,7 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
             about["field"]: record[:MAX_RECORD_CHARS]}]
     named.update({name: entries for name, entries in lists.items() if entries != (begin["entries"].get(name) or [])})
     slots = (row.document.get("marks") or {}).get("slots") or []
-    old_marks, new_marks = {tuple(mark) for mark in begin["marks"]}, {tuple(mark) for mark in state["marks"]}
-    marks: dict[str, dict[str, bool]] = {}
-    for name, side in old_marks ^ new_marks:
-        if side > len(slots):
-            problems.append(f"{name} has no place for a check of its second side")
-        else:
-            marks.setdefault(name, {})[slots[side - 1]] = (name, side) in new_marks
+    marks = _marked(slots, begin["marks"], state["marks"], problems)
     changes = [{"object_id": row.object_id, "expected_revision": begin["revision"],
                 "values": _written(blueprint, begin, named, marks, problems)}]
     release = []
@@ -524,8 +531,10 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
                 release.append({"object_id": row.object_id, "link_id": old["link_id"]})
                 continue
             new = {name: value for name, value in item["values"].items() if value != old["values"].get(name)}
+            new.update({name: entries for name, entries in (item.get("entries") or {}).items()
+                        if entries != ((old.get("entries") or {}).get(name) or [])})
             changes.append({"object_id": old["id"], "expected_revision": old["revision"],
-                            "values": _written(blueprint, old, new, {}, problems)})
+                            "values": _written(blueprint, old, new, _marked(slots, old.get("marks") or [], item.get("marks") or [], problems), problems)})
     objects, links = _new_objects(blueprint, row, state, problems)
     return {"idempotency_key": f"procedure-{row.id}", "changes": [item for item in changes if item["values"]],
             "release": release, **({"objects": objects, "links": links} if objects else {})}, list(dict.fromkeys(problems))
@@ -535,6 +544,7 @@ def _new_objects(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, A
                  problems: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What the run created, and its links with the object, as the linked key says."""
     objects, links = [], []
+    slots = (row.document.get("marks") or {}).get("slots") or []
     for about in row.document.get("linked") or []:
         for item in state["linked"].get(about["key"], []):
             if not item.get("new") or item["released"]:
@@ -545,7 +555,9 @@ def _new_objects(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, A
                 problems.append(f"this world has no {about['entity']} with the link {about['relationship']}")
                 continue
             objects.append({"ref": item["id"], "entity_id": entity_id, "alias": item["name"],
-                            "values": values_by_id(blueprint, entity_id, item["values"], problems)})
+                            "values": _written(
+                                blueprint, {"entity_id": entity_id, "stored": {}}, {**item["values"], **(item.get("entries") or {})},
+                                _marked(slots, [], item.get("marks") or [], problems), problems)})
             ends = [{"object_id": row.object_id}, {"ref": item["id"]}]
             if (about.get("direction") == "incoming") != (walked == "incoming"):
                 ends.reverse()

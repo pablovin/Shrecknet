@@ -271,6 +271,11 @@ The [changes of character creation](CHARACTER_CREATION.md#changes) without `obje
 
 A new object counts among the linked ones at once, with an id such as `new-1`. It is created and linked in the batch that finishes the run, by the player who finishes it. Without a name its step stays open.
 
+`entries` and `marks` of a `linked` change add to the lists of those objects and tick checks on them:
+`{"objects": "carts", "entries": [{"list": "Log", "values": {"year": {"var": "period"}}}], "marks": [{"property": "Load", "side": 1}]}`.
+A check goes into the slot that the document's own `marks` names, so the document must have `marks`. A property without a value gets no
+check, and the step says so in `notes`. In `changes` these lines carry the linked object's name as `object`.
+
 Of a `linked` change, `set` and `add` work as for the object itself, and `add` doesn't go below `floor`. `dice` makes a text such as `6D6` so many dice more or fewer, at least
 one (`{"Engine": -1}` gives `5D6`). `release: true` removes the link: the object is [let go](../API/KNOWLEDGE_GRAPH_API.md#let-go-objects), and later steps don't see it. A value that an object
 lacks stays missing, and the step's `notes` say so.

@@ -898,3 +898,30 @@ def test_only_the_last_roll_can_be_repeated_and_the_second_one_stands(rolls, ids
     run = act(call, close(call, run, "day"), "finish")
     assert graph.sent[0]["changes"][0]["values"][ids["Log"]]["current_value"][-1]["what"] == (
         "Service 42. A free reroll was used once.")
+
+
+def test_steps_for_every_cart_and_a_new_one(world, ids):
+    """Dice and answers are kept by step and object, and what the run creates is linked in the same batch."""
+    call, graph, dice = world
+    document = changed(["pages", 2, "steps", 1], {"key": "every", "kind": "each", "objects": "carts", "steps": [
+        {"key": "luck", "kind": "roll", "dice": {"luck": "1D6"}, "outcomes": [
+            {"when": {"eq": [{"var": "luck"}, 1]}, "label": "Lost", "linked": [{"objects": "this", "release": True}]},
+            {"label": "Fine"}]}]})
+    document["pages"][4]["steps"].append({"key": "gift", "kind": "apply", "new": [
+        {"linked": "carts", "name": "Gift {period}", "set": {"Load": 4}}]})
+    edit(lambda db, revision: studio.update_entity(db, 7, ids["Machine"], {"procedure": document}, revision, "1"))
+    run = answer(call, up_to_trip(call, dice), place={"option": "town"})
+    carts = [step["about"]["id"] for step in run["draft"]["steps"] if step["key"].startswith("luck@")]
+    assert carts == ["old", "wag"]
+    act(call, run, "rolls", 422, step="luck")
+    act(call, run, "rolls", 422, step="luck@nobody")
+    run = roll(call, dice, run, "luck@old", 1)
+    assert run["locked"] == ["place", "luck@old"]
+    run = roll(call, dice, run, "luck@wag", 5)
+    run = close(call, close(call, run, "trip"), "pay")
+    act(call, run, "finish")
+    request, = graph.sent
+    assert request["objects"] == [{"ref": "new-1", "entity_id": ids["Cart"], "alias": "Gift 42",
+                                   "values": {ids["Load"]: {"current_value": 4}}}]
+    assert request["links"] == [{"relationship_id": ids["pulls"], "source": {"object_id": "bolt"}, "target": {"ref": "new-1"}}]
+    assert request["release"] == [{"object_id": "bolt", "link_id": "link-1"}]

@@ -38,7 +38,7 @@ from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
 from app.services.game_rules import ObjectReader
 from app.services.guided_drafts import MAX_RECORD_CHARS, agreed_text, is_game_master, placed, settle, times
 from app.services.object_requests import entity_named, values_by_id
-from app.services.step_engine import GameMasterOnly, StepError, check_answer
+from app.services.step_engine import GameMasterOnly, StepError, bare_key, check_answer
 from shreckrules.expressions import is_number
 
 if TYPE_CHECKING:
@@ -299,7 +299,7 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
 
 
 def _require_page(document: ProcedureDocument, page: str | None, row: GameProcedure, step: str) -> None:
-    where = next((page.key for page, item in document.steps() if item.key == step), None)
+    where = next((page.key for page, item in document.steps() if item.key == bare_key(step)), None)
     if where is None:
         raise HTTPException(422, f"There is no step {step!r}")
     if where != page:
@@ -432,10 +432,10 @@ def reopen(session: Session, row: GameProcedure, payload: RunPage, principal: Sh
         raise HTTPException(422, f"There is no page {payload.page!r}")
     after = set(keys[keys.index(payload.page):])
     kinds = {step.key: step.kind for page, step in document.steps() if page.key in after}
-    gone = {key: rolled for key, rolled in (row.rolls or {}).items() if key in kinds}
+    gone = {key: rolled for key, rolled in (row.rolls or {}).items() if bare_key(key) in kinds}
     def kept(key: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """An order and what went down belong to the dice; every other answer stays and can be changed."""
-        if key not in gone or kinds[key] not in ("improve", "roll", "tests"):
+        if key not in gone or kinds[bare_key(key)] not in ("improve", "roll", "tests"):
             return answer
         return {"picks": answer["picks"]} if answer.get("picks") else None
 
@@ -526,8 +526,31 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
             new = {name: value for name, value in item["values"].items() if value != old["values"].get(name)}
             changes.append({"object_id": old["id"], "expected_revision": old["revision"],
                             "values": _written(blueprint, old, new, {}, problems)})
+    objects, links = _new_objects(blueprint, row, state, problems)
     return {"idempotency_key": f"procedure-{row.id}", "changes": [item for item in changes if item["values"]],
-            "release": release}, list(dict.fromkeys(problems))
+            "release": release, **({"objects": objects, "links": links} if objects else {})}, list(dict.fromkeys(problems))
+
+
+def _new_objects(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, Any],
+                 problems: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What the run created, and its links with the object, as the linked key says."""
+    objects, links = [], []
+    for about in row.document.get("linked") or []:
+        for item in state["linked"].get(about["key"], []):
+            if not item.get("new") or item["released"]:
+                continue
+            entity_id = entity_named(blueprint, about["entity"])
+            relationship_id, walked = next(iter(blueprint.link_directions(about["relationship"])), (None, None))
+            if entity_id is None or relationship_id is None:
+                problems.append(f"this world has no {about['entity']} with the link {about['relationship']}")
+                continue
+            objects.append({"ref": item["id"], "entity_id": entity_id, "alias": item["name"],
+                            "values": values_by_id(blueprint, entity_id, item["values"], problems)})
+            ends = [{"object_id": row.object_id}, {"ref": item["id"]}]
+            if (about.get("direction") == "incoming") != (walked == "incoming"):
+                ends.reverse()
+            links.append({"relationship_id": relationship_id, "source": ends[0], "target": ends[1]})
+    return objects, links
 
 
 def record_text(row: GameProcedure, state: Mapping[str, Any], waived: list[str]) -> str:

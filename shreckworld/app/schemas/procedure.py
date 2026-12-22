@@ -207,9 +207,27 @@ class WhichStep(BaseStep):
         return self
 
 
-ProcedureStep = Annotated[Union[
+InnerStep = Annotated[Union[
     ChoiceStep, FormStep, NumbersStep, PickStep, RoundsStep, TableStep, RollStep, CasesStep, ApplyStep, ImproveStep,
     MarksStep, TestsStep, WhichStep], Field(discriminator="kind")]
+
+
+class EachStep(Strict):
+    """The same steps for every linked object that fits when the run gets here, one object after the other.
+
+    In them `{"this": property}` is a value of that object, `{this}` its name in a text, and the linked key "this"
+    changes it. What the steps keep (`vars`, `chosen`, `result`) counts only for that object."""
+    key: Key
+    kind: Literal["each"]
+    title: Label | None = None
+    text: Help | None = None
+    when: Expression | None = None
+    objects: Key
+    where: Where = Field(default_factory=dict)
+    steps: list[InnerStep] = Field(min_length=1, max_length=20)
+
+
+ProcedureStep = Annotated[Union[InnerStep, EachStep], Field(discriminator="kind")]
 
 
 class ProcedurePage(Strict):
@@ -239,6 +257,8 @@ class ProcedureDocument(Strict):
         for page in self.pages:
             for step in page.steps:
                 yield page, step
+                if isinstance(step, EachStep):
+                    yield from ((page, inner) for inner in step.steps)
 
     def start_needs_linked(self) -> bool:
         """Whether the linked objects have a say in which period it is and whether a run can start."""
@@ -253,6 +273,8 @@ class ProcedureDocument(Strict):
         unique("linked key", [item.key for item in self.linked])
         groups, linked = {group.key for group in self.groups}, {item.key for item in self.linked}
         for step in steps:
+            if isinstance(step, EachStep):
+                continue
             if step.methods or getattr(step, "dice_methods", None):
                 raise ValueError(f"the step {step.key} names methods, which a procedure doesn't have")
             if isinstance(step, TableStep) and depth(step.table) > MAX_TABLE_DEPTH:
@@ -273,12 +295,26 @@ class ProcedureDocument(Strict):
         _all_known("group", [item["group"] for item in each if "group" in item], groups)
         _all_known("test", [item["test"] for item in each if "test" in item], set(tests))
         _all_known("group", _named(content, "count"), groups)
-        _all_known("linked key", [*_named(content, "linked"), *_named(content, "objects")], linked)
+        if "this" in linked:
+            raise ValueError("'this' is the object of an 'each' step and can't be a linked key")
+        _all_known("linked key", [name for name in (*_named(content, "linked"), *_named(content, "objects")) if name != "this"],
+                   linked)
         if any(_lists(content["pages"], "objects")):
-            raise ValueError("a procedure can't create objects yet")
+            raise ValueError("a procedure creates objects with 'new'")
+        outside = [step.model_dump(exclude_none=True) for page in self.pages for step in page.steps
+                   if not isinstance(step, EachStep)]
+        if any(_uses_this(node) for node in outside):
+            raise ValueError("'this' has a meaning only in an 'each' step")
         rolled = [*tests, *(step.key for step in steps if isinstance(step, TestsStep))]
         check_references(self, steps, variables=["period"], tests=tests, rolled=rolled)
         return self
+
+
+def _uses_this(node: Any) -> bool:
+    if isinstance(node, dict):
+        return (set(node) in ({"this"}, {"this_is"}) or node.get("objects") == "this"
+                or any(_uses_this(value) for value in node.values()))
+    return isinstance(node, list) and any(map(_uses_this, node))
 
 
 def _all_known(what: str, names: Any, known: set[str]) -> None:

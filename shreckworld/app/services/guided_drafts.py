@@ -49,8 +49,9 @@ def times(number: int) -> str:
 def placed(document: Any, problem: Mapping[str, Any]) -> str:
     """A step's problem with the title of its step, else of its page: "Traits: 1 point left"."""
     for page, step in document.steps():
-        if step.key == problem.get("step"):
-            return f"{step.title or page.title}: {problem['message']}"
+        if step.key == str(problem.get("step")).partition("@")[0]:
+            whose = f" ({problem['about']})" if problem.get("about") else ""
+            return f"{step.title or page.title}{whose}: {problem['message']}"
     return problem["message"]
 
 

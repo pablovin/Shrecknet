@@ -16,7 +16,7 @@ from typing import Any
 
 from app.schemas import procedure as doc
 from app.schemas.steps import EachChange, references
-from app.services.step_engine import Draft, Evaluation, StepError, find_step, fits, thrown_by, whole
+from app.services.step_engine import Draft, Evaluation, NoValue, StepError, find_name, find_step, fits, thrown_by, whole
 from shreckrules import expressions as ex
 from shreckrules.dice import parse_dice
 
@@ -105,6 +105,8 @@ class _Run(Evaluation):
         self.start, self.period, self.groups = start, period, {group.key: group for group in document.groups}
         keys = [page.key for page in document.pages]
         self.later = set(keys[keys.index(until) + 1:]) if until else set()
+        self.within = ""  # and that step
+        self.this: dict[str, Any] | None = None  # the linked object that an `each` step is at
         self.shown: Draft | None = None  # the draft as the page `until` leaves it, once a later page began
         super().__init__(document, "", *more)
 
@@ -125,7 +127,8 @@ class _Run(Evaluation):
 
     def filled(self, text: str) -> str:
         """`{period}`, `{name}` and `{var}` in a text of the document become what they stand for."""
-        known = {**self.draft.vars, "period": self.period, "name": self.draft.name}
+        known = {**self.draft.vars, "period": self.period, "name": self.draft.name,
+                 "this": self.this and self.this["name"]}
         return re.sub(r"\{([a-z][a-z0-9_]*)\}",
                       lambda found: found[0] if known.get(found[1]) is None else str(known[found[1]]), text)
 
@@ -252,10 +255,74 @@ class _Run(Evaluation):
                 self.view.problem(f"{group.label} holds {most} at most: choose what goes down", group=key, **about)
 
     # -- steps -------------------------------------------------------------
+    def work(self) -> None:
+        for page in self.document.pages:
+            for step in page.steps:
+                self.step(page, step)
+
     def step(self, page: Any, step: Any) -> None:
         if self.shown is None and page.key in self.later:
             self.shown = copy.deepcopy(self.draft)
+        if step.kind == "each":
+            self.each(page, step)
+            return
+        told = len(self.steps)
         super().step(page, step)
+        if self.this is not None and len(self.steps) > told:
+            self.steps[-1]["about"] = {"id": self.this["id"], "name": self.this["name"], "each": self.within}
+
+    def each(self, page: Any, step: doc.EachStep) -> None:
+        """The steps of an `each`, for every object that fits now; one that is made on the way isn't among them."""
+        try:
+            if step.when is not None and not self.number(step.when):
+                return
+        except ex.ExpressionError:  # what it waits for says so itself
+            return
+        where = self.where(step.where)
+        ids = [item["id"] for item in self.draft.linked.get(step.objects, [])
+               if not item["released"] and fits(item["values"], where)]
+        for one in ids:
+            kept = {name: copy.copy(getattr(self.draft, name)) for name in _OWN}
+            for inner in step.steps:
+                # A step that failed puts back an earlier copy of the draft, so the object is looked up each time.
+                self.this = next(item for item in self.draft.linked[step.objects] if item["id"] == one)
+                self.within = step.key
+                if self.this["released"]:
+                    break
+                self.step(page, inner.model_copy(update={"key": f"{inner.key}@{one}"}))
+            self.this = None
+            for name, value in kept.items():
+                setattr(self.draft, name, value)
+
+    def operand(self, expr: Mapping[str, Any]) -> Any:
+        if set(expr) in ({"this"}, {"this_is"}):
+            (key, value), = expr.items()
+            values = self.this["values"]
+            if key == "this_is":
+                return fits({"it": values.get(find_name(values, value[0]))}, {"it": value[1:]})
+            found = values.get(find_name(values, value))
+            if found is None:
+                raise NoValue(f"{self.this['name']} has no {value}")
+            if not isinstance(found, bool) and not ex.is_number(found):
+                raise ex.ExpressionError(f"{value} is not a number")
+            return found
+        return super().operand(expr)
+
+    def change_linked(self, change: Any, only: dict[str, Any] | None = None) -> None:
+        if change.objects != "this":
+            super().change_linked(change, only)
+            return
+        key = next(key for key, items in self.draft.linked.items() if any(item is self.this for item in items))
+        super().change_linked(change.model_copy(update={"objects": key}), self.this)
+
+    def add_linked(self, item: Any) -> None:
+        items = self.draft.linked.setdefault(item.linked, [])
+        name = self.filled(item.name).strip()
+        if not name or "{" in name:
+            self.view.problem("Give the new one a name")
+        number = sum(bool(one.get("new")) for found in self.draft.linked.values() for one in found) + 1
+        items.append({"id": f"new-{number}", "name": name, "new": True, "released": False,
+                      "values": {name: self.value(value) for name, value in item.set.items()}})
 
     def do_pick(self, step: Any, answer: Any) -> None:
         before = self.sums()
@@ -498,7 +565,8 @@ class _Run(Evaluation):
             "values": draft.values, "entries": {name: entries for name, entries in draft.entries.items() if entries},
             "marks": [list(key) for key, on in draft.marks.items() if on],
             "linked": draft.linked, "steps": self.steps, "agreed": self.agreed, "rerolls": max(0, int(rerolls)),
-            "problems": [{"step": step["key"], "page": step["page"], **problem}
+            "problems": [{"step": step["key"], "page": step["page"],
+                          **({"about": step["about"]["name"]} if "about" in step else {}), **problem}
                          for step in self.steps for problem in step["problems"]],
             "changes": self.changes(), "record": written}
 
@@ -517,6 +585,9 @@ class _Run(Evaluation):
             found += [{"kind": "added", "name": name, "entry": entry} for entry in _without(entries, before)]
             found += [{"kind": "removed", "name": name, "entry": entry} for entry in _without(before, entries)]
         for key, items in draft.linked.items():
+            for item in items:
+                if item.get("new") and not item["released"]:
+                    found.append({"kind": "created", "object": item["name"], "values": item["values"]})
             for old, item in zip(self.start["linked"].get(key) or [], items):
                 if item["released"]:
                     found.append({"kind": "released", "object": item["name"]})
@@ -524,6 +595,10 @@ class _Run(Evaluation):
                 found += [{"kind": "value", "object": item["name"], "name": name, "before": old["values"].get(name),
                            "after": value} for name, value in item["values"].items() if value != old["values"].get(name)]
         return found
+
+
+# What the steps of an `each` keep for one object only.
+_OWN = ("vars", "chosen", "rounds", "results", "tested")
 
 
 def _without(entries: list[Any], others: list[Any]) -> list[Any]:

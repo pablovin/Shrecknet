@@ -125,9 +125,14 @@ ANSWERS: dict[str, type[AnswerModel]] = {
     "which": WhichAnswer}
 
 
+def bare_key(key: str) -> str:
+    """The key that the document has for a step. In an `each` step a step is `<key>@<object>`."""
+    return key.partition("@")[0]
+
+
 def find_step(document: Document, key: str) -> Any:
-    step = next((step for _, step in document.steps() if step.key == key), None)
-    if step is None:
+    step = next((step for _, step in document.steps() if step.key == bare_key(key)), None)
+    if step is None or step.kind == "each":
         raise StepError(f"There is no step {key!r}")
     return step
 
@@ -334,7 +339,10 @@ class Evaluation:
         self.draft, self.dice, self.view = self.begin(), Dice(None), View()
         self.agreed: list[dict[str, Any]] = []
         self.steps: list[View] = []
-        for page, step in document.steps():
+        self.work()
+
+    def work(self) -> None:
+        for page, step in self.document.steps():
             self.step(page, step)
 
     def begin(self) -> Draft:
@@ -449,6 +457,11 @@ class Evaluation:
         for item in changes.linked:
             self.change_linked(item)
         self.add_objects(changes.objects)
+        for item in changes.new:
+            self.add_linked(item)
+
+    def add_linked(self, item: doc.NewLinked) -> None:
+        raise ex.ExpressionError("'new' is for procedures")
 
     def change_each(self, change: doc.EachChange) -> None:
         raise ex.ExpressionError("'each' is for procedures")

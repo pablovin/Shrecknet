@@ -32,7 +32,7 @@ class RunPatch(_Versioned):
 
 
 class RunRoll(_Versioned):
-    step: str = Field(min_length=1, max_length=40)
+    step: str = Field(min_length=1, max_length=160)
     repeat: str | None = Field(default=None, min_length=1, max_length=60, description=(
         "Throw this roll of a `tests` step again, by its `id`. Only while `rerolls_left` is more than 0 and nothing "
         "was rolled after the step."))

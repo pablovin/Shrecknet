@@ -604,6 +604,11 @@ class _Run(Evaluation):
                     continue
                 found += [{"kind": "value", "object": item["name"], "name": name, "before": old["values"].get(name),
                            "after": value} for name, value in item["values"].items() if value != old["values"].get(name)]
+                found += [{"kind": "check", "object": item["name"], "name": name, "side": side, "on": True}
+                          for name, side in _without(item.get("marks") or [], old.get("marks") or [])]
+                found += [{"kind": "added", "object": item["name"], "name": name, "entry": entry}
+                          for name, entries in (item.get("entries") or {}).items()
+                          for entry in _without(entries, (old.get("entries") or {}).get(name) or [])]
         return found
 
 

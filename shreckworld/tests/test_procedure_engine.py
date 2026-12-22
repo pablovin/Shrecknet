@@ -268,6 +268,33 @@ def test_linked_objects_change_where_they_fit():
     assert len(result["changes"]) == 4
 
 
+def test_a_linked_object_gets_entries_and_checks():
+    more = {"entries": [{"list": "log", "values": {"what": "Sold in {period}", "price": {"add": [40, 2]}}}],
+            "marks": [{"property": "load"}, {"property": "Load"}, {"property": "Paint", "side": 2}]}
+    doc = document({"key": "a", "kind": "apply", "linked": [{"objects": "carts", **more}]})
+    start = begin(carts=[{**CARTS[0], "entries": {"Log": [{"what": "Made"}]}, "marks": [["Load", 1]]}, CARTS[2]])
+    result = evaluate(doc, start=start)
+    old, toy = result["linked"]["carts"]
+    assert old["entries"] == {"Log": [{"what": "Made"}, {"what": "Sold in 42", "price": 42}]}
+    assert old["marks"] == [["Load", 1], ["Paint", 2]]  # it had the first check already
+    # What an object doesn't have gets no check.
+    assert toy["marks"] == [] and step(result, "a")["notes"] == [
+        "Toy has no load to check", "Toy has no Load to check", "Toy has no Paint to check"]
+    assert [item for item in result["changes"] if item["object"] == "Old"] == [
+        {"kind": "check", "object": "Old", "name": "Paint", "side": 2, "on": True},
+        {"kind": "added", "object": "Old", "name": "Log", "entry": {"what": "Sold in 42", "price": 42}}]
+
+
+def test_a_check_of_a_linked_object_needs_a_place():
+    steps = {"key": "a", "kind": "apply", "linked": [{"objects": "carts", "marks": [{"property": "Load"}]}]}
+    raw = content(steps)
+    raw.pop("marks", None)
+    raw["pages"] = [{**page, "steps": [steps]} for page in raw["pages"][:1]]
+    raw.pop("groups", None)
+    with pytest.raises(ValidationError, match="needs 'marks'"):
+        ProcedureDocument.model_validate(raw)
+
+
 def test_a_floor_never_raises_and_dice_never_vanish():
     doc = document({"key": "a", "kind": "apply", "linked": [
         {"objects": "carts", "where": {"Paint": "blue"}, "add": {"Load": -1}, "floor": 3, "dice": {"Engine": -2}}]})

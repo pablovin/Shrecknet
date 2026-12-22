@@ -360,6 +360,8 @@ def _row_depth(columns: list[Column]) -> int:
 
 class SheetLayout(_Strict):
     format: Literal["shreck-sheet-layout/1"]
+    # Objects of this type stand in a list of their own with this title, not among the characters.
+    list: Label | None = None
     theme: Theme = Field(default_factory=Theme)
     pages: list[Page] = Field(min_length=1, max_length=6)
 

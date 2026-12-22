@@ -268,6 +268,8 @@ Art is not generated: players make or bring their own pictures and upload them.
 }
 ```
 
+- **`list`** (optional): the title of a list of its own, such as `"Manors"`. In the Character Sheets window the objects of the type
+  then stand under this title, not under *My characters* and the others. Types with the same title share the list.
 - **`theme`** (optional): six-digit hex colours `paper`, `ink`, `heading`, `subheading`, `panel`,
   `panel_ink`, `badge`, `badge_ink`. Omitted ones follow the application's theme. The author is
   responsible for readable contrast.

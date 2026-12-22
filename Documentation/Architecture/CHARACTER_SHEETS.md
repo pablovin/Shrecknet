@@ -403,6 +403,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   layout problems. Deploy Shrecknet first, then ShreckWorld, then ShreckOS: ShreckWorld reads `can_change_values` from Shrecknet.
 - `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
+- `section` (slice 7) needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS lists the objects among the characters.
 - `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
 - Pictures need no migration. Deploy Shrecknet before ShreckOS: an older Shrecknet has no upload endpoint and refuses a portrait
   from a Game Master. Uploaded files are in the media folder, which backups include.

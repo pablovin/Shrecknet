@@ -32,15 +32,19 @@ class Member:
     side: int = 1
     entries: doc.GroupEntries | None = None
     two_sided: int | None = None
+    # A number that isn't the object's own (a test's `value`): it is named, and nothing changes it.
+    outside: bool = False
 
     @property
     def pick(self) -> dict[str, Any]:
         """As `check_answer` stores it, so that an order sent back is the same order."""
+        if self.outside:
+            return {}
         return {"entry" if self.entries else "property": self.name, "side": self.side}
 
     @property
     def id(self) -> tuple[str, str, int]:
-        return "entry" if self.entries else "property", self.name.casefold(), self.side
+        return "outside" if self.outside else "entry" if self.entries else "property", self.name.casefold(), self.side
 
     @property
     def label(self) -> str:
@@ -137,6 +141,7 @@ class _Run(Evaluation):
     def members(self, group: doc.Group) -> list[Member]:
         found = [Member(self.known(name), side, two_sided=group.two_sided) for name in group.properties
                  for side in ((1, 2) if group.two_sided else (1,))]
+        found += [Member(self.known(name), side, two_sided=group.two_sided) for name, side in group.sides.items()]
         if group.entries:
             found += [Member(str(entry.get(group.entries.name)), entries=group.entries)
                       for entry in self.group_entries(group) if entry.get(group.entries.name)]
@@ -174,7 +179,7 @@ class _Run(Evaluation):
             self.entry(member)[self.document.marks.entry] = on
 
     def has(self, member: Member) -> bool:
-        return member.entries is not None or self.get(member.name) is not None
+        return not member.outside and (member.entries is not None or self.get(member.name) is not None)
 
     def shift(self, member: Member, by: int) -> None:
         """Up or down, but nothing leaves the range from 0 to what both sides have together."""
@@ -293,9 +298,13 @@ class _Run(Evaluation):
     # -- rolls against a value ---------------------------------------------
     def against(self, test: doc.Test, picked: list[Mapping[str, Any]]) -> list[Member]:
         """What a test is rolled against. Where there is no choice, nobody is asked."""
+        if test.value is not None:
+            return [Member(test.label or "Value", outside=True)]
         if test.groups is None:
             return [self.single(test.property, test.side)]
-        able = {member.id: member for member in self.members_of(test.groups) if self.has(member)}
+        least = None if test.least is None else self.number(test.least)
+        able = {member.id: member for member in self.members_of(test.groups)
+                if self.has(member) and (least is None or self.worth(member) >= least)}
         count, label = min(len(able), max(0, int(self.number(test.count)))), test.label or "What is rolled"
         chosen = {_id(pick): able.get(_id(pick)) for pick in picked}
         if len(able) == count:
@@ -315,7 +324,8 @@ class _Run(Evaluation):
 
     def do_tests(self, step: doc.TestsStep, answer: Any) -> None:
         view, picks, lower = self.view, answer.get("picks") or {}, answer.get("lower") or {}
-        own, checked = {test.key for test in step.tests}, set()
+        own = {test.key for test in step.tests}
+        checked = self.draft.shared.setdefault(step.shares, set()) if step.shares else set()
         view.update(choose=[], tests=[])
         members = {test.key: self.against(test, picks.get(test.key) or []) for test in step.tests
                    if test.groups and (test.when is None or self.number(test.when) is True)}
@@ -323,14 +333,17 @@ class _Run(Evaluation):
         for test in step.tests:
             if test.groups:
                 found = members.get(test.key, [])
-            elif waiting and any(key == "result" and value[0] in own for key, value in references(test.when)):
+            elif waiting and any(key in ("result", "rolled") and value[0] in own | {step.key}
+                                 for key, value in references(test.when)):
                 continue  # whether it is rolled depends on dice that haven't fallen
             else:
                 found = self.against(test, []) if test.when is None or self.number(test.when) is True else []
             for number, member in enumerate(found):
                 key = f"{test.key}.{number}" if len(found) > 1 else test.key
-                row = {"id": key, "test": test.key, **member.pick, "label": member.label, "about": test.label,
-                       "value": whole(self.worth(member) + self.number(test.modifier))}
+                worth = self.worth(member) if test.value is None else self.number(test.value)
+                row = {"id": key, "test": test.key, **member.pick, "label": member.label,
+                       **({} if member.outside else {"about": test.label}),
+                       "value": whole(worth + self.number(test.modifier))}
                 view["tests"].append(row)
                 if member.id in checked and test.usual != "none":
                     row["skipped"] = True  # it has its check from this step already
@@ -374,6 +387,7 @@ class _Run(Evaluation):
             results.add(row["contest"])
         cuts.append(self.dice.used)
         self.draft.results.setdefault(test.key, set()).update(results)
+        self.draft.rolled.append((step.key, test.key, frozenset(results)))
         self.draft.tested.setdefault(test.key, []).append(member)
         row["said"] = []
         for outcome in test.outcomes:

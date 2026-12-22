@@ -14,6 +14,7 @@ from app.db.base import Base
 from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectWriteError
 from app.models.game_engine import GameProcedure
 from app.models.ontology_studio import OntologyLearnRun
+from app.schemas.procedure import MAX_PROCEDURE_CHARS
 from app.repositories.source_scope import OntologyScope
 from app.services import ontology_bundles as bundles
 from app.services import ontology_studio as studio
@@ -110,7 +111,7 @@ def test_a_procedure_is_stored_edited_and_removed_as_revisions(db):
     g = studio.update_entity(db, 7, entity, {"description": "x"}, 1, "admin")
     assert procedure_of(g) == DOCUMENT
     with pytest.raises(HTTPException, match="larger than"):
-        studio.update_entity(db, 7, entity, {"procedure": {**DOCUMENT, "text": "x" * 200_001}}, 2, "admin")
+        studio.update_entity(db, 7, entity, {"procedure": {**DOCUMENT, "text": "x" * (MAX_PROCEDURE_CHARS + 1)}}, 2, "admin")
     db.rollback()
     blueprint = studio.blueprint(db, 7)["entities"][0]
     assert blueprint["has_procedure"] is True and "procedure" not in blueprint

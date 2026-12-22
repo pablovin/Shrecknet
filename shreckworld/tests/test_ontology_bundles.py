@@ -307,6 +307,21 @@ def test_unreadable_or_unsafe_archives_are_rejected():
     assert "blueprints/001-x.json is missing" in error.value.detail
 
 
+def test_a_long_blueprint_file_is_read_up_to_its_limit():
+    """An exported long procedure, such as a whole winter with indent 2, makes a file of several MiB."""
+    def archive(padding: int) -> bytes:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zipped_file:
+            zipped_file.writestr("manifest.json", json.dumps({"format": "shreckworld.ontology-blueprints", "format_version": 1,
+                                                             "blueprints": ["blueprints/001-knight.json"]}))
+            zipped_file.writestr("blueprints/001-knight.json", json.dumps({"name": "Knight"}) + " " * padding)
+        return buffer.getvalue()
+    assert [b.name for b in bundles.read_bundle(archive(6 * 1024 * 1024)).blueprints] == ["Knight"]
+    with pytest.raises(HTTPException) as error:
+        bundles.read_bundle(archive(bundles.MAX_MEMBER_BYTES))
+    assert "blueprints/001-knight.json is too large" in error.value.detail
+
+
 # --- HTTP routes --------------------------------------------------------------------------
 
 @pytest.fixture

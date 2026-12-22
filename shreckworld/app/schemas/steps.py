@@ -59,6 +59,7 @@ _OPERANDS = {
     "chosen": _texts,  # [step, option, ...]: one of these options was chosen
     "is": _texts,  # [property, text, ...]: the property holds one of these texts
     "result": _texts,  # [test, result, ...]: a roll of this `tests` step's test ended like that
+    "rolled": _texts,  # [tests step or test, result, ...]: how many of its rolls ended like that
 }
 
 # How a roll against a value can end, and how it compares with an opponent's (`tests` of a procedure).
@@ -105,7 +106,8 @@ def _operand(path: str, expr: Any) -> bool:
     if not _OPERANDS[key](value):
         _fail(path, "'chosen' takes [step, option, ...]" if key == "chosen" else
               "'is' takes [property, text, ...]" if key == "is" else
-              "'result' takes [test, result, ...]" if key == "result" else f"{key!r} takes a name")
+              "'result' takes [test, result, ...]" if key == "result" else
+              "'rolled' takes [step or test, result, ...]" if key == "rolled" else f"{key!r} takes a name")
     return True
 
 
@@ -216,7 +218,8 @@ class LinkedChange(Strict):
 class Changes(Strict):
     """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
     `objects`."""
-    vars: dict[Key, Expression] = Field(default_factory=dict, max_length=20)
+    # A number worked out, or a text for `{var}` in later texts.
+    vars: dict[Key, Value] = Field(default_factory=dict, max_length=20)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=200)
     add: dict[Name, Expression] = Field(default_factory=dict, max_length=200)
     cap: Expression | None = None
@@ -569,13 +572,13 @@ def depth(table: Table) -> int:
 
 
 def check_references(document: BaseModel, steps: Iterable[Any], *, variables: Iterable[str] = (),
-                     tests: Iterable[str] = ()) -> None:
-    """Every `chosen`, `rounds`, `result`, `var` and `given` of an expression names something the document has."""
+                     tests: Iterable[str] = (), rolled: Iterable[str] = ()) -> None:
+    """Every `chosen`, `rounds`, `result`, `rolled`, `var` and `given` of an expression names something the document has."""
     steps = list(steps)
     options = {step.key: {option.key for option in step.options} for step in steps if isinstance(step, ChoiceStep)}
     rounds = {step.key for step in steps if isinstance(step, RoundsStep)}
     content = document.model_dump(exclude_none=True)
-    known, tests = {*_vars(content), *variables}, set(tests)
+    known, tests, rolled = {*_vars(content), *variables}, set(tests), set(rolled)
     for key, value in references(content):
         if key == "chosen" and (value[0] not in options or not set(value[1:]) <= options[value[0]]):
             raise ValueError(f"'chosen' names an unknown step or option: {', '.join(value)}")
@@ -583,16 +586,18 @@ def check_references(document: BaseModel, steps: Iterable[Any], *, variables: It
             raise ValueError(f"'rounds' names the unknown step {value!r}")
         if key == "result" and (value[0] not in tests or not set(value[1:]) <= set(get_args(TestResult))):
             raise ValueError(f"'result' names an unknown test or result: {', '.join(value)}")
+        if key == "rolled" and (value[0] not in rolled or not set(value[1:]) <= set(get_args(TestResult))):
+            raise ValueError(f"'rolled' names an unknown step, test or result: {', '.join(value)}")
         if key in ("var", "given") and value not in known:
             raise ValueError(f"no step fills the var {value!r}")
 
 
 def references(node: Any) -> Iterator[tuple[str, Any]]:
-    """Every one-key `chosen`, `rounds`, `result`, `var` or `given` operand anywhere in the document."""
+    """Every one-key `chosen`, `rounds`, `result`, `rolled`, `var` or `given` operand anywhere in the document."""
     if isinstance(node, dict):
         if len(node) == 1:
             (key, value), = node.items()
-            if key in ("chosen", "rounds", "result", "var", "given") and _OPERANDS[key](value):
+            if key in ("chosen", "rounds", "result", "rolled", "var", "given") and _OPERANDS[key](value):
                 yield key, value
                 return
         for value in node.values():

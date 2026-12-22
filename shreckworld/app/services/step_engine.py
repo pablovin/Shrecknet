@@ -289,6 +289,9 @@ class Draft:
     # By test: how its rolls ended, and what they were made against.
     results: dict[str, set[str]] = field(default_factory=dict)
     tested: dict[str, list[Any]] = field(default_factory=dict)
+    # Every roll as (step, test, how it ended), and by the `shares` of steps what got a check there.
+    rolled: list[tuple[str, str, frozenset[str]]] = field(default_factory=list)
+    shared: dict[str, set[Any]] = field(default_factory=dict)
 
 
 class View(dict):
@@ -373,6 +376,9 @@ class Evaluation:
             return self.draft.chosen.get(value[0]) in value[1:]
         if key == "result":
             return not self.draft.results.get(value[0], set()).isdisjoint(value[1:])
+        if key == "rolled":
+            return sum(value[0] in (step, test) and not results.isdisjoint(value[1:])
+                       for step, test, results in self.draft.rolled)
         if key == "given":
             return self.draft.vars.get(value) is not None
         if key == "is":
@@ -405,6 +411,10 @@ class Evaluation:
         values = [value for value in map(self.get, group.properties) if ex.is_number(value)]
         if group.two_sided:
             values += [group.two_sided - value for value in values]
+        for name, side in getattr(group, "sides", {}).items():
+            value = self.get(name)
+            if ex.is_number(value):
+                values.append(value if side == 1 else group.two_sided - value)
         if group.entries:
             values += [entry.get(group.entries.value) or 0 for entry in self.group_entries(group)]
         return values
@@ -419,7 +429,7 @@ class Evaluation:
 
     def apply(self, changes: doc.Changes) -> None:
         for name, expr in changes.vars.items():
-            self.draft.vars[name] = self.number(expr)
+            self.draft.vars[name] = self.value(expr) if isinstance(expr, str) else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
         cap = None if changes.cap is None else self.number(changes.cap)

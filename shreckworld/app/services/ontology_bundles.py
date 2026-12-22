@@ -31,7 +31,7 @@ from app.schemas.ontology_bundles import (BUNDLE_FORMAT, BUNDLE_FORMAT_VERSION, 
 from app.services import ontology_studio as studio
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
-MAX_MEMBER_BYTES = 2 * 1024 * 1024
+MAX_MEMBER_BYTES = 8 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 MAX_MEMBERS = 1000
 _BLUEPRINT_PATH = re.compile(r"^blueprints/[A-Za-z0-9._-]+\.json$")

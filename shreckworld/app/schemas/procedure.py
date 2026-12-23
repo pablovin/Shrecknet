@@ -246,6 +246,14 @@ class ProcedurePage(Strict):
     steps: list[ProcedureStep] = Field(min_length=1, max_length=40)
 
 
+class Trial(Strict):
+    """Some of the pages, to be tried out for one period after the other on a copy. Nothing of it is ever written."""
+    key: Key
+    title: Label
+    text: Help | None = None
+    pages: list[Key] = Field(min_length=1, max_length=40)
+
+
 class ProcedureDocument(Strict):
     format: Literal["shreck-procedure/1"]
     title: Label
@@ -260,6 +268,7 @@ class ProcedureDocument(Strict):
     rerolls: Expression | None = None
     pages: list[ProcedurePage] = Field(min_length=1, max_length=40)
     record: Record | None = None
+    trials: list[Trial] = Field(default_factory=list, max_length=5)
 
     def steps(self) -> Iterator[tuple[ProcedurePage, Any]]:
         for page in self.pages:
@@ -278,6 +287,8 @@ class ProcedureDocument(Strict):
         unique("page", [page.key for page in self.pages])
         unique("step", [step.key for step in steps])
         unique("group", [group.key for group in self.groups])
+        unique("trial", [trial.key for trial in self.trials])
+        _all_known("page", [key for trial in self.trials for key in trial.pages], {page.key for page in self.pages})
         unique("linked key", [item.key for item in self.linked])
         groups, linked = {group.key for group in self.groups}, {item.key for item in self.linked}
         for step in steps:

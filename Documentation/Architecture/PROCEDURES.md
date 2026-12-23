@@ -119,7 +119,22 @@ step again once."
 Reading an open run sends its batch with `dry_run: true`; the answer holds the formulas of every changed object. If Shrecknet can't
 answer, the run is shown without them, with the reason in `calculation_problem`.
 
-### 10. Who may do what
+### 10. A trial is a run that is never written
+
+A document can name `trials`: some of its pages, to be tried out for one period after the other, such as ten winters of a stable. A trial is an ordinary run with its own copy, dice and pages, and
+differs in this:
+
+- After its last page it isn't finished but goes on (`next`): the object and the linked objects as this period left them, with what it created and without what it released, are where the next
+  period begins. What happened stays as lines to read (`trial.past`), for up to 30 periods.
+- `finish` and `refresh` are refused, so nothing of it reaches the Knowledge Graph.
+- It asks neither for the document's `needs` nor for a period that wasn't run yet, and stands beside the real run. Each user has one open trial with an object.
+- Nothing is at stake: whoever may run the object can open a page again and give the trial up, also after dice.
+- Calculated values aren't worked out, because after the first period the objects are no longer the stored ones.
+
+Only the pages of the trial are worked out. What they read from a page outside it has no value: use `default`, or keep such pages together. The period only counts up: a page outside the trial that
+adds a year to the object's age doesn't take place, so pages for trials take the age from the period.
+
+### 11. Who may do what
 
 | | Others | Owner | Game Master, administrator |
 | --- | --- | --- | --- |
@@ -128,6 +143,7 @@ answer, the run is shown without them, with the reason in `calculation_problem`.
 | Choose an option with `game_master: true` | no | no, but they keep one a Game Master chose | yes |
 | Open a closed page again | no | no | yes |
 | Give a run up | no | before the first die | yes |
+| Try something out, open its pages again, end it | no | yes | yes |
 | Run a finished period again | no | no | yes |
 | Finish although the world lacks a name | no | no | yes, with `accept_problems`; the record says so |
 
@@ -176,6 +192,7 @@ A complete small one, for an invented game:
 | `rerolls` | Optional. An expression: how many rolls of `tests` steps may be repeated in a run. |
 | `needs` | Up to 10 requirements for starting: `when` and the `message` when it isn't met. |
 | `pages` | 1 to 40 pages with `key`, `title`, `text` and 1 to 40 `steps`. |
+| `trials` | Optional, up to 5: `key`, `title`, `text` and the keys of the `pages` that a [trial](#10-a-trial-is-a-run-that-is-never-written) consists of. They take place in the document's order. |
 | `record` | Optional. Where the object says that the run took place: a `list` property, its text `field`, other `values` of the entry. |
 
 Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole document. Unknown fields are refused. A document has at most
@@ -392,7 +409,7 @@ address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses t
 
 ## Operations
 
-- `create_schema` adds the table `game_engine_procedures` and the nullable column `procedure` on `shreckworld_ontology_entities` at startup. No
+- `create_schema` adds the table `game_engine_procedures`, its nullable column `trial`, and the nullable column `procedure` on `shreckworld_ontology_entities` at startup. No
   manual migration.
 - The runs are part of ShreckWorld's database and so of the `shreckworlds` [backup category](../Deployment/BACKUPS.md).
 - Deploy Shrecknet first (the batch needs `changes`), then ShreckWorld, then ShreckOS. With an older Shrecknet, runs work without calculated
@@ -400,6 +417,8 @@ address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses t
 - A document that uses something newer than the ShreckWorld it is stored in is refused when it is saved. Deploy ShreckWorld and ShreckOS first, then change the document. A run keeps the document it began with.
 - The document is world data, not part of a release. A bundle with a `procedure` has format version 5, which an older ShreckWorld refuses.
 - Rollback: an older ShreckWorld ignores the column and the table. Open runs are kept for a later update; finished ones have written ordinary values.
+  A ShreckWorld without trials takes them for real runs, which could then be finished: before such a rollback, set `status = 'abandoned'` and `open_key = NULL` where `trial` isn't null and
+  `open_key` is set.
 
 Limits: a list property holds at most 200 entries, so a run whose record no longer fits is refused when it is finished. Take old lines out of it in the
 Ledger, then take over the new values.
@@ -407,6 +426,6 @@ Ledger, then take over the new values.
 ## Not part of it
 
 - Several characters in one run, or steps for somebody else than the object's owner and the Game Master.
-- A link between two linked objects, such as a child and its other parent.
+- A link between two objects that both exist already. Only a new object can be linked with others.
 - More than one procedure for an entity type.
 - A roll whose chosen value is gone after its dice fell (renamed or removed in the Ledger while the run was open): the step stays open, and a Game Master opens the page again.

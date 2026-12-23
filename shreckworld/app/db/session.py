@@ -45,6 +45,9 @@ def create_schema() -> None:
             for name, definition in {"google_event_calendar_id": "VARCHAR(255)", "google_event_connection_id": "VARCHAR(36)", "meet_policy_version": "INTEGER NOT NULL DEFAULT 0"}.items():
                 if name not in columns:
                     connection.execute(text(f"ALTER TABLE shrecktables_sessions ADD COLUMN {name} {definition}"))
+        if "game_engine_procedures" in inspector.get_table_names():
+            if "trial" not in {column["name"] for column in inspector.get_columns("game_engine_procedures")}:
+                connection.execute(text("ALTER TABLE game_engine_procedures ADD COLUMN trial JSON"))
         if "shreckworld_document_chunks" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_document_chunks")}
             additions = {

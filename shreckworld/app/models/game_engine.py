@@ -323,9 +323,12 @@ class GameContest(Base):
     document: Mapped[dict] = mapped_column(JSON, nullable=False)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    fighters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # {"object_id", "name"}
+    fighters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # {"object_id", "name", "npc", "healed"}
     # `app.services.game_contests`: who meets whom, the round being played, the rounds before it, the losses.
     bouts: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    prize: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    # Worked out when the contest is finished: {"id", "fighter", "parts", "amount", "status", ...}.
+    awards: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False, index=True)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)

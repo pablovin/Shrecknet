@@ -1,12 +1,15 @@
 """Contests of a world: bouts between two objects, played round by round (Documentation/Architecture/CONTESTS.md).
 
 Business rules:
-- a Game Master sets a contest up, starts it, decides what the rules leave open and takes a round back;
+- a Game Master sets a contest up, starts it, finishes it, decides what the rules leave open and takes a round back;
 - a side is played by whoever may change its object's values: its owner, a Game Master or an administrator;
 - both sides choose hidden, then each rolls its own dice on the server; the second roll works the round out
   with the rules in play in the world. These rules may write nothing;
+- the winners of two bouts meet in the next stage until one is left; a changed result takes a later bout back
+  only while nobody has chosen there;
+- an NPC is played by Game Masters, has the document's values and keeps its losses in the contest;
 - what a side lost stays with the bout as an open loss, counted by the next rounds, until who may change the
-  sheet takes it with the document's `harm` rule, or a Game Master waives it.
+  sheet takes it with the document's `harm` rule, or a Game Master waives it. Awards wait the same way.
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameContest
 from app.models.ontology_studio import OntologyEntity
 from app.schemas.contest import ContestDocument, Kind
-from app.schemas.game_contests import ContestCreate
+from app.schemas.game_contests import ContestCreate, ContestUpdate, FighterWrite
 from app.schemas.game_rules import LiveRunCreate
 from app.services import contest_engine as engine
 from app.services import game_play as play
@@ -71,7 +74,7 @@ def _runner(session: Session, world: WorldScope, objects: list[dict[str, Any]], 
         if rule_engine.effect_targets(document, loader):
             raise ContestError(f"The rule {name!r} changes a sheet, which a round never does")
         items = [item for item in document["inputs"] if item["kind"] in rule_engine.OBJECT_KINDS]
-        given = dict(zip((item["key"] for item in items), (objects[side], objects[1 - side])))
+        given = dict(zip((item["key"] for item in items), (objects[side], objects[1 - side]), strict=False))
         properties = {}
         if skill is not None:
             prop = blueprint.property_named(str(objects[side]["entity_id"]), skill)[0]
@@ -106,8 +109,8 @@ def overview(session: Session, world: WorldScope) -> dict[str, Any]:
 
 
 def summary(row: GameContest) -> dict[str, Any]:
-    return {name: getattr(row, name) for name in ("id", "name", "kind", "status", "revision", "fighters", "created_by",
-                                                  "created_at", "updated_at")}
+    return {name: getattr(row, name) for name in ("id", "name", "kind", "status", "revision", "fighters", "prize",
+                                                  "created_by", "created_at", "updated_at")} | {"champion": _champion(row)}
 
 
 def get(session: Session, world: WorldScope, contest_id: str) -> GameContest:
@@ -122,38 +125,165 @@ def _only_game_masters(principal: ShrecknetPrincipal) -> None:
         raise HTTPException(403, "Only a Game Master or an administrator can do this")
 
 
-def create(session: Session, world: WorldScope, payload: ContestCreate, principal: ShrecknetPrincipal, token: str,
-           read_object: ObjectReader) -> GameContest:
-    _only_game_masters(principal)
-    if len(set(payload.fighters)) != len(payload.fighters):
-        raise HTTPException(422, "Nobody fights against themselves")
+def _setup(session: Session, world: WorldScope, payload: ContestCreate, token: str, read_object: ObjectReader) -> dict[str, Any]:
+    """The columns that a draft's payload fills, checked against the blueprint and the document."""
     ontology_id = world.active_ontology_id
     blueprint = rules.world_blueprint(session, ontology_id)
-    objects = [read_object(ontology_id, object_id, token) for object_id in payload.fighters]
-    owners = {_owner(blueprint, obj.entity_id) for obj in objects}
+    ids = [fighter.object_id for fighter in payload.fighters if fighter.object_id]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "Nobody fights against themselves")
+    objects = {object_id: read_object(ontology_id, object_id, token) for object_id in ids}
+    owners = {_owner(blueprint, obj.entity_id) for obj in objects.values()}
     if len(owners) != 1 or None in owners:
-        raise HTTPException(422, "The fighters need one type that has contests")
+        raise HTTPException(422, "The fighters need one type that has contests, and one of them a sheet")
     owner = owners.pop()
     content = session.get(OntologyEntity, owner).contest
     document = _document(content)
     with _refusals():
         kind = engine.kind_of(document, payload.kind)
         settings = engine.checked_settings(document, payload.settings)
-    row = GameContest(world_id=world.id, ontology_id=ontology_id, entity_id=owner, name=payload.name.strip() or document.title,
-                      document=content, kind=kind.key, settings=settings, created_by=principal.user_id, created_at=now(),
-                      fighters=[{"object_id": obj.id, "name": obj.alias} for obj in objects])
+    known = {npc.key for npc in document.npcs}
+
+    def fighter(given: FighterWrite) -> dict[str, Any]:
+        if given.npc is not None and given.npc not in known:
+            raise HTTPException(422, f"{document.title} has no NPC {given.npc!r}")
+        return {"object_id": given.object_id, "npc": given.npc, "healed": 0,
+                "name": objects[given.object_id].alias if given.object_id else given.name.strip()}
+
+    return {"entity_id": owner, "name": payload.name.strip() or document.title, "document": content, "kind": kind.key,
+            "settings": settings, "prize": payload.prize.strip(), "fighters": [fighter(given) for given in payload.fighters]}
+
+
+def create(session: Session, world: WorldScope, payload: ContestCreate, principal: ShrecknetPrincipal, token: str,
+           read_object: ObjectReader) -> GameContest:
+    _only_game_masters(principal)
+    row = GameContest(world_id=world.id, ontology_id=world.active_ontology_id, created_by=principal.user_id, created_at=now(),
+                      **_setup(session, world, payload, token, read_object))
     session.add(row)
     session.commit()
     session.refresh(row)
     return row
 
 
-def start(session: Session, row: GameContest, expected_revision: int, principal: ShrecknetPrincipal) -> GameContest:
+def update(session: Session, world: WorldScope, row: GameContest, payload: ContestUpdate, principal: ShrecknetPrincipal,
+           token: str, read_object: ObjectReader) -> GameContest:
+    _only_game_masters(principal)
+    _require(row, "draft", payload.expected_revision)
+    save(session, row, "draft", WHAT, **_setup(session, world, payload, token, read_object))
+    return row
+
+
+def start(session: Session, world: WorldScope, row: GameContest, expected_revision: int, order: list[int] | None,
+          principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
+          die: Callable[[int], int] = rules.roll_die) -> GameContest:
+    """Draw the first stage, by lot or in the Game Master's order."""
     _only_game_masters(principal)
     _require(row, "draft", expected_revision)
-    kind = engine.kind_of(_document(row.document), row.kind)
-    save(session, row, "draft", WHAT, status="running", bouts=[_new_bout("1", (0, 1), kind)])
+    everybody = list(range(len(row.fighters)))
+    if order is not None and sorted(order) != everybody:
+        raise HTTPException(422, "The order names every fighter once")
+    document = _document(row.document)
+    kind = engine.kind_of(document, row.kind)
+    blueprint = rules.world_blueprint(session, row.ontology_id)
+    with _refusals():
+        for index in everybody:
+            _require_values(blueprint, kind, _fighter_object(blueprint, document, row, index, token, read_object))
+    if order is None:
+        order = everybody
+        for last in range(len(order) - 1, 0, -1):
+            other = die(last + 1) - 1
+            order[last], order[other] = order[other], order[last]
+    bouts = [_new_bout(1, slot, pair, kind) for slot, pair in enumerate(engine.bracket(order), 1)]
+    _advance(bouts, kind)
+    save(session, row, "draft", WHAT, status="running", bouts=bouts)
     return row
+
+
+def _require_values(blueprint: rule_engine.Blueprint, kind: Kind, obj: Mapping[str, Any]) -> None:
+    for name in kind.requires:
+        prop = blueprint.property_named(str(obj["entity_id"]), name)[0]
+        entry = (obj["values"].get(prop) or {}) if prop else {}
+        if entry.get(CURRENT_VALUE) is None and entry.get("maximum") is None:
+            raise ContestError(f"{obj['alias']} has no {name}, which a {kind.label} needs")
+
+
+def _fighter_object(blueprint: rule_engine.Blueprint, document: ContestDocument, row: GameContest, index: int, token: str,
+                    read_object: ObjectReader) -> dict[str, Any]:
+    """A fighter as the rules read it: its sheet, or an NPC's values under the names of the type's properties."""
+    fighter = row.fighters[index]
+    if fighter["object_id"]:
+        return read_object(row.ontology_id, fighter["object_id"], token).model_dump()
+    npc = next(npc for npc in document.npcs if npc.key == fighter["npc"])
+    values = {}
+    for name, value in npc.values.items():
+        prop = blueprint.property_named(row.entity_id, name)[0]
+        if prop is None:
+            raise ContestError(f"{npc.label}: there is no property named {name!r}")
+        values[prop] = {CURRENT_VALUE: value, "maximum": value}
+    return {"id": f"npc-{index}", "ontology_id": row.ontology_id, "entity_id": row.entity_id, "alias": fighter["name"],
+            "values": values, "revision": 0, "links": []}
+
+
+def heal(session: Session, row: GameContest, index: int, amount: int, expected_revision: int,
+         principal: ShrecknetPrincipal) -> GameContest:
+    """An NPC has no sheet to be healed on."""
+    _only_game_masters(principal)
+    _require(row, "running", expected_revision)
+    if not 0 <= index < len(row.fighters) or not row.fighters[index]["npc"]:
+        raise HTTPException(404, "NPC not found in this contest")
+    fighters = copy.deepcopy(row.fighters)
+    lost = _lost(row.bouts, index, ("kept",))
+    fighters[index]["healed"] = min(lost, fighters[index]["healed"] + amount)
+    save(session, row, "running", WHAT, fighters=fighters)
+    return row
+
+
+def _lost(bouts: list[dict[str, Any]], fighter: int, statuses: tuple[str, ...]) -> int:
+    return sum(loss["amount"] for bout in bouts for loss in bout["losses"]
+               if bout["fighters"][loss["side"]] == fighter and loss["status"] in statuses)
+
+
+def _champion(row: GameContest) -> int | None:
+    final = max(row.bouts, key=lambda bout: bout["stage"], default=None)
+    if final is None or final["winner"] is None or sum(bout["stage"] == final["stage"] for bout in row.bouts) != 1:
+        return None
+    return final["fighters"][final["winner"]]
+
+
+def finish(session: Session, row: GameContest, expected_revision: int, principal: ShrecknetPrincipal) -> GameContest:
+    """End a contest that has its champion, and work out what every fighter with a sheet earned."""
+    _only_game_masters(principal)
+    _require(row, "running", expected_revision)
+    champion = _champion(row)
+    if champion is None:
+        raise HTTPException(409, "The last bout isn't over yet")
+    with _refusals():
+        awards = _awards(row, _document(row.document), champion)
+    save(session, row, "running", WHAT, status="finished", awards=awards)
+    return row
+
+
+def _awards(row: GameContest, document: ContestDocument, champion: int) -> list[dict[str, Any]]:
+    if document.awards is None:
+        return []
+    taking_part = engine.award_amount(document.awards.taking_part, row.settings)
+    first = engine.award_amount(document.awards.champion, row.settings)
+    found = []
+    for index, fighter in enumerate(row.fighters):
+        if not fighter["object_id"]:
+            continue
+        parts = [{"kind": "taking_part", "amount": taking_part, "bout": None}]
+        for bout in row.bouts:
+            if bout["winner"] is not None and bout["fighters"][bout["winner"]] == index and bout["rounds"]:
+                parts.append({"kind": "bout", "bout": bout["key"],
+                              "amount": min(played["sides"][bout["winner"]]["worth"] for played in bout["rounds"])})
+        if index == champion:
+            parts.append({"kind": "champion", "amount": first, "bout": None})
+        parts = [part for part in parts if part["amount"]]
+        if parts:
+            found.append({"id": str(uuid4()), "fighter": index, "parts": parts, "amount": sum(part["amount"] for part in parts),
+                          **_OPEN})
+    return found
 
 
 def abandon(session: Session, row: GameContest, expected_revision: int, principal: ShrecknetPrincipal) -> None:
@@ -184,9 +314,43 @@ class _refusals:
 
 # --- Bouts ----------------------------------------------------------------------------------
 
-def _new_bout(key: str, fighters: tuple[int, int], kind: Kind) -> dict[str, Any]:
-    return {"key": key, "fighters": list(fighters), "status": "choosing", "round": 1, "winner": None, "ended": None,
-            "sides": [engine.new_side(kind) for _ in engine.SIDES], "chosen_by": [None, None], "rounds": [], "losses": []}
+_OPEN = {"status": "open", "execution_id": None, "by": None, "attempt": 0}
+
+
+def _new_bout(stage: int, slot: int, fighters: list[int | None], kind: Kind) -> dict[str, Any]:
+    bye = fighters[1] is None
+    return {"key": f"{stage}-{slot}", "stage": stage, "slot": slot, "fighters": list(fighters),
+            "status": "over" if bye else "choosing", "round": 1, "winner": 0 if bye else None, "ended": "bye" if bye else None,
+            "sides": [engine.new_side(kind) for _ in engine.SIDES], "chosen_by": [None, None], "dice": [None, None], "rounds": [],
+            "losses": []}
+
+
+def _untouched(bout: Mapping[str, Any]) -> bool:
+    return not bout["rounds"] and bout["winner"] is None and all(side["choice"] is None for side in bout["sides"])
+
+
+def _advance(bouts: list[dict[str, Any]], kind: Kind) -> None:
+    """Make the bouts that the results ask for, and take back those that they no longer do."""
+    stage = 1
+    while (count := sum(bout["stage"] == stage for bout in bouts)) > 1 or any(bout["stage"] > stage for bout in bouts):
+        by_slot = {bout["slot"]: bout for bout in bouts if bout["stage"] == stage}
+        later = {bout["slot"]: bout for bout in bouts if bout["stage"] == stage + 1}
+        first = sum(bout["stage"] == 1 for bout in bouts)
+        for slot in range(1, first // 2 ** stage + 1):
+            pair = [by_slot.get(2 * slot - 1), by_slot.get(2 * slot)]
+            ready = all(bout is not None and bout["winner"] is not None for bout in pair)
+            wanted = [bout["fighters"][bout["winner"]] for bout in pair] if ready else None
+            there = later.get(slot)
+            if there is not None and there["fighters"] != wanted:
+                if not _untouched(there):
+                    raise HTTPException(409, "The next bout has begun already")
+                bouts.remove(there)
+                there = None
+            if there is None and wanted is not None:
+                bouts.append(_new_bout(stage + 1, slot, wanted, kind))
+        if not count:
+            break
+        stage += 1
 
 
 class BoutCall:
@@ -197,20 +361,23 @@ class BoutCall:
         self.session, self.world, self.contest_id, self.bout = session, world, contest_id, bout
         self.principal, self.token, self.read_object = principal, token, read_object
 
-    def change(self, act: Callable[[GameContest, Kind, dict[str, Any]], None]) -> GameContest:
+    def change(self, act: Callable[[GameContest, Kind, dict[str, Any]], None],
+               statuses: tuple[str, ...] = ("running",)) -> GameContest:
         """Work on the bout as it is now. Both sides act at the same time, so a lost race is played again."""
         for attempt in range(ATTEMPTS):
             row = get(self.session, self.world, self.contest_id)
-            if row.status != "running":
+            if row.status not in statuses:
                 raise HTTPException(409, f"This contest is {row.status}")
             bouts = copy.deepcopy(row.bouts)
             bout = next((bout for bout in bouts if bout["key"] == self.bout), None)
             if bout is None:
                 raise HTTPException(404, "Bout not found in this contest")
+            kind = engine.kind_of(_document(row.document), row.kind)
             with _refusals():
-                act(row, engine.kind_of(_document(row.document), row.kind), bout)
+                act(row, kind, bout)
+                _advance(bouts, kind)
             try:
-                save(self.session, row, "running", WHAT, bouts=bouts)
+                save(self.session, row, row.status, WHAT, bouts=bouts)
                 return row
             except HTTPException as exc:
                 if exc.status_code != 409 or attempt == ATTEMPTS - 1:
@@ -218,12 +385,18 @@ class BoutCall:
         raise AssertionError("unreachable")
 
     def objects(self, row: GameContest, bout: Mapping[str, Any]) -> list[dict[str, Any]]:
-        return [self.read_object(row.ontology_id, row.fighters[index]["object_id"], self.token).model_dump()
-                for index in bout["fighters"]]
+        blueprint, document = rules.world_blueprint(self.session, row.ontology_id), _document(row.document)
+        return [_fighter_object(blueprint, document, row, index, self.token, self.read_object) for index in bout["fighters"]]
 
     def require_side(self, row: GameContest, bout: Mapping[str, Any], side: int) -> None:
-        """Only who may change the sheet acts for it."""
-        fighter = row.fighters[bout["fighters"][side]]
+        self.require_fighter(row, bout["fighters"][side])
+
+    def require_fighter(self, row: GameContest, index: int) -> None:
+        """Only who may change the sheet acts for it; an NPC is the Game Masters'."""
+        fighter = row.fighters[index]
+        if fighter["npc"]:
+            _only_game_masters(self.principal)
+            return
         if not self.read_object(row.ontology_id, fighter["object_id"], self.token).can_change_values:
             raise HTTPException(403, f"Only the owner of {fighter['name']}, a Game Master or an administrator can do this")
 
@@ -263,26 +436,28 @@ def roll(call: BoutCall, number: int, side: int, die: Callable[[int], int] = rul
         now_ = _round(row, kind, bout)
         before = [dict(one["state"]) for one in bout["sides"]]
         blueprint = rules.world_blueprint(call.session, row.ontology_id)
-        run = _runner(call.session, call.world, _weakened(blueprint, call.objects(row, bout), kind, bout), die)
+        run = _runner(call.session, call.world, _weakened(blueprint, call.objects(row, bout), kind, row, bout), die)
         found = engine.roll_side(now_, side, run)
         bout.setdefault("dice", [None, None])[side] = found["dice"]
         if any(one["roll"] is None for one in bout["sides"]):
             return
         now_.shared = engine.throw_shared(kind, die)
         results = engine.work_out(now_, run)
-        _close_round(bout, now_, before, results)
+        npcs = [bool(row.fighters[index]["npc"]) for index in bout["fighters"]]
+        _close_round(bout, now_, before, results, npcs)
 
     return call.change(act)
 
 
-def _weakened(blueprint: rule_engine.Blueprint, objects: list[dict[str, Any]], kind: Kind,
+def _weakened(blueprint: rule_engine.Blueprint, objects: list[dict[str, Any]], kind: Kind, row: GameContest,
               bout: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The sheets with the losses that nobody has taken yet already counted."""
+    """The sheets with the losses that nobody has taken yet already counted, also those of other bouts."""
     if kind.harm is None:
         return objects
     for side, obj in enumerate(objects):
-        lost = sum(loss["amount"] for loss in bout["losses"] if loss["side"] == side and loss["status"] in ("open", "taking"))
-        if not lost:
+        index = bout["fighters"][side]
+        lost = _lost(row.bouts, index, ("open", "taking", "kept")) - row.fighters[index]["healed"]
+        if lost <= 0:
             continue
         prop = blueprint.property_named(str(obj["entity_id"]), kind.harm.property)[0]
         entry = dict(obj["values"].get(prop) or {})
@@ -294,18 +469,21 @@ def _weakened(blueprint: rule_engine.Blueprint, objects: list[dict[str, Any]], k
     return objects
 
 
-def _close_round(bout: dict[str, Any], played: Round, before: list[dict[str, Any]], results: list[Mapping[str, Any]]) -> None:
+def _close_round(bout: dict[str, Any], played: Round, before: list[dict[str, Any]], results: list[Mapping[str, Any]],
+                 npcs: list[bool]) -> None:
     number, sides = bout["round"], bout["sides"]
     standing = engine.verdict(played)
     bout["rounds"].append({"round": number, "shared": played.shared, "sides": [
         {"before": before[side], "choice": sides[side]["choice"], "chosen_by": bout["chosen_by"][side], "roll": sides[side]["roll"],
          "roll_dice": bout["dice"][side], "result": sides[side]["result"], "dice": results[side]["dice"],
-         "outcome": results[side]["outcome"], "state": sides[side]["state"]} for side in engine.SIDES]})
+         "outcome": results[side]["outcome"], "state": sides[side]["state"],
+         "worth": engine.worth_of(played, side)} for side in engine.SIDES]})
     for side in engine.SIDES:
         amount = engine.loss_of(played, side)
         if amount:
-            bout["losses"].append({"id": str(uuid4()), "side": side, "round": number, "amount": amount, "status": "open",
-                                   "execution_id": None, "by": None, "attempt": 0})
+            bout["losses"].append({"id": str(uuid4()), "side": side, "round": number, "amount": amount, **_OPEN,
+                                   # Nobody puts an NPC's loss on a sheet.
+                                   **({"status": "kept"} if npcs[side] else {})})
     if standing["over"]:
         bout.update(status="undecided" if standing["winner"] is None else "over", winner=standing["winner"],
                     ended=None if standing["winner"] is None else "rules")
@@ -365,38 +543,80 @@ def undo(call: BoutCall, number: int) -> GameContest:
 
 def settle_loss(call: BoutCall, loss_id: str, take: bool, write_object: ObjectWriter) -> GameContest:
     """Put a loss on the sheet with the document's rule, or waive it."""
+    def write(row: GameContest, loss: Mapping[str, Any]) -> Any:
+        kind = engine.kind_of(_document(row.document), row.kind)
+        bout = next(bout for bout in row.bouts if bout["key"] == call.bout)
+        return _write(call, row.fighters[bout["fighters"][loss["side"]]]["object_id"], kind.harm.rule,
+                      {**kind.harm.inputs, kind.harm.input: loss["amount"]}, f"loss:{loss['id']}:{loss['attempt']}", write_object)
+
+    def change(act: Callable[[GameContest, dict[str, Any], int], None]) -> GameContest:
+        def on_bout(row: GameContest, _kind: Kind, bout: dict[str, Any]) -> None:
+            loss = _found(bout["losses"], loss_id, "Loss not found in this bout")
+            act(row, loss, bout["fighters"][loss["side"]])
+        return call.change(on_bout, ("running", "finished"))
+
+    def find(row: GameContest) -> dict[str, Any]:
+        return _found(next(bout for bout in row.bouts if bout["key"] == call.bout)["losses"], loss_id, "")
+
+    return _settle(call, take, change, find, write)
+
+
+def settle_award(call: BoutCall, award_id: str, take: bool, write_object: ObjectWriter) -> GameContest:
+    """Put what a fighter earned on the sheet with the document's rule, or waive it."""
+    def write(row: GameContest, award: Mapping[str, Any]) -> Any:
+        awards = _document(row.document).awards
+        text = {awards.text: row.name} if awards.text else {}
+        return _write(call, row.fighters[award["fighter"]]["object_id"], awards.rule,
+                      {**awards.inputs, **text, awards.input: award["amount"]}, f"award:{award['id']}:{award['attempt']}", write_object)
+
+    def change(act: Callable[[GameContest, dict[str, Any], int], None]) -> GameContest:
+        for attempt in range(ATTEMPTS):
+            row = get(call.session, call.world, call.contest_id)
+            awards = copy.deepcopy(row.awards)
+            award = _found(awards, award_id, "Award not found in this contest")
+            act(row, award, award["fighter"])
+            try:
+                save(call.session, row, "finished", WHAT, awards=awards)
+                return row
+            except HTTPException:
+                if attempt == ATTEMPTS - 1:
+                    raise
+        raise AssertionError("unreachable")
+
+    return _settle(call, take, change, lambda row: _found(row.awards, award_id, ""), write)
+
+
+def _settle(call: BoutCall, take: bool, change: Callable[..., GameContest], find: Callable[[GameContest], dict[str, Any]],
+            write: Callable[[GameContest, Mapping[str, Any]], Any]) -> GameContest:
+    """Claim what waits, write it once, and say how that ended."""
     if not take:
         _only_game_masters(call.principal)
 
-    def begin(row: GameContest, kind: Kind, bout: dict[str, Any]) -> None:
-        loss = _loss(bout, loss_id)
-        call.require_side(row, bout, loss["side"])
+    def begin(row: GameContest, item: dict[str, Any], fighter: int) -> None:
+        call.require_fighter(row, fighter)
         # Who began to take it can go on after a lost answer: the run's key makes that harmless.
-        if loss["status"] != "open" and not (take and loss["status"] == "taking" and loss["by"] == call.principal.user_id):
-            raise HTTPException(409, "This loss was settled already" if loss["status"] != "taking" else "Somebody is taking this loss")
-        loss.update(status="taking" if take else "waived", by=call.principal.user_id)
+        again = take and item["status"] == "taking" and item["by"] == call.principal.user_id
+        if item["status"] != "open" and not again:
+            raise HTTPException(409, "Somebody is taking this" if item["status"] == "taking" else "This was settled already")
+        item.update(status="taking" if take else "waived", by=call.principal.user_id)
 
-    row = call.change(begin)
+    row = change(begin)
     if not take:
         return row
-    kind = engine.kind_of(_document(row.document), row.kind)
-    bout = next(bout for bout in row.bouts if bout["key"] == call.bout)
-    loss = _loss(bout, loss_id)
     try:
-        execution = _write_loss(call, row, kind, bout, loss, write_object)
+        execution = write(row, find(row))
         problem = next((effect.get("message") or "The sheet didn't take it" for effect in execution.effects
                         if effect["status"] in ("conflict", "failed")), None)
     except HTTPException as exc:
         execution, problem = None, exc
 
-    def end(_row: GameContest, _kind: Kind, now_: dict[str, Any]) -> None:
-        found = _loss(now_, loss_id)
+    def end(_row: GameContest, item: dict[str, Any], _fighter: int) -> None:
         if problem is None:
-            found.update(status="taken", execution_id=execution.id)
+            item.update(status="taken", execution_id=execution.id)
         else:  # another try is another run
-            found.update(status="open", by=None, attempt=found["attempt"] + 1)
+            item.update(status="open", by=None, attempt=item["attempt"] + 1)
 
-    row = call.change(end)
+    row = change(end)
     if isinstance(problem, HTTPException):
         raise problem
     if problem is not None:
@@ -404,23 +624,20 @@ def settle_loss(call: BoutCall, loss_id: str, take: bool, write_object: ObjectWr
     return row
 
 
-def _loss(bout: Mapping[str, Any], loss_id: str) -> dict[str, Any]:
-    found = next((loss for loss in bout["losses"] if loss["id"] == loss_id), None)
+def _found(items: list[dict[str, Any]], item_id: str, missing: str) -> dict[str, Any]:
+    found = next((item for item in items if item["id"] == item_id), None)
     if found is None:
-        raise HTTPException(404, "Loss not found in this bout")
+        raise HTTPException(404, missing)
     return found
 
 
-def _write_loss(call: BoutCall, row: GameContest, kind: Kind, bout: Mapping[str, Any], loss: Mapping[str, Any],
-                write_object: ObjectWriter) -> Any:
+def _write(call: BoutCall, object_id: str, rule: str, inputs: dict[str, Any], key: str, write_object: ObjectWriter) -> Any:
     version, entries, _ = rules.active_version(call.session, call.world)
-    entry = next((entry for entry in entries if entry["name"] == kind.harm.rule), None)
+    entry = next((entry for entry in entries if entry["name"] == rule), None)
     if version is None or entry is None:
-        raise HTTPException(422, f"The rule {kind.harm.rule!r} is not in play in this world")
-    object_id = row.fighters[bout["fighters"][loss["side"]]]["object_id"]
-    payload = LiveRunCreate(
-        version_id=version.id, idempotency_key=f"loss:{loss['id']}:{loss['attempt']}",
-        inputs={**kind.harm.inputs, rules.primary_key(entry["document"]): object_id, kind.harm.input: loss["amount"]})
+        raise HTTPException(422, f"The rule {rule!r} is not in play in this world")
+    payload = LiveRunCreate(version_id=version.id, idempotency_key=key,
+                            inputs={**inputs, rules.primary_key(entry["document"]): object_id})
     return play.live_run(call.session, call.world, entry["definition_id"], payload, call.principal, call.token,
                          call.read_object, write_object=write_object)[0]
 
@@ -430,6 +647,8 @@ def _write_loss(call: BoutCall, row: GameContest, kind: Kind, bout: Mapping[str,
 def read(row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
     kind = engine.kind_of(_document(row.document), row.kind)
     return {**summary(row), "document": row.document, "settings": row.settings, "game_master": is_game_master(principal),
+            "awards": [{name: award[name] for name in ("id", "fighter", "parts", "amount", "status", "execution_id")}
+                       for award in row.awards],
             "bouts": [_bout_read(row, kind, bout, principal) for bout in row.bouts]}
 
 
@@ -440,7 +659,7 @@ def _bout_read(row: GameContest, kind: Kind, bout: Mapping[str, Any], principal:
               "choice": one["choice"] if not hidden or bout["chosen_by"][side] == principal.user_id else None,
               "roll": one["roll"], "options": now_.options(side) if hidden else {}}
              for side, one in enumerate(bout["sides"])]
-    return {"key": bout["key"], "status": bout["status"], "round": bout["round"], "winner": bout["winner"],
+    return {"key": bout["key"], "stage": bout["stage"], "slot": bout["slot"], "status": bout["status"], "round": bout["round"], "winner": bout["winner"],
             "ended": bout["ended"], "sides": sides, "rounds": bout["rounds"],
             "losses": [{name: loss[name] for name in ("id", "side", "round", "amount", "status", "execution_id")}
                        for loss in bout["losses"]]}

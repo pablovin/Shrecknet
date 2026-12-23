@@ -174,3 +174,32 @@ def verdict(now: Round) -> dict[str, Any]:
         return {"over": True, "winner": 0 if points[0] > points[1] else 1}
     # Equal: another round, unless both are beaten.
     return {"over": out[0], "winner": None}
+
+
+def worth_of(now: Round, side: int) -> int:
+    """What the round says this side would earn for winning the bout."""
+    return whole(now.value(now.kind.worth, side), now.kind.label)
+
+
+def award_amount(expression: Any, settings: Mapping[str, Any]) -> int:
+    try:
+        return whole(ex.evaluate(expression, lambda item: settings[item["setting"]]), "Awards")
+    except ex.ExpressionError as exc:
+        raise ContestError(f"Awards: {exc}") from None
+
+
+def whole(value: Any, where: str) -> int:
+    if not ex.is_number(value) or value < 0:
+        raise ContestError(f"{where}: an award is a number that isn't negative")
+    return ex.round_half_up(value)
+
+
+def bracket(order: Sequence[int]) -> list[list[int | None]]:
+    """The pairs of the first stage. Byes fill it up to a power of two, spread over its halves."""
+    size = 2
+    while size < len(order):
+        size *= 2
+    slots = size // 2
+    byes = set([*range(0, slots, 2), *range(1, slots, 2)][:size - len(order)])
+    left = iter(order)
+    return [[next(left), None if slot in byes else next(left)] for slot in range(slots)]

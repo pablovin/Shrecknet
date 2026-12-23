@@ -198,26 +198,40 @@ See [ShreckWorld architecture](../Architecture/SHRECKWORLD.md) for service owner
 
 ## Contests
 
-Bouts between two objects, under `/api/v1/game-engine/worlds/{world_id}/contests`. The design and the document are in
+Bouts and tournaments, under `/api/v1/game-engine/worlds/{world_id}/contests`. The design and the document are in
 [Contests](../Architecture/CONTESTS.md). Every member of the world can read. "Side" is `0` or `1`; whoever may change that object's values
-(its owner, a Game Master or an administrator) acts for it, else `403`.
+(its owner, a Game Master or an administrator) acts for it, else `403`. Only Game Masters and administrators act for an NPC.
+
+A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least one of them has an `object_id`.
 
 | Method and path | Body | Result |
 | --- | --- | --- |
 | `GET /contests` | - | `{types: [{entity_id, entity_name, document}], contests: [ContestSummary]}`, the newest 50 that aren't abandoned. |
-| `POST /contests` | `{name, kind, settings?, fighters: [object id, object id]}` | `201 ContestRead`, a `draft`. Game Masters only. `422` for an unknown kind or setting, the same fighter twice, or a fighter whose type has no contest. |
+| `POST /contests` | `{name, kind, settings?, prize?, fighters}`, 2 to 32 fighters | `201 ContestRead`, a `draft`. Game Masters only. `422` for an unknown kind, setting or NPC, the same object twice, or fighters who don't share one type with a contest. |
+| `PUT /contests/{id}` | as `POST`, with `expected_revision` | `ContestRead`. Replaces everything of a draft. Game Masters only. |
 | `GET /contests/{id}` | - | `ContestRead`. |
-| `POST /contests/{id}/start` | `{expected_revision}` | `ContestRead`, `running`, with bout `"1"`. Game Masters only. |
+| `POST /contests/{id}/start` | `{expected_revision, order?}` | `ContestRead`, `running`, with the bouts of the first stage. `order` names the fighters' numbers, from 0, two by two; without it they are drawn by lot. Game Masters only. `422` when a fighter has no value for a property that the kind requires. |
+| `POST /contests/{id}/fighters/{index}/heal` | `{expected_revision, amount}` | `ContestRead`. Heals an NPC, at most what it lost. Game Masters only. |
+| `POST /contests/{id}/finish` | `{expected_revision}` | `ContestRead`, `finished`, with the awards. Game Masters only. `409` before the last bout is over. |
+| `POST /contests/{id}/awards/{award_id}` | `{take}` | `ContestRead`. `true` writes the award onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
 | `DELETE /contests/{id}?expected_revision={n}` | - | `204`; the contest is `abandoned`. Game Masters only. |
 | `POST /contests/{id}/bouts/{key}/choice` | `{round, side, choices: {choice: option}}` | `ContestRead`. Locks a side's choices; when both are locked the bout is `rolling`. |
 | `POST /contests/{id}/bouts/{key}/roll` | `{round, side}` | `ContestRead`. Rolls for a side; the second roll works the round out. |
 | `POST /contests/{id}/bouts/{key}/yield` | `{round, side}` | `ContestRead`. The other side wins. |
-| `POST /contests/{id}/bouts/{key}/decide` | `{round, winner}` | `ContestRead`. Game Masters only. |
-| `POST /contests/{id}/bouts/{key}/undo` | `{round}` | `ContestRead`. Takes the last played round back. Game Masters only; `409` when a loss of it stands on a sheet. |
+| `POST /contests/{id}/bouts/{key}/decide` | `{round, winner}` | `ContestRead`. Game Masters only. `409` when the bout is over. |
+| `POST /contests/{id}/bouts/{key}/undo` | `{round}` | `ContestRead`. Takes the last played round back. Game Masters only; `409` when a loss of it stands on a sheet, or when the next bout has begun. |
 | `POST /contests/{id}/bouts/{key}/losses/{loss_id}` | `{take}` | `ContestRead`. `true` writes the loss onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
 
 `409` also answers an action for another round than the current one, one out of turn, or one in a bout that is over; `422` a choice that
-isn't open and a rule that is missing or fails. A bout has `key`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,
-`ended` (`rules`, `yield`, `game_master`), `sides` (`fighter`, `state`, `chosen`, `choice`, `roll`, `options`), `rounds` (choices, dice,
+isn't open and a rule that is missing or fails.
+
+A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `finished`, `abandoned`), `revision`, `fighters` (`object_id`,
+`name`, `npc`, `healed`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
+`document`, `settings`, `bouts`, `awards` (`id`, `fighter`, `parts`, `amount`, `status`, `execution_id`) and `game_master`. A part of an award
+is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
+
+A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,
+`ended` (`rules`, `yield`, `game_master`, `bye`), `sides` (`fighter`, `state`, `chosen`, `choice`, `roll`, `options`), `rounds` (choices, dice,
 results and states of every played round) and `losses` (`id`, `side`, `round`, `amount`, `status`, `execution_id`). `choice` is `null`
-while the other side hasn't chosen, except for the user who locked it.
+while the other side hasn't chosen, except for the user who locked it. `fighter` is `null` beside a bye. A loss is `open`, `taking`,
+`taken`, `waived` or, of an NPC, `kept`; an award has the same statuses without `kept`.

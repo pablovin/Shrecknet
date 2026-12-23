@@ -137,8 +137,9 @@ def roll_side(now: Round, side: int, run: RunRule) -> Mapping[str, Any]:
     return found
 
 
-def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, int]:
-    return {key: throw(text, roll)["total"] for key, text in kind.shared.items()}
+def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, dict[str, Any]]:
+    """What is thrown once for both sides, by key, as `throw` gives it. A round takes the totals."""
+    return {key: throw(text, roll) for key, text in kind.shared.items()}
 
 
 def work_out(now: Round, run: RunRule) -> list[Mapping[str, Any]]:

@@ -105,6 +105,9 @@ class SideRead(Strict):
     chosen: bool
     choice: dict[str, str] | None
     roll: dict[str, Any] | None
+    # Who threw this side's dice in the open round, and the dice; null in a bout that is older than they are.
+    rolled_by: str | None = None
+    roll_dice: list[dict[str, Any]] | None = None
     options: dict[str, list[str]]
 
 

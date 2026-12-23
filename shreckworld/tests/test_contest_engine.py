@@ -96,7 +96,7 @@ class Bout:
             self.sides[side]["choice"] = engine.check_choice(now, side, dict(zip(("arm", "stance"), choice)))
         for side in engine.SIDES:
             engine.roll_side(now, side, self.run)
-        now.shared = engine.throw_shared(self.kind, lambda _sides: floor)
+        now.shared = {key: thrown["total"] for key, thrown in engine.throw_shared(self.kind, lambda _sides: floor).items()}
         engine.work_out(now, self.run)
         self.now = now
         return engine.verdict(now)

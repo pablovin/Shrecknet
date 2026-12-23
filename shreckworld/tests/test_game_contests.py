@@ -548,7 +548,8 @@ def test_the_score_of_the_bouts_goes_onto_the_sheet_with_the_award(lists):
     before = [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)]
     for award, who in zip(ended["awards"], "34"):
         call(who, "POST", f"/{contest['id']}/awards/{award['id']}", take=True)
-    assert [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)] == [before[0] + 15, before[1] + 6]
+    assert [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)] == [
+        before[0] + ended["awards"][0]["amount"] + 10, before[1] + ended["awards"][1]["amount"] + 1]
 
 
 def test_a_score_needs_the_rule_of_the_awards(lists):

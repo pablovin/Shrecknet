@@ -421,7 +421,7 @@ def test_a_changed_result_takes_the_next_bout_back_until_it_has_begun(lists):
     assert pairs(contest)["2-1"] == [0, 1]
     contest = act(call, "gm", contest, "undo", key="1-1", round=1)
     assert "2-1" not in pairs(contest)
-    contest = fight(call, rolls, contest, "1-1", 1, [3, 12, 2])
+    contest = fight(call, rolls, contest, "1-1", 1, [3, 9, 2])
     assert pairs(contest)["2-1"] == [2, 1]
     act(call, "gm", contest, "choice", key="2-1", round=1, side=0, choices={"how": "plain"})
     act(call, "gm", contest, "undo", 409, key="1-1", round=1)

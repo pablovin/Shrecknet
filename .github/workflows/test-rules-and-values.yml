@@ -7,6 +7,12 @@ on:
       - "shreckworld/app/services/game_*.py"
       - "shrecknet/app/services/knowledge_graph_*.py"
       - "shrecknet/tests/test_knowledge_graph_formulas.py"
+      - "Documentation/Engineering/GAME_SYSTEM_RECIPES.md"
+      - "scripts/install_game_system.py"
+      - "shreckworld/app/services/ontology_bundles.py"
+      - "shreckworld/app/schemas/ontology_bundles.py"
+      - "shreckworld/app/schemas/sheet_layout.py"
+      - "shreckworld/tests/test_game_system_recipes.py"
       - ".github/workflows/test-rules-and-values.yml"
   workflow_dispatch:
 
@@ -36,3 +42,27 @@ jobs:
       - name: Calculated values of objects
         working-directory: shrecknet
         run: python -m pytest --noconftest tests/test_knowledge_graph_formulas.py -q
+
+  game-system-recipes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest "SQLAlchemy>=2.0,<2.1" "pydantic>=2.6,<3" \
+            "pydantic-settings>=2.2,<3" "fastapi>=0.110,<0.112" \
+            "httpx>=0.27,<0.29" "neo4j>=5.20,<7" "celery>=5.3,<6" "python-multipart>=0.0.9,<1" \
+            "python-jose[cryptography]>=3.3,<4" "python-dotenv>=1,<2" "PyYAML>=6" "PyMuPDF>=1.24,<2" "PyPDF2>=3,<4"
+          python -m pip install -e ./shreckconfig --no-deps
+          python -m pip install -e ./shreckdoc --no-deps
+          python -m pip install -e ./shreckrules --no-deps
+      - name: Compile the installer
+        run: python -m compileall -q scripts/install_game_system.py
+      - name: The documented recipes roll, and a package installs into an empty world
+        working-directory: shreckworld
+        run: python -m pytest tests/test_game_system_recipes.py -q

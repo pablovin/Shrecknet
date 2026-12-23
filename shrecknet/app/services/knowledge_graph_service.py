@@ -66,7 +66,7 @@ from app.services.knowledge_graph_store import (
     StoredBatch,
     encode_values,
 )
-from app.services.media_service import ImageValidationError, MediaService
+from app.services.media_service import MAX_BACKDROP_SIZE, ImageValidationError, MediaService
 
 MAX_VALUES_JSON_CHARS = 512_000
 PICTURE_CATEGORY = "knowledge-graph"  # folder under the media root
@@ -350,6 +350,17 @@ class KnowledgeGraphService:
             if stored_in(await self.store.get(ontology_id, object_id)) != url:
                 file.unlink(missing_ok=True)
             raise
+
+    async def store_backdrop(self, ontology_id: int, upload: UploadFile, *, media: MediaService, actor: User) -> str:
+        """Store a wide picture that belongs to no object, such as the one behind a tournament. Returns its address."""
+        await self._require_ontology(ontology_id)
+        if not (_is_game_master(actor) or _is_admin(actor)):
+            raise KGForbidden("Only a Game Master or an admin can upload a background picture")
+        try:
+            return (await media.save_picture(upload, category=PICTURE_CATEGORY, identifier=f"world-{ontology_id}",
+                                             max_size=MAX_BACKDROP_SIZE))[0]
+        except ImageValidationError as exc:
+            raise KGInvalid(str(exc)) from exc
 
     async def delete_object(self, ontology_id: int, object_id: str, *, actor: User) -> None:
         await self._require_ontology(ontology_id)

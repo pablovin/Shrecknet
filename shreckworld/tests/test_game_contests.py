@@ -31,6 +31,9 @@ TAKE = {"format": "shreck-rule/1", "inputs": [ME, STRENGTH, NUMBER("amount")],
         "steps": [READ, {"id": "left", "op": "compute", "expr": {"sub": [V("left_before"), V("amount")]}}],
         "outcomes": [{"key": "done", "label": "Taken", "effects": [{"op": "set", "property": "strength", "value": V("left")}]}]}
 EARN = {**TAKE, "steps": [READ, {"id": "left", "op": "compute", "expr": {"add": [V("left_before"), V("amount")]}}]}
+# Shows in STR what arrived: the amount, ten for each bout won and one for each lost.
+SCORE = {**TAKE, "inputs": [ME, STRENGTH, *map(NUMBER, ("amount", "won", "lost"))],
+         "steps": [READ, {"id": "left", "op": "compute", "expr": {"add": [V("left_before"), V("amount"), {"mul": [V("won"), 10]}, V("lost")]}}]}
 
 DOCUMENT = {
     "format": "shreck-contest/1", "title": "Match",
@@ -58,7 +61,7 @@ def lists(world, kg_objects, kg_writes):  # noqa: F811
     client, headers, ids, rolls = world
     _as("admin")
     _publish(client, headers, *(_create(client, headers, name, document) for name, document in (
-        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Earn", EARN), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
+        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Earn", EARN), ("Score", SCORE), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
          "steps": [READ, {"id": "left", "op": "compute", "expr": V("mine")}]}))))
     set_document(ids["character"], DOCUMENT)
 
@@ -337,7 +340,7 @@ def test_existing_databases_gain_the_column_and_the_table(tmp_path, monkeypatch)
     create_schema()
     create_schema()
     assert "contest" in {c["name"] for c in inspect(engine).get_columns("shreckworld_ontology_entities")}
-    assert {"prize", "awards"} <= {c["name"] for c in inspect(engine).get_columns("game_engine_contests")}
+    assert {"prize", "awards", "background"} <= {c["name"] for c in inspect(engine).get_columns("game_engine_contests")}
     engine.dispose()
 
 
@@ -467,3 +470,93 @@ def test_a_fighter_needs_what_the_bout_requires(lists):
     call, _, _, _, _ = lists
     made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[BOTH[0], {"npc": "ghost", "name": "Bo"}])
     assert "Bo has no STR" in call("gm", "POST", f"/{made['id']}/start", 422, expected_revision=1)["detail"]
+
+
+def test_a_side_with_nothing_to_choose_rolls_at_once(lists):
+    call, rolls, _, ids, _ = lists
+    single = copy.deepcopy(DOCUMENT)
+    options = single["kinds"][0]["choices"][0]["options"]
+    options[1]["when"] = {"gte": [{"own": "won"}, 1]}  # the careful way opens to who is ahead
+    set_document(ids["character"], single)
+    contest = begin(call)
+    bout = contest["bouts"][0]
+    assert bout["status"] == "rolling" and [side["choice"] for side in bout["sides"]] == [{"how": "plain"}] * 2
+    rolls[:] = [12]
+    act(call, "3", contest, "roll", round=1, side=0)
+    rolls[:] = [5, 3]
+    bout = act(call, "4", contest, "roll", round=1, side=1)["bouts"][0]
+    # Percival is ahead and has a choice now; Gawain has none.
+    assert (bout["round"], bout["status"], [side["chosen"] for side in bout["sides"]]) == (2, "choosing", [False, True])
+    assert bout["rounds"][0]["sides"][0]["chosen_by"] is None
+    act(call, "4", contest, "choice", 409, round=2, side=1, choices={"how": "plain"})
+    assert act(call, "3", contest, "choice", round=2, side=0, choices={"how": "careful"})["bouts"][0]["status"] == "rolling"
+    # Taken back, the first round is again one without a choice.
+    assert act(call, "gm", contest, "undo", round=1)["bouts"][0]["status"] == "rolling"
+
+
+def test_a_final_that_only_waits_for_dice_can_still_be_taken_back(lists):
+    call, _, _, ids, _ = lists
+    single = copy.deepcopy(DOCUMENT)
+    single["kinds"][0]["choices"][0]["options"][1]["when"] = {"gt": [{"own": "won"}, 9]}
+    set_document(ids["character"], single)
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[*BOTH, {"npc": "squire", "name": "Kay"}])
+    contest = call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"], order=[0, 1, 2])
+    key = next(bout["key"] for bout in contest["bouts"] if bout["ended"] is None)
+    final = act(call, "gm", contest, "decide", key=key, round=1, winner=0)["bouts"][-1]
+    assert (final["stage"], final["status"]) == (2, "rolling")
+    assert {bout["stage"] for bout in act(call, "gm", contest, "undo", key=key, round=1)["bouts"]} == {1}
+
+
+def test_the_pictures_of_the_fighters_and_behind_the_page(lists):
+    call, _, _, ids, _ = lists
+    arms = "/media/knowledge-graph/arms_1.webp"
+    # A number is no address.
+    set_document(ids["character"], {**DOCUMENT, "picture": "Sword", "theme": {"paper": "#f8e4c5"}})
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=BOTH)
+    assert [one["picture"] for one in made["fighters"]] == [None, None] and made["background"] is None
+    assert made["document"]["theme"]["paper"] == "#f8e4c5"
+    path = "/media/knowledge-graph/world-7_ab-c.webp"
+    url = f"/{made['id']}/background"
+    call("3", "PUT", url, 403, expected_revision=1, background=path)
+    for wrong in ("https://elsewhere.example/a.webp", "/media/knowledge-graph/../a.webp", "//x/media/knowledge-graph/a.webp"):
+        call("gm", "PUT", url, 422, expected_revision=1, background=wrong)
+    call("gm", "PUT", url, 409, expected_revision=7, background=path)
+    assert call("gm", "PUT", url, expected_revision=1, background=path)["background"] == path
+    assert call("gm", "PUT", url, expected_revision=2, background=None)["background"] is None
+    from app.schemas.contest import ContestDocument
+    from app.services.game_contests import _picture
+
+    class Named:
+        def property_named(self, _entity, name):
+            return ("p", None) if name == "Arms" else (None, None)
+    document = ContestDocument.model_validate({**DOCUMENT, "picture": "Arms"})
+    assert _picture(Named(), document, {"entity_id": "e", "values": {"p": {"current_value": arms}}}) == arms
+    assert _picture(Named(), document, {"entity_id": "e", "values": {}}) is None
+
+
+def test_the_score_of_the_bouts_goes_onto_the_sheet_with_the_award(lists):
+    call, rolls, objects, ids, _ = lists
+    scored = copy.deepcopy(DOCUMENT)
+
+    scored["awards"] = {"rule": "Score", "input": "amount", "taking_part": 5}
+    scored["kinds"][0]["tally"] = {"won": "won", "lost": "lost"}
+    set_document(ids["character"], scored)
+    contest = begin(call, rounds=1)
+    done = play(call, rolls, contest, 1, [12, 5, 1])
+    ended = call("gm", "POST", f"/{contest['id']}/finish", expected_revision=done["revision"])
+    assert [(award["fighter"], award["won"], award["lost"]) for award in ended["awards"]] == [(0, 1, 0), (1, 0, 1)]
+    before = [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)]
+    for award, who in zip(ended["awards"], "34"):
+        call(who, "POST", f"/{contest['id']}/awards/{award['id']}", take=True)
+    assert [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)] == [
+        before[0] + ended["awards"][0]["amount"] + 10, before[1] + ended["awards"][1]["amount"] + 1]
+
+
+def test_a_score_needs_the_rule_of_the_awards(lists):
+    from app.schemas.contest import ContestDocument
+    scored = copy.deepcopy(DOCUMENT)
+    scored["kinds"][0]["tally"] = {"won": "won", "lost": "lost"}
+    ContestDocument.model_validate(scored)
+    del scored["awards"]
+    with pytest.raises(ValueError, match="tally"):
+        ContestDocument.model_validate(scored)

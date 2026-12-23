@@ -114,3 +114,16 @@ async def test_pictures_are_uploaded_and_the_portrait_can_be_removed():
                                                "property_id": (None, "arms")}}),
         ("PATCH", "/knight", {"json": {"expected_revision": 6, "values": {}, "node_avatar_url": None}}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_backdrop_belongs_to_no_object():
+    sent = []
+
+    async def request(method, path, **kwargs):
+        sent.append((method, path, kwargs))
+        return {"url": "/media/knowledge-graph/world-3_a.webp"}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    assert await api.store_backdrop(3, b"png", filename="field.png") == "/media/knowledge-graph/world-3_a.webp"
+    assert sent == [("POST", "/knowledge-graph/ontologies/3/backdrops", {"files": {"file": ("field.png", b"png")}})]

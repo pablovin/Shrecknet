@@ -95,6 +95,11 @@ class KGObjectPage(BaseModel):
     blueprint_revision: int
 
 
+class KGBackdropRead(BaseModel):
+    """Where an uploaded picture that belongs to no object was stored."""
+    url: str
+
+
 class KGObjectRead(BaseModel):
     id: str
     ontology_id: int

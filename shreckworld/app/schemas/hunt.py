@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from app.schemas.contest import Constant, Expression, Npc, RuleCall, Setting, SheetLoss, operands
+from app.schemas.contest import AwardRule, Constant, Expression, Npc, RuleCall, Setting, SheetLoss, operands
 from app.schemas.sheet_layout import Theme
 from app.schemas.steps import DiceText, Help, Key, Label, Name, Strict, unique
 from shreckrules.dice import parse_dice
@@ -99,8 +99,71 @@ class Obstacles(Strict):
         return self
 
 
+class Weapon(Strict):
+    key: Key
+    label: Label
+    text: Help | None = None
+    # The property that is rolled.
+    skill: Name
+    # Values that the attack's expressions read as the hunter's.
+    set: dict[Key, Constant] = Field(default_factory=dict, max_length=10)
+
+
+class Blow(RuleCall):
+    """What somebody suffers from an attack. `own` is who suffers, `their` who strikes."""
+    # Reads the rule's variables as `result.<variable>` of `own`.
+    loss: Expression
+
+
+class AttackCase(Strict):
+    when: Expression | None = None
+    label: Label
+    # The quarry doesn't get away. It does when no attack of a round holds it.
+    holds: bool = False
+    hurt: list[Hurt] = Field(default_factory=list, max_length=4)
+    # When the quarry gets away: values that everybody who was there carries on.
+    set: dict[Key, Constant] = Field(default_factory=dict, max_length=10)
+
+
+class Attack(Strict):
+    """A hunter's attack at the quarry: both roll, then a rule says what the blows do."""
+    label: Label
+    text: Help | None = None
+    # Rolled with the chosen weapon's skill.
+    roll: RuleCall
+    against: SkillRoll
+    # What the quarry's roll counts as while it deals with somebody else, instead of rolling.
+    unopposed: dict[Name, Constant] = Field(default_factory=dict, max_length=10)
+    blow: Blow
+    # What the hunter suffers from the quarry, if it strikes too.
+    back: Blow | None = None
+    cases: list[AttackCase] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if any(case.when is None for case in self.cases[:-1]) or self.cases[-1].when is not None:
+            raise ValueError("every case but the last one needs a 'when'")
+        return self
+
+
+class Bay(Strict):
+    """What happens at the quarry, round by round."""
+    weapons: list[Weapon] = Field(min_length=1, max_length=20)
+    # How many may attack in the first round, and in every later one.
+    first: int = Field(default=1, ge=1, le=20)
+    attackers: int = Field(default=3, ge=1, le=20)
+    # While the quarry tries to get away, and once it has turned to fight.
+    strike: Attack
+    fight: Attack
+    # Read after a blow that hurt the quarry: it would rather get away than fight, and it is done for.
+    flees: Expression = False
+    falls: Expression
+
+
 class Quarry(Npc):
     text: Help | None = None
+    # Shared by those who hurt it, once it has fallen.
+    worth: int = Field(default=0, ge=0, le=100_000)
 
 
 class HuntDocument(Strict):
@@ -127,6 +190,9 @@ class HuntDocument(Strict):
     tired: Expression = False
     # What a hunter suffers waits until it is taken onto the sheet with this rule.
     harm: SheetLoss | None = None
+    # Without it a Game Master plays what happens at the quarry at the table.
+    bay: Bay | None = None
+    awards: AwardRule | None = None
 
     def steps(self) -> list[tuple[str, Step]]:
         tests = [(entry.label, entry.test) for entry in (self.obstacles.entries if self.obstacles else []) if entry.test]
@@ -135,12 +201,16 @@ class HuntDocument(Strict):
     def round_rules(self) -> set[str]:
         """The rules that only a hunt rolls: no sheet offers them."""
         used = {call.rule for _, step in self.steps() for call in (step.roll, step.against) if call}
+        used |= {call.rule for attack in self.attacks() for call in (attack.roll, attack.against, attack.blow, attack.back) if call}
         return used - {self.harm.rule if self.harm else None}
+
+    def attacks(self) -> list[Attack]:
+        return [self.bay.strike, self.bay.fight] if self.bay else []
 
     def carried(self) -> dict[str, Constant]:
         """Every value a case sets, as it is before that."""
         return {name: False if isinstance(value, bool) else 0
-                for _, step in self.steps() for case in step.cases for name, value in case.set.items()}
+                for step in [*(step for _, step in self.steps()), *self.attacks()] for case in step.cases for name, value in case.set.items()}
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -171,4 +241,35 @@ class HuntDocument(Strict):
                     raise ValueError(f"{where}: only an obstacle's test brings 'more'")
                 if self.harm is None and any(hurt.who == "hunter" for hurt in case.hurt):
                     raise ValueError(f"{where}: who is hurt needs the document's 'harm'")
+        self._check_bay(settings, carried)
         return self
+
+    def _check_bay(self, settings: set[str], carried: set[str]) -> None:
+        if self.bay is None:
+            return
+        if self.harm is None:
+            raise ValueError("bay: what the blows do needs the document's 'harm'")
+        unique("weapon", [weapon.key for weapon in self.bay.weapons])
+        given = {name for weapon in self.bay.weapons for name in weapon.set}
+        if given & {*carried, "attackers"}:
+            raise ValueError(f"bay: {sorted(given & {*carried, 'attackers'})[0]!r} is set by a weapon and has another meaning already")
+        hunter = {*carried, *given, "attackers"}
+
+        def check(where: str, content: object, own: tuple[set[str], str], their: tuple[set[str], str] = (set(), "-")) -> None:
+            for source, name in operands(content):
+                names, prefix = {"own": own, "their": their, "setting": (settings, "-"), "var": ({"round"}, "-")}.get(source, (set(), "-"))
+                if name not in names and not name.startswith(prefix):
+                    raise ValueError(f"bay: {where}: there is no {source} value {name!r}")
+
+        quarry = {"lost"}
+        for where, attack in (("strike", self.bay.strike), ("fight", self.bay.fight)):
+            for call in (attack.roll, attack.against):
+                check(where, call.inputs, (hunter, "-"))
+            check(where, [case.when for case in attack.cases], (hunter, "roll."), (quarry, "roll."))
+            check(where, attack.blow.inputs, (quarry, "roll."), (hunter, "roll."))
+            check(where, attack.blow.loss, (quarry, "result."))
+            if attack.back:
+                check(where, attack.back.inputs, (hunter, "roll."), (quarry, "roll."))
+                check(where, attack.back.loss, (hunter, "result."))
+        check("flees", self.bay.flees, (quarry, "result."))
+        check("falls", self.bay.falls, (quarry, "result."))

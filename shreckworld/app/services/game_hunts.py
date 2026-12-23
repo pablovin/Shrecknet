@@ -6,13 +6,14 @@ Business rules:
 - every roll is made on the server, with the rules in play in the world. These rules may write nothing;
 - what a hunter lost stays with the hunt as an open loss, counted by the next rolls, until who may change the
   sheet takes it with the document's `harm` rule, or a Game Master waives it;
+- what a fallen quarry is worth is shared by those who hurt it when the hunt is finished, and waits in the same way;
 - a Game Master takes the last actions back, unless a loss of theirs stands on a sheet already.
 """
 from __future__ import annotations
 
 import copy
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -52,7 +53,7 @@ def _document(content: Any) -> HuntDocument:
 
 
 def _hunt(row: GameHunt, state: dict[str, Any] | None = None) -> Hunt:
-    return Hunt(_document(row.document), row.settings, row.state if state is None else state)
+    return Hunt(_document(row.document), row.settings, row.state if state is None else state, row.quarry)
 
 
 def _quarry(document: HuntDocument, key: str) -> Quarry:
@@ -109,7 +110,7 @@ def create(call: common.Call, payload: HuntCreate) -> GameHunt:
             hunters.append({"object_id": obj["id"], "name": obj["alias"], "picture": common.picture_of(blueprint, document.picture, obj),
                             "skill": _number(blueprint, obj, document.begin.roll.skill)})
         state = new_state(hunters)
-        Hunt(document, settings, state).open("begin")
+        Hunt(document, settings, state, payload.quarry).open("begin")
     row = GameHunt(world_id=call.world.id, ontology_id=ontology_id, entity_id=owner, name=payload.name.strip() or document.title,
                    document=content, settings=settings, quarry=payload.quarry, state=state, created_by=call.principal.user_id, created_at=now())
     session.add(row)
@@ -149,6 +150,13 @@ def set_parties(call: common.Call, row: GameHunt, follows: list[int | None], exp
     return _act(call.session, row, lambda hunt: hunt.set_parties(follows))
 
 
+def attack(call: common.Call, row: GameHunt, hunters: list[int], target: int | None, expected_revision: int) -> GameHunt:
+    """A round at the quarry."""
+    common.only_game_masters(call.principal)
+    _require(row, "running", expected_revision=expected_revision)
+    return _act(call.session, row, lambda hunt: hunt.attack(hunters, target))
+
+
 def go_on(call: common.Call, row: GameHunt, skip: bool, expected_revision: int) -> GameHunt:
     """Close the hour."""
     common.only_game_masters(call.principal)
@@ -172,10 +180,11 @@ def undo(call: common.Call, row: GameHunt, expected_revision: int) -> GameHunt:
 
 
 def finish(call: common.Call, row: GameHunt, expected_revision: int) -> GameHunt:
-    """At any time: a Game Master may call the hunt off. What was lost can still be taken."""
+    """At any time: a Game Master may call the hunt off. Losses and awards can still be taken."""
     common.only_game_masters(call.principal)
     _require(row, "running", expected_revision=expected_revision)
-    save(call.session, row, "running", WHAT, status="finished", undo=[])
+    awards = [{**award, **common.OPEN} for award in _hunt(row).awards()]
+    save(call.session, row, "running", WHAT, status="finished", undo=[], state={**row.state, "awards": awards})
     return row
 
 
@@ -213,7 +222,7 @@ def _require_hunter(call: common.Call, row: GameHunt, index: int) -> None:
     call.require_owner(row.ontology_id, hunter["object_id"], hunter["name"])
 
 
-def roll(call: common.Call, hunt_id: str, task_id: str, die: Callable[[int], int] = rules.roll_die) -> GameHunt:
+def roll(call: common.Call, hunt_id: str, task_id: str, weapon: str | None = None, die: Callable[[int], int] = rules.roll_die) -> GameHunt:
     def act(row: GameHunt) -> GameHunt:
         _require(row, "running")
         index = next((at for at, hunter in enumerate(row.state["hunters"]) if hunter["tasks"] and hunter["tasks"][0]["id"] == task_id), None)
@@ -222,7 +231,7 @@ def roll(call: common.Call, hunt_id: str, task_id: str, die: Callable[[int], int
         _require_hunter(call, row, index)
         with common.refusals():
             run = common.runner(call.session, call.world, _objects(call, row, index), die)
-        return _act(call.session, row, lambda hunt: hunt.roll(index, run, die))
+        return _act(call.session, row, lambda hunt: hunt.roll(index, run, die, call.principal.user_id, weapon))
 
     return _again(call, hunt_id, act)
 
@@ -235,27 +244,30 @@ def _objects(call: common.Call, row: GameHunt, index: int) -> list[dict[str, Any
         lost = sum(loss["amount"] for loss in row.state["losses"] if loss["hunter"] == index and loss["status"] in ("open", "taking"))
         hunter = common.weakened(blueprint, hunter, document.harm.property, lost)
     quarry = _quarry(document, row.quarry)
-    return [hunter, common.npc_object(blueprint, quarry, row.ontology_id, row.entity_id, "quarry", quarry.label)]
+    beast = common.npc_object(blueprint, quarry, row.ontology_id, row.entity_id, "quarry", quarry.label)
+    return [hunter, common.weakened(blueprint, beast, document.harm.property, row.state["quarry"]["lost"]) if document.harm else beast]
 
 
-def settle_loss(call: common.Call, hunt_id: str, loss_id: str, take: bool, write_object: ObjectWriter) -> GameHunt:
-    """Put a loss on the sheet with the document's rule, or waive it."""
+def settle(call: common.Call, hunt_id: str, kind: Literal["losses", "awards"], item_id: str, take: bool, write_object: ObjectWriter) -> GameHunt:
+    """Put a loss or an award on the sheet with the document's rule, or waive it."""
     def change(act: Callable[[GameHunt, dict[str, Any]], None]) -> GameHunt:
         def on_hunt(row: GameHunt) -> GameHunt:
             _require(row, "running", "finished")
             state = copy.deepcopy(row.state)
-            act(row, common.found(state["losses"], loss_id, "Loss not found in this hunt"))
+            act(row, common.found(state[kind], item_id, f"{'Loss' if kind == 'losses' else 'Award'} not found in this hunt"))
             save(call.session, row, row.status, WHAT, state=state)
             return row
         return _again(call, hunt_id, on_hunt)
 
-    def write(row: GameHunt, loss: Mapping[str, Any]) -> Any:
-        harm = _document(row.document).harm
-        return call.write(row.state["hunters"][loss["hunter"]]["object_id"], harm.rule, {**harm.inputs, harm.input: loss["amount"]},
-                          f"hunt-loss:{loss['id']}:{loss['attempt']}", write_object)
+    def write(row: GameHunt, item: Mapping[str, Any]) -> Any:
+        document = _document(row.document)
+        rule = document.harm if kind == "losses" else document.awards
+        text = {document.awards.text: row.name} if kind == "awards" and document.awards.text else {}
+        return call.write(row.state["hunters"][item["hunter"]]["object_id"], rule.rule, {**rule.inputs, **text, rule.input: item["amount"]},
+                          f"hunt-{kind}:{item['id']}:{item['attempt']}", write_object)
 
-    return call.settle(take, change, lambda row: common.found(row.state["losses"], loss_id, ""),
-                       lambda row, loss: _require_hunter(call, row, loss["hunter"]), write)
+    return call.settle(take, change, lambda row: common.found(row.state[kind], item_id, ""),
+                       lambda row, item: _require_hunter(call, row, item["hunter"]), write)
 
 
 # --- Reading --------------------------------------------------------------------------------
@@ -268,8 +280,14 @@ def read(row: GameHunt, principal: ShrecknetPrincipal) -> dict[str, Any]:
 
     hunters = [{**{name: hunter[name] for name in ("object_id", "name", "picture", "place", "follows", "out", "state")},
                 "tasks": [task(item) for item in hunter["tasks"]]} for hunter in hunt.hunters]
-    running = row.status == "running"
+    running, quarry, bay = row.status == "running", row.state["quarry"], hunt.document.bay
+
+    def waiting(kind: str, *names: str) -> list[dict[str, Any]]:
+        return [{name: item[name] for name in ("id", "hunter", *names, "amount", "status", "execution_id")} for item in row.state[kind]]
+
     return {**summary(row), "document": row.document, "settings": row.settings, "hunters": hunters, "log": row.state["log"],
-            "losses": [{name: loss[name] for name in ("id", "hunter", "hour", "amount", "status", "execution_id")} for loss in row.state["losses"]],
+            "losses": waiting("losses", "hour"), "awards": waiting("awards"),
+            "bay": {**{name: quarry[name] for name in ("lost", "stance", "fallen", "hurt_by", "rounds")},
+                    "attackers": 0 if bay is None else bay.attackers if quarry["rounds"] else bay.first},
             "background": row.background, "parties_open": running and hunt.fresh, "can_undo": running and bool(row.undo),
             "game_master": is_game_master(principal)}

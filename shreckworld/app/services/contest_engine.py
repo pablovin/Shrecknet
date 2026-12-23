@@ -85,9 +85,11 @@ def evaluate(expression: Any, known: Mapping[str, Mapping[str, Any]], where: str
         raise ContestError(f"{where}: {exc}") from None
 
 
-def throw(text: str, roll: Callable[[int], int]) -> int:
+def throw(text: str, roll: Callable[[int], int]) -> dict[str, Any]:
+    """`{"dice", "faces", "total"}`: what was thrown, each die, and the sum with the flat part."""
     dice = parse_dice(text)
-    return sum(roll(dice.sides) for _ in range(dice.count)) + dice.bonus
+    faces = [roll(dice.sides) for _ in range(dice.count)]
+    return {"dice": text, "faces": faces, "total": sum(faces) + dice.bonus}
 
 
 class Round:
@@ -136,7 +138,7 @@ def roll_side(now: Round, side: int, run: RunRule) -> Mapping[str, Any]:
 
 
 def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, int]:
-    return {key: throw(text, roll) for key, text in kind.shared.items()}
+    return {key: throw(text, roll)["total"] for key, text in kind.shared.items()}
 
 
 def work_out(now: Round, run: RunRule) -> list[Mapping[str, Any]]:

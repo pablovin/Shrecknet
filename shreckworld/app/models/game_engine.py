@@ -355,7 +355,7 @@ class GameHunt(Base):
     document: Mapped[dict] = mapped_column(JSON, nullable=False)
     settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     quarry: Mapped[str] = mapped_column(String(40), nullable=False)
-    # `app.services.hunt_engine`: "phase", "hour", "hunters", "log" and "losses".
+    # `app.services.hunt_engine`: "phase", "hour", "hunters", "quarry", "log", "losses" and "awards".
     state: Mapped[dict] = mapped_column(JSON, nullable=False)
     # What the last actions changed: the state before each, with only the lengths of its log and losses.
     undo: Mapped[list] = mapped_column(JSON, default=list, nullable=False)

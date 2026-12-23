@@ -263,7 +263,9 @@ class GameProcedure(Base):
     entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
     object_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     object_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    # The object's id while the run is open or finishing, null afterwards.
+    # Of a trial, which is never written: {"key", "title", "past": [{"period", "label", "lines", "created"}]}.
+    trial: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # The object's id while the run is open or finishing, null afterwards. A trial has one for its user and object.
     open_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     # A copy: a later change to the blueprint's document doesn't reach runs that have begun.
     document: Mapped[dict] = mapped_column(JSON, nullable=False)

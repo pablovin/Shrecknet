@@ -337,7 +337,10 @@ class _Run(Evaluation):
         name = self.filled(item.name).strip()
         if not name or "{" in name:
             self.view.problem("Give the new one a name")
-        number = sum(bool(one.get("new")) for found in self.draft.linked.values() for one in found) + 1
+        # A trial goes on with objects that an earlier period created, under the ids they got there.
+        number, used = 1, {one["id"] for found in self.draft.linked.values() for one in found}
+        while f"new-{number}" in used:
+            number += 1
         links = [link for link in map(self.link_of, item.links) if link]
         items.append({"id": f"new-{number}", "name": name, "new": True, "released": False,
                       "values": {name: self.value(value) for name, value in item.set.items()},

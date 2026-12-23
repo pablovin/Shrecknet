@@ -145,12 +145,13 @@ administrators; others `403`). A run of another world is `404`.
 | Method and path | Request | Response / behavior |
 | --- | --- | --- |
 | `GET /objects/{object_id}/procedure` | — | `ProcedureRead`. `404` when neither the object's type nor an ancestor has a procedure. |
-| `POST /objects/{object_id}/procedure` | `{again?}` | `201 RunRead`. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
+| `POST /objects/{object_id}/procedure` | `{again?, trial?}` | `201 RunRead`. With `trial`, the key of one of the document's `trials`, a [trial](../Architecture/PROCEDURES.md#10-a-trial-is-a-run-that-is-never-written) begins: `409` when the caller has an open one with this object, `422` for an unknown key, and the refusals after this sentence don't apply. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
 | `GET /procedures/{id}` | — | `RunRead`. |
 | `PATCH /procedures/{id}` | `{expected_revision, answers}` | `RunRead`. `answers` is `{step: answer}`: each replaces that step's answer, `null` clears it. Only steps of the open page (`409`), and not those before a roll (`409`). `422` for an answer the step can't take, `403` for an option of a Game Master. An answer that is the stored one is always accepted. |
 | `POST /procedures/{id}/rolls` | `{expected_revision, step, repeat?}` | `RunRead`. Throws the dice of one step on the server, once (`409` afterwards). An `improve` or `tests` step that stopped at a full group goes on with its next die. `422` when the step has no dice, something before it on the page isn't done, or it isn't chosen what is rolled. With `repeat`, the `id` of a roll of a `tests` step, that roll is made again: `409` without a reroll left, when more dice have fallen since or it was repeated already, `422` when there is no such roll. |
 | `POST /procedures/{id}/close` | `{expected_revision, page}` | `RunRead`. Goes on from the open page; pages after it that ask for nothing are passed at once. `422` with `{message, errors: [{message}]}` while something is left to do. |
 | `POST /procedures/{id}/reopen` | `{expected_revision, page}` | `RunRead`. Game Masters and administrators only: opens this page and all after it. Their dice move to `past`. |
+| `POST /procedures/{id}/next` | `{expected_revision}` | `RunRead`. Only for a [trial](../Architecture/PROCEDURES.md#10-a-trial-is-a-run-that-is-never-written) whose pages are all closed (else `422`): the next period begins with what this one came to. `409` for an ordinary run, or after 30 periods. |
 | `POST /procedures/{id}/refresh` | `{expected_revision}` | `RunRead`. Takes over the values that the objects have now. `409` when the object is in another period by now. |
 | `POST /procedures/{id}/finish` | `{expected_revision, accept_problems?}` | `RunRead` with `status: "finished"`. Writes everything in one batch. Safe to repeat, also without knowing how the first try ended. |
 | `DELETE /procedures/{id}?expected_revision={n}` | — | `204`. Gives the run up (`abandoned`). Once dice were rolled, for Game Masters and administrators only. |
@@ -161,9 +162,12 @@ problem is that this period was finished, which a Game Master may overrule), `op
 `RunSummary` has `id`, `object_id`, `object_name`, `period`, `label`, `status` (`open`, `finishing`, `finished`, `abandoned`), `revision`, `created_by`,
 `created_at` and `updated_at`.
 
+`ProcedureRead` lists as `trials` what the document offers to try out: `[{key, title, text, open}]`, with the caller's own open trial or `null`. Trials aren't among its `runs`.
+
 `RunRead` adds:
 
-- `document`, the run's copy of the procedure document, and `answers`, as they are stored;
+- `trial`: `null`, or for a trial `{key, title, past}`. `past` has a `{period, label, lines: [{title, about, results}], created}` for each period that is over, oldest first; `created` holds the names of new objects;
+- `document`, the run's copy of the procedure document (of a trial only its pages), and `answers`, as they are stored;
 - `rolls`: `{step: {dice, by, at, repeated?}}`, and `past`: `[{step, dice, by, at, why}]`, dice that don't count any more (`why` is `changed`, `reopened` or `repeated`). `repeated` is `[{test, was}]`: the rolls made again, and their first die;
 - `rerolls_left`: how many rolls of `tests` steps may still be repeated. `0` for a run that is not `open`;
 - `closed`: page keys, `page`: the open one (`null` when every page is closed), and `locked`: its steps whose answers stand;

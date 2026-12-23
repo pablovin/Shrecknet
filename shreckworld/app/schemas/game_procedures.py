@@ -20,6 +20,8 @@ class Strict(BaseModel):
 class RunStart(Strict):
     again: bool = Field(default=False, description="Run a period that was finished already: Game Masters and "
                                                    "administrators only.")
+    trial: str | None = Field(default=None, min_length=1, max_length=40, description=(
+        "Try out some pages on a copy instead: the key of one of the document's `trials`. Nothing is ever written."))
 
 
 class _Versioned(Strict):
@@ -46,6 +48,10 @@ class RunRefresh(_Versioned):
     pass
 
 
+class RunNext(_Versioned):
+    pass
+
+
 class RunFinish(_Versioned):
     accept_problems: bool = Field(default=False, description="Finish although the blueprint lacks something that the "
                                                              "document names: Game Masters and administrators only.")
@@ -64,6 +70,14 @@ class RunSummary(Strict):
     updated_at: datetime
 
 
+class TrialRead(Strict):
+    """A trial that the object can go through, and the reader's own open one."""
+    key: str
+    title: str
+    text: str | None
+    open: RunSummary | None
+
+
 class ProcedureRead(Strict):
     """What an object can go through, and its runs, newest first."""
     title: str
@@ -75,6 +89,7 @@ class ProcedureRead(Strict):
     again: bool
     open: RunSummary | None
     runs: list[RunSummary]
+    trials: list[TrialRead]
 
 
 class CalculatedRead(Strict):
@@ -86,7 +101,30 @@ class CalculatedRead(Strict):
     problem: str | None = None
 
 
+class TrialLine(Strict):
+    title: str | None
+    # The linked object that the step was about.
+    about: str | None
+    results: list[str]
+
+
+class TrialPeriod(Strict):
+    period: int
+    label: str
+    lines: list[TrialLine]
+    created: list[str]
+
+
+class TrialState(Strict):
+    key: str
+    title: str
+    # The periods that are over, oldest first.
+    past: list[TrialPeriod]
+
+
 class RunRead(RunSummary):
+    # Set for a trial: it has only that trial's pages, and is never written.
+    trial: TrialState | None
     document: dict[str, Any]
     answers: dict[str, Any]
     rolls: dict[str, dict[str, Any]]

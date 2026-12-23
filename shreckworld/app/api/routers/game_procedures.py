@@ -17,7 +17,7 @@ from app.db.session import get_db
 from app.integrations import knowledge_graph
 from app.integrations.worlds import WorldScope
 from app.schemas.game_procedures import (
-    ProcedureRead, RunFinish, RunPage, RunPatch, RunRead, RunRefresh, RunRoll, RunStart,
+    ProcedureRead, RunFinish, RunNext, RunPage, RunPatch, RunRead, RunRefresh, RunRoll, RunStart,
 )
 from app.services import game_procedures as service
 
@@ -45,7 +45,7 @@ class _Call:
 
 @router.get("/objects/{object_id}/procedure", response_model=ProcedureRead)
 def overview(object_id: str, call: _Call = Depends()):
-    return service.overview(call.session, call.world, object_id, call.token, read_kg_object)
+    return service.overview(call.session, call.world, object_id, call.principal, call.token, read_kg_object)
 
 
 @router.post("/objects/{object_id}/procedure", response_model=RunRead, status_code=status.HTTP_201_CREATED)
@@ -90,6 +90,13 @@ def refresh(run_id: str, payload: RunRefresh, call: _Call = Depends()):
     """Take over the values that the objects have now."""
     row, obj = call.get(run_id)
     return call.read(service.refresh(call.session, row, obj, payload, call.token, read_kg_object), obj)
+
+
+@router.post("/procedures/{run_id}/next", response_model=RunRead)
+def next_period(run_id: str, payload: RunNext, call: _Call = Depends()):
+    """Go on with a trial: what it came to is where the next period begins. Nothing is written."""
+    row, obj = call.get(run_id)
+    return call.read(service.next_period(call.session, row, payload), obj)
 
 
 @router.post("/procedures/{run_id}/finish", response_model=RunRead)

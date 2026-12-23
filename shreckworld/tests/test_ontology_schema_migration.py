@@ -59,3 +59,15 @@ def test_new_violation_rolls_back_rebuild_and_restores_foreign_keys(tmp_path):
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
     assert not next(column for column in inspect(engine).get_columns("shreckworld_library_items") if column["name"] == "shreckworld_id")["nullable"]
     assert "ontology_items_migration" not in inspect(engine).get_table_names()
+
+
+def test_an_older_table_of_procedure_runs_gets_its_column_for_trials(tmp_path, monkeypatch):
+    from app.db import session
+    engine = create_engine(f"sqlite:///{tmp_path}/older.db")
+    monkeypatch.setattr(session, "_engine", lambda: engine)
+    session.create_schema()
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE game_engine_procedures DROP COLUMN trial")
+    session.create_schema()
+    session.create_schema()
+    assert "trial" in {column["name"] for column in inspect(engine).get_columns("game_engine_procedures")}

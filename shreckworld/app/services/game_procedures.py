@@ -15,6 +15,7 @@ Business rules (Documentation/Architecture/PROCEDURES.md):
 """
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +29,7 @@ from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectsChange
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameProcedure
 from app.models.ontology_studio import OntologyEntity
-from app.schemas.game_procedures import RunFinish, RunPage, RunPatch, RunRefresh, RunRoll, RunStart
+from app.schemas.game_procedures import RunFinish, RunNext, RunPage, RunPatch, RunRefresh, RunRoll, RunStart
 from app.schemas.procedure import ProcedureDocument
 from app.services import game_rules as rules
 from app.services import guided_drafts as drafts
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
 
 MAX_RUNS_SHOWN = 50
+MAX_TRIAL_PERIODS = 30
 WHAT = "The run"
 _OTHER_WAY = {"outgoing": "incoming", "incoming": "outgoing"}
 _PASSED = {"apply", "cases"}  # steps that ask for nothing; others say so with `idle`
@@ -72,6 +74,20 @@ def _find_document(session: Session, blueprint: Blueprint, entity_id: str) -> tu
     if row is None:
         raise HTTPException(404, f"{blueprint.entity_name(entity_id) or 'This type'} has no procedure in this world")
     return row.procedure, _document(row.procedure)
+
+
+def _document_of(row: GameProcedure) -> ProcedureDocument:
+    """The document that the run copied; of a trial only the pages it is about."""
+    document = _document(row.document)
+    if row.trial is None:
+        return document
+    wanted = next(trial.pages for trial in document.trials if trial.key == row.trial["key"])
+    return document.model_copy(update={"pages": [page for page in document.pages if page.key in wanted], "record": None})
+
+
+def _trial_key(object_id: str, user_id: Any) -> str:
+    """What makes a user's trial with an object the only open one; as long as the column allows."""
+    return "trial:" + hashlib.sha256(f"{user_id}:{object_id}".encode()).hexdigest()[:40]
 
 
 def _copy(blueprint: Blueprint, obj: KnowledgeGraphObject, slots: list[str]) -> dict[str, Any]:
@@ -127,14 +143,19 @@ def summary(row: GameProcedure) -> dict[str, Any]:
                                                   "created_by", "created_at", "updated_at")}}
 
 
-def overview(session: Session, world: WorldScope, object_id: str, token: str, read_object: ObjectReader) -> dict[str, Any]:
+def overview(session: Session, world: WorldScope, object_id: str, principal: ShrecknetPrincipal, token: str,
+             read_object: ObjectReader) -> dict[str, Any]:
     """Whether the object can begin a run now, and the runs it had."""
     obj = _object(world.active_ontology_id, object_id, token, read_object)
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
     _, document = _find_document(session, blueprint, obj.entity_id)
     rows = list(session.scalars(select(GameProcedure).where(
-        GameProcedure.world_id == world.id, GameProcedure.object_id == object_id,
+        GameProcedure.world_id == world.id, GameProcedure.object_id == object_id, GameProcedure.trial.is_(None),
     ).order_by(GameProcedure.created_at.desc(), GameProcedure.id.desc()).limit(MAX_RUNS_SHOWN)))
+    tried = session.scalar(select(GameProcedure).where(
+        GameProcedure.world_id == world.id, GameProcedure.open_key == _trial_key(object_id, principal.user_id)))
+    trials = [{"key": trial.key, "title": trial.title, "text": trial.text,
+               "open": summary(tried) if tried and tried.trial["key"] == trial.key else None} for trial in document.trials]
     start = (_take(blueprint, document, obj, token, read_object) if document.start_needs_linked()
              else {"object": _copy(blueprint, obj, []), "linked": {}})
     label = problem = None
@@ -148,7 +169,7 @@ def overview(session: Session, world: WorldScope, object_id: str, token: str, re
     except StepError as exc:
         problem = str(exc)
     return {"title": document.title, "text": document.text, "label": label, "problem": problem, "again": again,
-            "open": next((summary(row) for row in rows if row.open_key), None), "runs": [summary(row) for row in rows]}
+            "open": next((summary(row) for row in rows if row.open_key), None), "runs": [summary(row) for row in rows], "trials": trials}
 
 
 def _was_run(document: ProcedureDocument, start: Mapping[str, Any], period: int) -> bool:
@@ -210,14 +231,16 @@ def get(session: Session, world: WorldScope, run_id: str, token: str,
 
 def read(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, principal: ShrecknetPrincipal, token: str,
          change_objects: ObjectsChanger) -> dict[str, Any]:
-    """The run as the player sees it, with the blueprint's formulas worked out by a dry run."""
-    document = _document(row.document)
+    """The run as the player sees it, with the blueprint's formulas worked out by a dry run. A trial does without them:
+    after its first period its objects are no longer the stored ones."""
+    document = _document_of(row)
     state = _evaluate(row, document)
     calculated, problem, outdated, page = [], None, False, None
     if row.status == "open":
         page = current_page(document, state, row.closed or [])
         if page is not None:  # what later pages would change isn't told before they are reached
             state = _evaluate(row, document, until=page)
+    if row.status == "open" and row.trial is None:
         outdated = _outside(row.start, obj)
         blueprint = rules.world_blueprint(session, row.ontology_id)
         request, unknown = build_request(blueprint, row, state)
@@ -228,7 +251,9 @@ def read(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, princi
                               for found in _calculated(changed, blueprint)]
             except ObjectWriteError as exc:
                 outdated, problem = exc.conflict, str(exc)
-    return {**summary(row), "document": row.document, "answers": row.answers or {}, "rolls": row.rolls or {},
+    shown = row.document if row.trial is None else {
+        **row.document, "pages": [page for page in row.document["pages"] if page["key"] in {page.key for page in document.pages}]}
+    return {**summary(row), "trial": row.trial, "document": shown, "answers": row.answers or {}, "rolls": row.rolls or {},
             "past": row.past or [], "closed": row.closed or [], "page": page,
             "locked": locked_steps(state, row.rolls or {}, page), "reopened": row.reopened,
             "game_master": is_game_master(principal), "outdated": outdated, "draft": state, "calculated": calculated,
@@ -276,25 +301,30 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
         period = engine.period_of(document, begin)
     except StepError as exc:
         raise HTTPException(422, str(exc)) from exc
-    refusal = engine.refusal(document, begin, period)
+    trial = next((trial for trial in document.trials if trial.key == payload.trial), None)
+    if payload.trial is not None and trial is None:
+        raise HTTPException(422, f"{document.title} has no trial {payload.trial!r}")
+    refusal = None if trial else engine.refusal(document, begin, period)
     if refusal:
         raise HTTPException(422, refusal)
-    if _was_run(document, begin, period):
+    if not trial and _was_run(document, begin, period):
         label = _label(document, period)
         if not is_game_master(principal):
             raise HTTPException(403, f"{label} was finished already. Only a Game Master can run it again")
         if not payload.again:
             raise HTTPException(409, f"{label} was finished already. Say 'again' to run it once more")
-    state = engine.evaluate(document, begin, period, {}, {})
     row = GameProcedure(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=obj.entity_id, object_id=obj.id,
-                        object_name=obj.alias, open_key=obj.id, document=content, period=period, start=begin,
-                        closed=_pass(document, state, []), created_by=principal.user_id, created_at=now())
+                        object_name=obj.alias, open_key=_trial_key(obj.id, principal.user_id) if trial else obj.id,
+                        trial={"key": trial.key, "title": trial.title, "past": []} if trial else None,
+                        document=content, period=period, start=begin, created_by=principal.user_id, created_at=now())
+    document = _document_of(row)
+    row.closed = _pass(document, _evaluate(row, document), [])
     session.add(row)
     try:
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        raise HTTPException(409, f"{obj.alias} has an open run already. Go on with that one.") from exc
+        raise HTTPException(409, f"{obj.alias} has an open {'trial' if trial else 'run'} already. Go on with that one.") from exc
     session.refresh(row)
     return row, obj
 
@@ -310,7 +340,7 @@ def _require_page(document: ProcedureDocument, page: str | None, row: GameProced
 
 def change(session: Session, row: GameProcedure, payload: RunPatch, principal: ShrecknetPrincipal) -> GameProcedure:
     _require_open(row, payload.expected_revision)
-    document = _document(row.document)
+    document = _document_of(row)
     state, answers = _evaluate(row, document), dict(row.answers or {})
     page = current_page(document, state, row.closed or [])
     locked = locked_steps(state, row.rolls or {}, page)
@@ -352,7 +382,7 @@ def roll(session: Session, row: GameProcedure, payload: RunRoll, principal: Shre
          roll_die: Callable[[int], int] = rules.roll_die) -> GameProcedure:
     """Throw the dice of one step, once. Only dice that no longer fit are thrown again."""
     _require_open(row, payload.expected_revision)
-    document = _document(row.document)
+    document = _document_of(row)
     state, rolls, answers = _evaluate(row, document), dict(row.rolls or {}), dict(row.answers or {})
     page = current_page(document, state, row.closed or [])
     _require_page(document, page, row, payload.step)
@@ -410,7 +440,7 @@ def _repeat(session: Session, row: GameProcedure, payload: RunRoll, document: Pr
 def close(session: Session, row: GameProcedure, payload: RunPage) -> GameProcedure:
     """Go on from the open page. Pages after it that ask for nothing are passed at once."""
     _require_open(row, payload.expected_revision)
-    document = _document(row.document)
+    document = _document_of(row)
     state = _evaluate(row, document)
     if payload.page != current_page(document, state, row.closed or []):
         raise HTTPException(409, "This isn't the open page")
@@ -425,9 +455,9 @@ def close(session: Session, row: GameProcedure, payload: RunPage) -> GameProcedu
 def reopen(session: Session, row: GameProcedure, payload: RunPage, principal: ShrecknetPrincipal) -> GameProcedure:
     """A Game Master opens a closed page again, and with it all that follow. Their dice move to `past`."""
     _require_open(row, payload.expected_revision)
-    if not is_game_master(principal):
+    if row.trial is None and not is_game_master(principal):
         raise HTTPException(403, "Only a Game Master or an administrator can open a page again")
-    document = _document(row.document)
+    document = _document_of(row)
     keys = [page.key for page in document.pages]
     if payload.page not in keys:
         raise HTTPException(422, f"There is no page {payload.page!r}")
@@ -453,7 +483,8 @@ def refresh(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, pay
             read_object: ObjectReader) -> GameProcedure:
     """Take over the values that the objects have now. Answers and dice stay; everything is worked out again."""
     _require_open(row, payload.expected_revision)
-    document = _document(row.document)
+    _require_real(row)
+    document = _document_of(row)
     begin = _take(rules.world_blueprint(session, row.ontology_id), document, obj, token, read_object)
     try:
         period = engine.period_of(document, begin)
@@ -469,11 +500,49 @@ def refresh(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, pay
                  closed=_pass(document, state, [key for key in row.closed or [] if key in done]))
 
 
+def _require_real(row: GameProcedure) -> None:
+    if row.trial is not None:
+        raise HTTPException(409, "This is a trial: nothing of it is written")
+
+
+def next_period(session: Session, row: GameProcedure, payload: RunNext) -> GameProcedure:
+    """A trial goes on from what this period came to. What happened stays as lines to read."""
+    _require_open(row, payload.expected_revision)
+    if row.trial is None:
+        raise HTTPException(409, "Only a trial goes on like this. Finish the run instead.")
+    if len(row.trial["past"]) >= MAX_TRIAL_PERIODS:
+        raise HTTPException(409, f"A trial has at most {MAX_TRIAL_PERIODS} periods")
+    document = _document_of(row)
+    state = _evaluate(row, document)
+    if current_page(document, state, row.closed or []) is not None:
+        raise HTTPException(422, "Go through every page first")
+    titles = {step.key: getattr(step, "title", None) for _, step in document.steps()}
+    lines = [{"title": titles.get(bare_key(step["key"])), "about": (step.get("about") or {}).get("name"),
+              "results": step["results"]} for step in state["steps"] if step.get("results")]
+    created = [item["name"] for items in state["linked"].values() for item in items if item.get("new") and not item["released"]]
+    over = {"period": row.period, "label": _label(document, row.period), "lines": lines, "created": created}
+    row.trial = {**row.trial, "past": [*row.trial["past"], over]}
+    row.start, row.period = _carried_on(row, state), row.period + 1
+    row.answers, row.rolls, row.past = {}, {}, []
+    return _save(session, row, closed=_pass(document, _evaluate(row, document), []))
+
+
+def _carried_on(row: GameProcedure, state: Mapping[str, Any]) -> dict[str, Any]:
+    """The copy that the next period of a trial begins with. Created objects are like the others from now on."""
+    def linked(item: Mapping[str, Any]) -> dict[str, Any]:
+        kept = {key: value for key, value in item.items() if key not in ("new", "released", "links")}
+        return {**kept, "entries": item.get("entries") or {}, "marks": item.get("marks") or []}
+
+    return {"object": {**row.start["object"], "values": state["values"], "entries": state["entries"],
+                       "marks": [list(key) for key in state["marks"]]},
+            "linked": {key: [linked(item) for item in items if not item["released"]] for key, items in state["linked"].items()}}
+
+
 def abandon(session: Session, row: GameProcedure, expected_revision: int, principal: ShrecknetPrincipal) -> None:
     if row.status == "abandoned":
         return
     _require_open(row, expected_revision)
-    if (row.rolls or row.past) and not is_game_master(principal):
+    if row.trial is None and (row.rolls or row.past) and not is_game_master(principal):
         raise HTTPException(403, "Dice were rolled in this run, so only a Game Master can give it up")
     _save(session, row, status="abandoned", open_key=None)
 
@@ -603,10 +672,11 @@ def finish(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, payl
     """Write everything the run changed. Finishing again, also after an unknown end, writes nothing twice."""
     if row.status == "finished":
         return row
+    _require_real(row)
     again = row.status == "finishing"
     if not again:
         _require_open(row, payload.expected_revision)
-        document = _document(row.document)
+        document = _document_of(row)
         state = _evaluate(row, document)
         if current_page(document, state, row.closed or []) is not None:
             raise HTTPException(422, "Go through every page first")

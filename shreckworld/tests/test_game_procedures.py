@@ -383,7 +383,7 @@ def words(problems):
 def test_the_overview_says_what_can_be_started(world):
     call, _, _ = world
     assert call("GET") == {"title": "Service", "text": "Once a year.", "label": "Service 42", "problem": None, "again": False,
-                           "open": None, "runs": []}
+                           "open": None, "runs": [], "trials": []}
     run = call("POST", status=201)
     seen = call("GET")
     assert seen["open"] == seen["runs"][0] and len(seen["runs"]) == 1
@@ -964,3 +964,77 @@ def test_a_new_cart_is_linked_with_an_old_one(world, ids):
     old, new = {"object_id": "wag"}, {"ref": "new-2"}
     assert request["links"][2:] == [{"relationship_id": ids["pulls"], "source": new, "target": old},
                                     {"relationship_id": ids["pulls"], "source": old, "target": new}]
+
+
+TRIAL = {"key": "trips", "title": "Only the trips", "pages": ["trip", "after"]}
+FOUND = {"key": "found", "kind": "apply", "new": [{"linked": "carts", "name": "Found {period}", "set": {"Load": 9}}]}
+
+
+@pytest.fixture
+def trial(world, ids):
+    call, graph, dice = world
+    document = {**changed(["pages", 2, "steps", 2], FOUND), "trials": [TRIAL]}
+    edit(lambda db, revision: studio.update_entity(db, 7, ids["Machine"], {"procedure": document}, revision, "1"))
+    return call, graph, dice
+
+
+def trip(call, dice, run, luck):
+    return close(call, roll(call, dice, answer(call, run, place={"option": "sea"}), "luck", luck), "trip")
+
+
+def test_a_trial_goes_on_from_year_to_year_and_writes_nothing(trial):
+    call, graph, dice = trial
+    run = call("POST", status=201, trial="trips")
+    assert (run["trial"], run["page"], run["period"]) == ({"key": "trips", "title": "Only the trips", "past": []}, "trip", 42)
+    assert [page["key"] for page in run["document"]["pages"]] == ["trip", "after"]
+    act(call, run, "next", 422)  # the page isn't done yet
+    run = trip(call, dice, run, 1)
+    assert run["page"] is None and run["draft"]["values"]["Rust"] == 2
+    act(call, run, "finish", 409)
+    act(call, run, "refresh", 409)
+    run = act(call, run, "next")
+    assert (run["period"], run["label"], run["page"], run["answers"], run["rolls"]) == (43, "Service 43", "trip", {}, {})
+    assert run["trial"]["past"] == [{"period": 42, "label": "Service 42", "created": ["Found 42"], "lines": [
+        {"title": None, "about": None, "results": ["Lost a cart"]}]}]
+    run = trip(call, dice, run, 1)
+    # Old was lost, Wag wears on, what was found in the first year is an ordinary cart, and ids stay apart.
+    assert [(cart["id"], cart["name"], cart["values"]["Load"]) for cart in run["draft"]["linked"]["carts"] if not cart["released"]] == [
+        ("wag", "Wag", 0), ("new-1", "Found 42", 7), ("new-2", "Found 43", 8)]
+    assert run["draft"]["values"]["Rust"] == 4
+    assert [line["object"] for line in run["draft"]["changes"] if line["kind"] == "created"] == ["Found 43"]
+    assert graph.sent == []
+
+
+def test_a_trial_stands_beside_the_run_and_ends_when_the_player_likes(trial):
+    call, graph, dice = trial
+    real, run = call("POST", status=201), call("POST", status=201, trial="trips")
+    call("POST", status=409, trial="trips")
+    call("POST", status=422, trial="nothing")
+    act(call, real, "next", 409)
+    seen = call("GET")
+    assert seen["open"]["id"] == real["id"] and [one["id"] for one in seen["runs"]] == [real["id"]]
+    assert [(one["key"], one["open"]["id"]) for one in seen["trials"]] == [("trips", run["id"])]
+    _as("admin", "1")  # a trial is a person's own
+    assert call("GET")["trials"][0]["open"] is None
+    other = call("POST", status=201, trial="trips")
+    _as("player", "3")
+    run = trip(call, dice, run, 4)
+    run = act(call, run, "reopen", page="trip")  # nothing is at stake, so a player may
+    assert run["page"] == "trip" and run["rolls"] == {}
+    run = roll(call, dice, run, "luck", 4)
+    call("DELETE", f"/procedures/{run['id']}", 204, params={"expected_revision": run["revision"]})
+    assert call("GET")["trials"][0]["open"] is None and other["id"] != run["id"]
+    assert graph.sent == []
+
+
+def test_a_trial_needs_no_new_year(trial, ids):
+    call, graph, _ = trial
+    graph.objects["bolt"].values[ids["Age"]]["current_value"] = 0
+    call("POST", status=422)
+    assert call("POST", status=201, trial="trips")["page"] == "trip"
+
+
+def test_a_trial_names_pages_that_exist(ids, world):
+    from app.schemas.procedure import ProcedureDocument
+    with pytest.raises(ValueError, match="no page"):
+        ProcedureDocument.model_validate({**DOCUMENT, "trials": [{**TRIAL, "pages": ["nowhere"]}]})

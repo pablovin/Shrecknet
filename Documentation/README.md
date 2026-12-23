@@ -161,6 +161,8 @@ System architecture and design documentation
 Repository-wide development and maintenance policy
 - [Change and Documentation Policy](./Engineering/CHANGE_AND_DOCUMENTATION_POLICY.md)
   - Required code, test, and documentation updates for each kind of change
+- [Adding a game system](./Engineering/ADDING_A_GAME_SYSTEM.md) - From a rulebook to a playable system: scope, rules on paper, fit check, modelling, slices, tests, traps, and packing it for other worlds with `scripts/install_game_system.py`
+- [Game system recipes](./Engineering/GAME_SYSTEM_RECIPES.md) - Tested JSON for common mechanics: attribute + skill, exploding dice, counting dice, damage and armour, ammunition, experience, percentile dice, advantage
 
 ### [Scene-Centric Memory](./SceneCentricMemory/)
 Temporal modeling docs for canonical Scene and Milestone representation

@@ -232,9 +232,11 @@ A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `fini
 is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
 
 A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,
-`ended` (`rules`, `yield`, `game_master`, `bye`), `sides` (`fighter`, `state`, `chosen`, `choice`, `roll`, `options`), `rounds` (choices, dice,
+`ended` (`rules`, `yield`, `game_master`, `bye`), `sides` (`fighter`, `state`, `chosen`, `choice`, `roll`, `roll_dice`, `rolled_by`, `options`), `rounds` (choices, dice,
 results and states of every played round) and `losses` (`id`, `side`, `round`, `amount`, `status`, `execution_id`). `choice` is `null`
-while the other side hasn't chosen, except for the user who locked it. `fighter` is `null` beside a bye. A loss is `open`, `taking`,
+while the other side hasn't chosen, except for the user who locked it. `roll_dice` are the dice of a side's roll in the open round and
+`rolled_by` is the user who threw them; everybody sees both at once, and the played round keeps them. A played round also has
+`shared_dice` (`dice`, `faces`, `total`): what was thrown once for both sides. In a bout older than these fields they are `null` or absent. `fighter` is `null` beside a bye. A loss is `open`, `taking`,
 `taken`, `waived` or, of an NPC, `kept`; an award has the same statuses without `kept`.
 
 ## Hunts

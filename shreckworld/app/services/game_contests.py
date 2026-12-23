@@ -270,8 +270,8 @@ def _new_bout(stage: int, slot: int, fighters: list[int | None], kind: Kind) -> 
     bye = fighters[1] is None
     return {"key": f"{stage}-{slot}", "stage": stage, "slot": slot, "fighters": list(fighters),
             "status": "over" if bye else "choosing", "round": 1, "winner": 0 if bye else None, "ended": "bye" if bye else None,
-            "sides": [engine.new_side(kind) for _ in engine.SIDES], "chosen_by": [None, None], "dice": [None, None], "rounds": [],
-            "losses": []}
+            "sides": [engine.new_side(kind) for _ in engine.SIDES], "chosen_by": [None, None], "rolled_by": [None, None],
+            "dice": [None, None], "rounds": [], "losses": []}
 
 
 def _untouched(bout: Mapping[str, Any]) -> bool:
@@ -403,12 +403,14 @@ def roll(call: BoutCall, number: int, side: int, die: Callable[[int], int] = rul
         run = common.runner(call.session, call.world, _weakened(blueprint, call.objects(row, bout), kind, row, bout), die)
         found = engine.roll_side(now_, side, run)
         bout.setdefault("dice", [None, None])[side] = found["dice"]
+        bout.setdefault("rolled_by", [None, None])[side] = call.principal.user_id
         if any(one["roll"] is None for one in bout["sides"]):
             return
-        now_.shared = engine.throw_shared(kind, die)
+        shared = engine.throw_shared(kind, die)
+        now_.shared = {key: thrown["total"] for key, thrown in shared.items()}
         results = engine.work_out(now_, run)
         npcs = [bool(row.fighters[index]["npc"]) for index in bout["fighters"]]
-        _close_round(bout, now_, before, results, npcs)
+        _close_round(bout, now_, before, results, npcs, list(shared.values()))
 
     return call.change(act)
 
@@ -424,12 +426,12 @@ def _weakened(blueprint: rule_engine.Blueprint, objects: list[dict[str, Any]], k
 
 
 def _close_round(bout: dict[str, Any], played: Round, before: list[dict[str, Any]], results: list[Mapping[str, Any]],
-                 npcs: list[bool]) -> None:
+                 npcs: list[bool], shared_dice: list[dict[str, Any]]) -> None:
     number, sides = bout["round"], bout["sides"]
     standing = engine.verdict(played)
-    bout["rounds"].append({"round": number, "shared": played.shared, "sides": [
+    bout["rounds"].append({"round": number, "shared": played.shared, "shared_dice": shared_dice, "sides": [
         {"before": before[side], "choice": sides[side]["choice"], "chosen_by": bout["chosen_by"][side], "roll": sides[side]["roll"],
-         "roll_dice": bout["dice"][side], "result": sides[side]["result"], "dice": results[side]["dice"],
+         "rolled_by": bout["rolled_by"][side], "roll_dice": bout["dice"][side], "result": sides[side]["result"], "dice": results[side]["dice"],
          "outcome": results[side]["outcome"], "state": sides[side]["state"],
          "worth": engine.worth_of(played, side)} for side in engine.SIDES]})
     for side in engine.SIDES:
@@ -450,7 +452,7 @@ def _close_round(bout: dict[str, Any], played: Round, before: list[dict[str, Any
 def _next_round(bout: dict[str, Any], number: int) -> None:
     for side in bout["sides"]:
         side.update(choice=None, roll=None, result=None)
-    bout.update(status="choosing", round=number, chosen_by=[None, None], dice=[None, None])
+    bout.update(status="choosing", round=number, chosen_by=[None, None], rolled_by=[None, None], dice=[None, None])
 
 
 def give_up(call: BoutCall, number: int, side: int) -> GameContest:
@@ -563,12 +565,17 @@ def read(row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
             "bouts": [_bout_read(row, kind, bout, principal) for bout in row.bouts]}
 
 
+# Both sides of a bout that was stored before it kept its dice or who threw them.
+NOBODY = (None, None)
+
+
 def _bout_read(row: GameContest, kind: Kind, bout: Mapping[str, Any], principal: ShrecknetPrincipal) -> dict[str, Any]:
     now_ = _round(row, kind, bout)
     hidden = bout["status"] == "choosing"
     sides = [{"fighter": bout["fighters"][side], "state": one["state"], "chosen": one["choice"] is not None,
               "choice": one["choice"] if not hidden or bout["chosen_by"][side] == principal.user_id else None,
-              "roll": one["roll"], "options": now_.options(side) if hidden else {}}
+              "roll": one["roll"], "rolled_by": bout.get("rolled_by", NOBODY)[side], "roll_dice": bout.get("dice", NOBODY)[side],
+              "options": now_.options(side) if hidden else {}}
              for side, one in enumerate(bout["sides"])]
     return {"key": bout["key"], "stage": bout["stage"], "slot": bout["slot"], "status": bout["status"], "round": bout["round"], "winner": bout["winner"],
             "ended": bout["ended"], "sides": sides, "rounds": bout["rounds"],

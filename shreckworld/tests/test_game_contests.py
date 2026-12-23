@@ -485,6 +485,7 @@ def test_a_side_with_nothing_to_choose_rolls_at_once(lists):
     act(call, "3", contest, "roll", round=1, side=0)
     rolls[:] = [5, 3]
     bout = act(call, "4", contest, "roll", round=1, side=1)["bouts"][0]
+    assert [side["rolled_by"] for side in bout["rounds"][0]["sides"]] == ["3", "4"]
     # Percival is ahead and has a choice now; Gawain has none.
     assert (bout["round"], bout["status"], [side["chosen"] for side in bout["sides"]]) == (2, "choosing", [False, True])
     assert bout["rounds"][0]["sides"][0]["chosen_by"] is None
@@ -492,6 +493,43 @@ def test_a_side_with_nothing_to_choose_rolls_at_once(lists):
     assert act(call, "3", contest, "choice", round=2, side=0, choices={"how": "careful"})["bouts"][0]["status"] == "rolling"
     # Taken back, the first round is again one without a choice.
     assert act(call, "gm", contest, "undo", round=1)["bouts"][0]["status"] == "rolling"
+
+
+def test_everybody_sees_who_threw_which_dice(lists, world):  # noqa: F811
+    call, rolls, _, ids, _ = lists
+    shared = copy.deepcopy(DOCUMENT)
+    shared["kinds"][0]["shared"] = {"wind": "2D6+1"}
+    set_document(ids["character"], shared)
+    contest = begin(call)
+    for user, side in (("3", 0), ("4", 1)):
+        bout = act(call, user, contest, "choice", round=1, side=side, choices={"how": "plain"})["bouts"][0]
+    assert [(one["rolled_by"], one["roll_dice"]) for one in bout["sides"]] == [(None, None)] * 2
+    rolls[:] = [12]
+    act(call, "gm", contest, "roll", round=1, side=0)
+    # Also the other player, while the round is still open.
+    bout = call("4", "GET", f"/{contest['id']}")["bouts"][0]
+    assert bout["sides"][0]["rolled_by"] == "9" and bout["sides"][0]["roll_dice"][0]["rolls"] == [12]
+    assert bout["sides"][1]["rolled_by"] is None
+    rolls[:] = [5, 2, 6, 3]
+    bout = act(call, "4", contest, "roll", round=1, side=1)["bouts"][0]
+    played = bout["rounds"][0]
+    assert played["shared"] == {"wind": 9} and played["shared_dice"] == [{"dice": "2D6+1", "faces": [2, 6], "total": 9}]
+    assert [side["rolled_by"] for side in played["sides"]] == ["9", "4"]
+    assert [(one["rolled_by"], one["roll_dice"]) for one in bout["sides"]] == [(None, None)] * 2
+
+
+def test_a_bout_from_before_the_dice_had_a_thrower_goes_on(lists, world):  # noqa: F811
+    call, rolls, _, _, _ = lists
+    contest = begin(call)
+    with service.session_factory()() as session:
+        row = session.get(GameContest, contest["id"])
+        row.bouts = [{key: value for key, value in bout.items() if key not in ("rolled_by", "dice")} for bout in row.bouts]
+        session.commit()
+    assert call("3", "GET", f"/{contest['id']}")["bouts"][0]["sides"][0]["rolled_by"] is None
+    for user, side in (("3", 0), ("4", 1)):
+        act(call, user, contest, "choice", round=1, side=side, choices={"how": "plain"})
+    rolls[:] = [12]
+    assert act(call, "3", contest, "roll", round=1, side=0)["bouts"][0]["sides"][0]["rolled_by"] == "3"
 
 
 def test_a_final_that_only_waits_for_dice_can_still_be_taken_back(lists):

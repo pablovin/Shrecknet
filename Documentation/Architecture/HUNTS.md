@@ -1,6 +1,6 @@
 # Hunts
 
-Status: the document, the whole hunt and its API are built in ShreckWorld. The ShreckOS page is not built yet. This page is the canonical design and the contract of the `shreck-hunt/1` document.
+Status: built in ShreckWorld; its page is in ShreckOS (`src/features/hunts`, beside the tournaments above the character sheets). This page is the canonical design and the contract of the `shreck-hunt/1` document.
 
 Related pages: [Hunts API](../API/SHRECKWORLD_GAME_ENGINE_API.md#hunts) (the endpoints),
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#hunt-document) (where a document is stored), [Contests](CONTESTS.md) (which share the way

@@ -287,6 +287,10 @@ PATCH /knowledge-graph/ontologies/3/objects/<id>
   the same file.
 - Files under `/media` are served without a login to anyone who has the address.
 
+`POST /backdrops` takes only a `file` and stores a wide picture that belongs to no object, such as the one behind a
+[contest](../Architecture/CONTESTS.md)'s page, within 1920 x 1600 pixels. It answers `201 {"url"}`. Game Masters and admins only
+(`403`); a file that can't be used returns 422.
+
 ### Links
 
 ```json

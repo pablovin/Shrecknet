@@ -211,11 +211,12 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 | `PUT /contests/{id}` | as `POST`, with `expected_revision` | `ContestRead`. Replaces everything of a draft. Game Masters only. |
 | `GET /contests/{id}` | - | `ContestRead`. |
 | `POST /contests/{id}/start` | `{expected_revision, order?}` | `ContestRead`, `running`, with the bouts of the first stage. `order` names the fighters' numbers, from 0, two by two; without it they are drawn by lot. Game Masters only. `422` when a fighter has no value for a property that the kind requires. |
+| `PUT /contests/{id}/background` | `{expected_revision, path}` | `ContestRead`. The picture behind the page, in every status but `abandoned`; `null` takes it away. `path` is where Shrecknet stored it (`/media/knowledge-graph/….webp`, from [`POST /backdrops`](KNOWLEDGE_GRAPH_API.md#pictures)), else `422`. Game Masters only. |
 | `POST /contests/{id}/fighters/{index}/heal` | `{expected_revision, amount}` | `ContestRead`. Heals an NPC, at most what it lost. Game Masters only. |
 | `POST /contests/{id}/finish` | `{expected_revision}` | `ContestRead`, `finished`, with the awards. Game Masters only. `409` before the last bout is over. |
 | `POST /contests/{id}/awards/{award_id}` | `{take}` | `ContestRead`. `true` writes the award onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
 | `DELETE /contests/{id}?expected_revision={n}` | - | `204`; the contest is `abandoned`. Game Masters only. |
-| `POST /contests/{id}/bouts/{key}/choice` | `{round, side, choices: {choice: option}}` | `ContestRead`. Locks a side's choices; when both are locked the bout is `rolling`. |
+| `POST /contests/{id}/bouts/{key}/choice` | `{round, side, choices: {choice: option}}` | `ContestRead`. Locks a side's choices; when both are locked the bout is `rolling`. The server chooses for a side whose every choice has one open option. |
 | `POST /contests/{id}/bouts/{key}/roll` | `{round, side}` | `ContestRead`. Rolls for a side; the second roll works the round out. |
 | `POST /contests/{id}/bouts/{key}/yield` | `{round, side}` | `ContestRead`. The other side wins. |
 | `POST /contests/{id}/bouts/{key}/decide` | `{round, winner}` | `ContestRead`. Game Masters only. `409` when the bout is over. |
@@ -226,8 +227,8 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 isn't open and a rule that is missing or fails.
 
 A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `finished`, `abandoned`), `revision`, `fighters` (`object_id`,
-`name`, `npc`, `healed`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
-`document`, `settings`, `bouts`, `awards` (`id`, `fighter`, `parts`, `amount`, `status`, `execution_id`) and `game_master`. A part of an award
+`name`, `npc`, `healed`, `picture`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
+`document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `status`, `execution_id`) and `game_master`. A part of an award
 is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
 
 A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,

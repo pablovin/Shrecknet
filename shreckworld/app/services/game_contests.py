@@ -148,10 +148,18 @@ def _setup(session: Session, world: WorldScope, payload: ContestCreate, token: s
         if given.npc is not None and given.npc not in known:
             raise HTTPException(422, f"{document.title} has no NPC {given.npc!r}")
         return {"object_id": given.object_id, "npc": given.npc, "healed": 0,
+                "picture": _picture(blueprint, document, objects[given.object_id].model_dump()) if given.object_id else None,
                 "name": objects[given.object_id].alias if given.object_id else given.name.strip()}
 
     return {"entity_id": owner, "name": payload.name.strip() or document.title, "document": content, "kind": kind.key,
             "settings": settings, "prize": payload.prize.strip(), "fighters": [fighter(given) for given in payload.fighters]}
+
+
+def _picture(blueprint: rule_engine.Blueprint, document: ContestDocument, obj: Mapping[str, Any]) -> str | None:
+    """The address in the document's image property. A type without it has no pictures, and that stops nothing."""
+    prop = blueprint.property_named(str(obj["entity_id"]), document.picture)[0] if document.picture else None
+    value = (obj["values"].get(prop) or {}).get(CURRENT_VALUE) if prop else None
+    return value if isinstance(value, str) and value else None
 
 
 def create(session: Session, world: WorldScope, payload: ContestCreate, principal: ShrecknetPrincipal, token: str,
@@ -185,9 +193,12 @@ def start(session: Session, world: WorldScope, row: GameContest, expected_revisi
     document = _document(row.document)
     kind = engine.kind_of(document, row.kind)
     blueprint = rules.world_blueprint(session, row.ontology_id)
+    fighters = copy.deepcopy(row.fighters)
     with _refusals():
         for index in everybody:
-            _require_values(blueprint, kind, _fighter_object(blueprint, document, row, index, token, read_object))
+            obj = _fighter_object(blueprint, document, row, index, token, read_object)
+            _require_values(blueprint, kind, obj)
+            fighters[index]["picture"] = _picture(blueprint, document, obj)
     if order is None:
         order = everybody
         for last in range(len(order) - 1, 0, -1):
@@ -195,7 +206,9 @@ def start(session: Session, world: WorldScope, row: GameContest, expected_revisi
             order[last], order[other] = order[other], order[last]
     bouts = [_new_bout(1, slot, pair, kind) for slot, pair in enumerate(engine.bracket(order), 1)]
     _advance(bouts, kind)
-    save(session, row, "draft", WHAT, status="running", bouts=bouts)
+    with _refusals():
+        _only_choices(row, kind, bouts)
+    save(session, row, "draft", WHAT, status="running", bouts=bouts, fighters=fighters)
     return row
 
 
@@ -222,6 +235,17 @@ def _fighter_object(blueprint: rule_engine.Blueprint, document: ContestDocument,
         values[prop] = {CURRENT_VALUE: value, "maximum": value}
     return {"id": f"npc-{index}", "ontology_id": row.ontology_id, "entity_id": row.entity_id, "alias": fighter["name"],
             "values": values, "revision": 0, "links": []}
+
+
+def set_background(session: Session, row: GameContest, path: str | None, expected_revision: int,
+                   principal: ShrecknetPrincipal) -> GameContest:
+    """The picture behind the page, at any time until the contest is abandoned."""
+    _only_game_masters(principal)
+    if row.status == "abandoned":
+        raise HTTPException(409, "This contest is abandoned")
+    _require(row, row.status, expected_revision)
+    save(session, row, row.status, WHAT, background=path)
+    return row
 
 
 def heal(session: Session, row: GameContest, index: int, amount: int, expected_revision: int,
@@ -326,7 +350,22 @@ def _new_bout(stage: int, slot: int, fighters: list[int | None], kind: Kind) -> 
 
 
 def _untouched(bout: Mapping[str, Any]) -> bool:
-    return not bout["rounds"] and bout["winner"] is None and all(side["choice"] is None for side in bout["sides"])
+    # A choice that nobody made (`_only_choices`) is no beginning.
+    return (not bout["rounds"] and bout["winner"] is None and bout["chosen_by"] == [None, None]
+            and all(side["roll"] is None for side in bout["sides"]))
+
+
+def _only_choices(row: GameContest, kind: Kind, bouts: list[dict[str, Any]]) -> None:
+    """Choose for every side that has one open option everywhere, so that nobody has to lock in what can't be otherwise."""
+    for bout in bouts:
+        if bout["status"] != "choosing":
+            continue
+        for side, one in enumerate(bout["sides"]):
+            open_to = _round(row, kind, bout).options(side)
+            if one["choice"] is None and all(len(options) == 1 for options in open_to.values()):
+                one["choice"] = {key: options[0] for key, options in open_to.items()}
+        if all(one["choice"] is not None for one in bout["sides"]):
+            bout["status"] = "rolling"
 
 
 def _advance(bouts: list[dict[str, Any]], kind: Kind) -> None:
@@ -376,6 +415,7 @@ class BoutCall:
             with _refusals():
                 act(row, kind, bout)
                 _advance(bouts, kind)
+                _only_choices(row, kind, bouts)
             try:
                 save(self.session, row, row.status, WHAT, bouts=bouts)
                 return row
@@ -655,6 +695,7 @@ def _write(call: BoutCall, object_id: str, rule: str, inputs: dict[str, Any], ke
 def read(row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
     kind = engine.kind_of(_document(row.document), row.kind)
     return {**summary(row), "document": row.document, "settings": row.settings, "game_master": is_game_master(principal),
+            "background": row.background,
             "awards": [{name: award[name] for name in ("id", "fighter", "parts", "amount", "status", "execution_id")}
                        for award in row.awards],
             "bouts": [_bout_read(row, kind, bout, principal) for bout in row.bouts]}

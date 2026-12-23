@@ -42,6 +42,7 @@ A character's portrait and coat of arms are shown large and printed, so `MediaSe
 own. They are constants, and `image_max_width` and `image_max_height` don't change them:
 
 - at most 1200 × 1600 pixels, in proportion and never enlarged, stored as WebP (quality 85);
+- a backdrop, which fills the space behind a page, at most 1920 × 1600 pixels;
 - the upload may have at most 50 million pixels, besides the `max_image_upload_bytes` limit;
 - the file is `knowledge-graph/<object id>_<random>.webp` under the media root. Nothing is overwritten, so a browser never shows
   an old picture from its cache.
@@ -54,6 +55,7 @@ own. They are constants, and `image_max_width` and `image_max_height` don't chan
 | Personal companion avatar | `POST /users/me/companion/avatar` | Avatar URL returned in `PersonalCompanionAgentRead` |
 | Ontology/entity images | `POST /media-admin/images` | Content image URL returned as `url` |
 | Portrait and image properties of an object | `POST /knowledge-graph/ontologies/{ontology_id}/objects/{object_id}/picture` | [The object](KNOWLEDGE_GRAPH_API.md#pictures), with the WebP file's address |
+| Backdrop, of no object | `POST /knowledge-graph/ontologies/{ontology_id}/backdrops` | The WebP file's address as `url` |
 | Library cover preview | PDF cover extraction in the library service/task | PNG cover stored with the library media |
 | Default-world artwork | Setup service | PNG artwork stored as the ontology/entity main image |
 

@@ -201,6 +201,11 @@ class KnowledgeGraphAPI:
         data = await self._client.raw_request("POST", self._path(ontology_id, f"/{object_id}/picture"), files=fields)
         return KnowledgeGraphObject.model_validate(data)
 
+    async def store_backdrop(self, ontology_id: int, content: bytes, *, filename: str = "picture") -> str:
+        """Upload a wide picture that belongs to no object, e.g. for a contest's background (Game Masters and admins); returns its address."""
+        data = await self._client.raw_request("POST", f"/knowledge-graph/ontologies/{int(ontology_id)}/backdrops", files={"file": (filename, content)})
+        return data["url"]
+
     async def delete(self, ontology_id: int, object_id: str) -> None:
         """Delete an object and its links (owner or admin)."""
         await self._client.raw_request("DELETE", self._path(ontology_id, f"/{object_id}"))

@@ -337,7 +337,7 @@ def test_existing_databases_gain_the_column_and_the_table(tmp_path, monkeypatch)
     create_schema()
     create_schema()
     assert "contest" in {c["name"] for c in inspect(engine).get_columns("shreckworld_ontology_entities")}
-    assert {"prize", "awards"} <= {c["name"] for c in inspect(engine).get_columns("game_engine_contests")}
+    assert {"prize", "awards", "background"} <= {c["name"] for c in inspect(engine).get_columns("game_engine_contests")}
     engine.dispose()
 
 
@@ -467,3 +467,65 @@ def test_a_fighter_needs_what_the_bout_requires(lists):
     call, _, _, _, _ = lists
     made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[BOTH[0], {"npc": "ghost", "name": "Bo"}])
     assert "Bo has no STR" in call("gm", "POST", f"/{made['id']}/start", 422, expected_revision=1)["detail"]
+
+
+def test_a_side_with_nothing_to_choose_rolls_at_once(lists):
+    call, rolls, _, ids, _ = lists
+    single = copy.deepcopy(DOCUMENT)
+    options = single["kinds"][0]["choices"][0]["options"]
+    options[1]["when"] = {"gte": [{"own": "won"}, 1]}  # the careful way opens to who is ahead
+    set_document(ids["character"], single)
+    contest = begin(call)
+    bout = contest["bouts"][0]
+    assert bout["status"] == "rolling" and [side["choice"] for side in bout["sides"]] == [{"how": "plain"}] * 2
+    rolls[:] = [12]
+    act(call, "3", contest, "roll", round=1, side=0)
+    rolls[:] = [5, 3]
+    bout = act(call, "4", contest, "roll", round=1, side=1)["bouts"][0]
+    # Percival is ahead and has a choice now; Gawain has none.
+    assert (bout["round"], bout["status"], [side["chosen"] for side in bout["sides"]]) == (2, "choosing", [False, True])
+    assert bout["rounds"][0]["sides"][0]["chosen_by"] is None
+    act(call, "4", contest, "choice", 409, round=2, side=1, choices={"how": "plain"})
+    assert act(call, "3", contest, "choice", round=2, side=0, choices={"how": "careful"})["bouts"][0]["status"] == "rolling"
+    # Taken back, the first round is again one without a choice.
+    assert act(call, "gm", contest, "undo", round=1)["bouts"][0]["status"] == "rolling"
+
+
+def test_a_final_that_only_waits_for_dice_can_still_be_taken_back(lists):
+    call, _, _, ids, _ = lists
+    single = copy.deepcopy(DOCUMENT)
+    del single["kinds"][0]["choices"][0]["options"][1]
+    set_document(ids["character"], single)
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[*BOTH, {"npc": "squire", "name": "Kay"}])
+    contest = call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"], order=[0, 1, 2])
+    key = next(bout["key"] for bout in contest["bouts"] if bout["ended"] is None)
+    final = act(call, "gm", contest, "decide", key=key, round=1, winner=0)["bouts"][-1]
+    assert (final["stage"], final["status"]) == (2, "rolling")
+    assert {bout["stage"] for bout in act(call, "gm", contest, "undo", key=key, round=1)["bouts"]} == {1}
+
+
+def test_the_pictures_of_the_fighters_and_behind_the_page(lists):
+    call, _, _, ids, _ = lists
+    arms = "/media/knowledge-graph/arms_1.webp"
+    # A number is no address.
+    set_document(ids["character"], {**DOCUMENT, "picture": "Sword", "theme": {"paper": "#f8e4c5"}})
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=BOTH)
+    assert [one["picture"] for one in made["fighters"]] == [None, None] and made["background"] is None
+    assert made["document"]["theme"]["paper"] == "#f8e4c5"
+    path = "/media/knowledge-graph/world-7_ab-c.webp"
+    url = f"/{made['id']}/background"
+    call("3", "PUT", url, 403, expected_revision=1, path=path)
+    for wrong in ("https://elsewhere.example/a.webp", "/media/knowledge-graph/../a.webp", "//x/media/knowledge-graph/a.webp"):
+        call("gm", "PUT", url, 422, expected_revision=1, path=wrong)
+    call("gm", "PUT", url, 409, expected_revision=7, path=path)
+    assert call("gm", "PUT", url, expected_revision=1, path=path)["background"] == path
+    assert call("gm", "PUT", url, expected_revision=2, path=None)["background"] is None
+    from app.schemas.contest import ContestDocument
+    from app.services.game_contests import _picture
+
+    class Named:
+        def property_named(self, _entity, name):
+            return ("p", None) if name == "Arms" else (None, None)
+    document = ContestDocument.model_validate({**DOCUMENT, "picture": "Arms"})
+    assert _picture(Named(), document, {"entity_id": "e", "values": {"p": {"current_value": arms}}}) == arms
+    assert _picture(Named(), document, {"entity_id": "e", "values": {}}) is None

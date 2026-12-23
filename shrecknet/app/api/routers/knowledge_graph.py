@@ -10,6 +10,7 @@ from app.graph.neo4j import get_neo4j_session
 from app.integrations.shreckworld_blueprints import BlueprintUnavailable
 from app.models import User
 from app.schemas.knowledge_graph import (
+    KGBackdropRead,
     KGBatchCreate,
     KGBatchRead,
     KGLinkCreate,
@@ -147,6 +148,18 @@ async def set_picture(
 ) -> KGObjectRead:
     return await _call(service.set_picture(ontology_id, object_id, file, expected_revision=expected_revision,
                                            property_id=property_id, media=media, actor=user, token=token))
+
+
+@router.post("/backdrops", response_model=KGBackdropRead, status_code=status.HTTP_201_CREATED)
+async def store_backdrop(
+    ontology_id: int,
+    file: UploadFile = File(description="PNG, JPEG, WebP, GIF or BMP."),
+    user: User = Depends(get_current_user),
+    media: MediaService = Depends(get_media_service),
+    service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+) -> KGBackdropRead:
+    """Store a wide picture that belongs to no object (Game Masters and admins)."""
+    return KGBackdropRead(url=await _call(service.store_backdrop(ontology_id, file, media=media, actor=user)))
 
 
 @router.delete("/objects/{object_id}", status_code=status.HTTP_204_NO_CONTENT)

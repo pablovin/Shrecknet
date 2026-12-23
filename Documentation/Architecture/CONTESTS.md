@@ -49,6 +49,10 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
     Knowledge Graph. Only Game Masters play it. Its losses are `kept` with the contest and count in every later round; a Game Master can
     heal it. It earns no awards.
 12. **Awards wait like losses.** They are worked out once, when the contest is finished, and taken or waived in the same way.
+13. **What can't be chosen isn't asked.** When every choice of a side has one open option, the server makes it and nobody is named as who chose.
+    A bout in which that is all that has happened hasn't begun.
+14. **The background is an address, not a file.** Shrecknet stores the Game Master's picture; the contest takes only a path of its media
+    folder, because the page of every reader loads it.
 
 ## The bracket
 
@@ -62,9 +66,14 @@ without a value stops the start (`422`).
 
 ## The document
 
-`{"format": "shreck-contest/1", "title", "text"?, "settings"?, "npcs"?, "awards"?, "kinds"}`, at most 200,000 characters.
+`{"format": "shreck-contest/1", "title", "text"?, "picture"?, "theme"?, "settings"?, "npcs"?, "awards"?, "kinds"}`, at most 200,000 characters.
 
 - `settings`: what the Game Master decides for the whole contest: `{key, label, text?, type: "flag" | "number", default, min?, max?}`.
+- `picture`: the name of the image property that shows who a fighter is, such as a coat of arms. Its address is copied into the contest when
+  that is set up and again when it starts, so that everybody who watches gets it without reading the sheets. A type without the property has no
+  pictures.
+- `theme`: the colours of the page, as in a [sheet layout](CHARACTER_SHEETS.md): `paper`, `ink`, `heading`, `subheading`, `panel`, `panel_ink`,
+  `badge`, `badge_ink`, each `#rrggbb`. With a theme ShreckOS draws the page as a painted tournament roll, without one in its own colours.
 - `npcs`, at most 20 strengths of an NPC: `{key, label, values}`. `values` gives numbers or dice (`"5D6"`) by the property's name; it needs
   every property that the rules of a round read.
 - `awards`: `{rule, input, text?, inputs?, taking_part?, champion?}`. `rule` writes an award: `input` is its number input for the amount,
@@ -106,6 +115,6 @@ rules (`roll.`, `result.`) are known only when they run.
 
 ## Operations
 
-The table is created, and the columns `contest` (blueprint), `prize` and `awards` (contests) are added at start-up; no migration is
+The table is created, and the columns `contest` (blueprint), `prize`, `awards` and `background` (contests) are added at start-up; no migration is
 needed. Rolling back leaves them unused. A blueprint
 bundle with a contest has format version 6, which older servers refuse with a message.

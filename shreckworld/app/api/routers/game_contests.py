@@ -16,7 +16,7 @@ from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
 from app.schemas.game_contests import (
-    ChoiceWrite, ContestCreate, ContestList, ContestRead, ContestStart, ContestUpdate, Decision, Healing, InRound, LossDecision,
+    Background, ChoiceWrite, ContestCreate, ContestList, ContestRead, ContestStart, ContestUpdate, Decision, Healing, InRound, LossDecision,
     UndoRound, Versioned,
 )
 from app.services import game_contests as service
@@ -67,6 +67,12 @@ def start(contest_id: str, payload: ContestStart, call: _Call = Depends()):
     """Draw the first stage."""
     return call.read(service.start(call.session, call.world, call.get(contest_id), payload.expected_revision, payload.order,
                                    call.principal, call.token, read_kg_object))
+
+
+@router.put("/{contest_id}/background", response_model=ContestRead)
+def set_background(contest_id: str, payload: Background, call: _Call = Depends()):
+    """Put an uploaded picture behind the contest's page, or take it away."""
+    return call.read(service.set_background(call.session, call.get(contest_id), payload.path, payload.expected_revision, call.principal))
 
 
 @router.post("/{contest_id}/fighters/{index}/heal", response_model=ContestRead)

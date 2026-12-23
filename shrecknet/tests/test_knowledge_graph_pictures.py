@@ -170,3 +170,16 @@ async def test_http_upload(pictures, media):
         assert (await client.post(url, files=file)).status_code == 422
         bad = await client.post(url, files={"file": ("me.png", b"text", "image/png")}, data={"expected_revision": "2"})
         assert bad.status_code == 422 and bad.json()["detail"] == "Unsupported image type"
+
+
+@pytest.mark.asyncio
+async def test_a_backdrop_is_wide_and_only_game_masters_store_one(pictures, media):
+    for actor in (GAME_MASTER, ADMIN):
+        url = await pictures.service.store_backdrop(7, _upload(_picture((3840, 2160), "JPEG")), media=media, actor=actor)
+        assert url.startswith("/media/knowledge-graph/world-7_") and url.endswith(".webp")
+        with Image.open(media.base_path / url.removeprefix("/media/")) as image:
+            assert image.size == (1920, 1080)
+    for actor, content, refusal in ((OWNER, None, KGForbidden), (GAME_MASTER, b"no picture", KGInvalid)):
+        with pytest.raises(refusal):
+            await pictures.service.store_backdrop(7, _upload(content), media=media, actor=actor)
+    assert len(pictures.files()) == 2

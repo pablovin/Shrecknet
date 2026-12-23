@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
+from app.schemas.sheet_layout import Theme
 from app.schemas.steps import DiceText, Help, Key, Label, Name, Strict, unique
 from shreckrules import expressions as ex
 
@@ -187,6 +188,10 @@ class ContestDocument(Strict):
     format: Literal["shreck-contest/1"]
     title: Label
     text: Help | None = None
+    # The image property that shows who a fighter is, such as a coat of arms.
+    picture: Name | None = None
+    # Colours of the contest's page. Omitted ones use the application's own theme.
+    theme: Theme | None = None
     settings: list[Setting] = Field(default_factory=list, max_length=20)
     kinds: list[Kind] = Field(min_length=1, max_length=10)
     npcs: list[Npc] = Field(default_factory=list, max_length=20)

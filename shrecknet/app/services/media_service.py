@@ -18,6 +18,8 @@ MAX_STORED_IMAGE_WIDTH = 640
 MAX_STORED_IMAGE_HEIGHT = 480
 # Pictures of a character sheet are shown large and printed (`save_picture`).
 MAX_PICTURE_SIZE = (1200, 1600)
+# One that fills the space behind a page is wide.
+MAX_BACKDROP_SIZE = (1920, 1600)
 MAX_PICTURE_PIXELS = 50_000_000
 PICTURE_QUALITY = 85
 
@@ -74,7 +76,8 @@ class MediaService:
 
         return self._build_url(relative_path)
 
-    async def save_picture(self, upload: UploadFile, *, category: str, identifier: str) -> tuple[str, Path]:
+    async def save_picture(self, upload: UploadFile, *, category: str, identifier: str,
+                           max_size: tuple[int, int] = MAX_PICTURE_SIZE) -> tuple[str, Path]:
         """Save a picture that is shown large, as WebP under a file name never used before.
 
         Returns its URL and its file, so that a caller who can't use it after all deletes it.
@@ -82,11 +85,11 @@ class MediaService:
         contents = await self._read_limited(upload)
         relative_path = Path(category) / self._build_filename("picture.webp", identifier)
         absolute_path = self.base_path / relative_path
-        await asyncio.to_thread(self._write_picture, contents, absolute_path)
+        await asyncio.to_thread(self._write_picture, contents, absolute_path, max_size)
         return self._build_url(relative_path), absolute_path
 
-    def _write_picture(self, contents: bytes, path: Path) -> None:
-        image = self._fit(self._decode(contents, max_pixels=MAX_PICTURE_PIXELS), *MAX_PICTURE_SIZE)
+    def _write_picture(self, contents: bytes, path: Path, max_size: tuple[int, int]) -> None:
+        image = self._fit(self._decode(contents, max_pixels=MAX_PICTURE_PIXELS), *max_size)
         path.parent.mkdir(parents=True, exist_ok=True)
         image.save(path, format="WEBP", quality=PICTURE_QUALITY)
 

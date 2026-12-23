@@ -76,6 +76,12 @@ knight = await sdk.knowledge_graph.set_picture(3, knight.id, Path("arms.png").re
 await sdk.knowledge_graph.update(3, knight.id, expected_revision=knight.revision, node_avatar_url="")
 ```
 
+A Game Master can also store a wide picture that belongs to no object, such as the one behind a tournament:
+
+```python
+address = await sdk.knowledge_graph.store_backdrop(3, Path("field.jpg").read_bytes(), filename="field.jpg")
+```
+
 Take a character with everything that belongs to it to another world. An import always starts with a preview:
 
 ```python

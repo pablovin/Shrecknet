@@ -46,6 +46,12 @@ class ContestStart(Versioned):
         "The fighters' numbers in the order of the first stage, two by two; byes are spread over it. Left out: drawn by lot."))
 
 
+class Background(Versioned):
+    """Only files that Shrecknet stored: the page of every reader loads it."""
+    path: str | None = Field(max_length=300, pattern=r"^/media/knowledge-graph/[A-Za-z0-9_-]+\.webp$",
+                             description="Where Shrecknet stored the uploaded picture; null takes it away.")
+
+
 class Healing(Versioned):
     amount: int = Field(ge=1, le=1000)
 
@@ -79,6 +85,8 @@ class FighterRead(Strict):
     npc: str | None
     # Of an NPC: how much of what it lost was healed.
     healed: int
+    # Its coat of arms or the like, as it was when the contest was set up or started.
+    picture: str | None = None
 
 
 class LossRead(Strict):
@@ -149,6 +157,7 @@ class ContestRead(ContestSummary):
     settings: dict[str, Any]
     bouts: list[BoutRead]
     awards: list[AwardRead]
+    background: str | None
     game_master: bool
 
 

@@ -318,6 +318,13 @@ class _Run(Evaluation):
             return found
         return super().operand(expr)
 
+    def text(self, value: Any) -> str | None:
+        if isinstance(value, Mapping) and set(value) == {"this"}:
+            values = self.this["values"]
+            found = values.get(find_name(values, value["this"]))
+            return found if isinstance(found, str) else None
+        return super().text(value)
+
     def change_linked(self, change: Any, only: dict[str, Any] | None = None) -> None:
         if change.objects != "this":
             super().change_linked(change, only)

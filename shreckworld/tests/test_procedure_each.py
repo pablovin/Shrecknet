@@ -205,3 +205,11 @@ def test_a_link_needs_an_object(link):
 def test_only_a_linked_object_has_values_to_keep():
     with pytest.raises(ValueError, match="keep"):
         document({"key": "like", "kind": "which", "entry": {"list": "Bonds", "remove": True}, "name": "what", "keep": {"x": "Load"}})
+
+
+def test_a_text_of_the_object_goes_over_to_a_new_one():
+    copy = {"key": "copy", "kind": "apply", "vars": {"paint": {"this": "Paint"}},
+            "new": [{"linked": "carts", "name": "{paint} one", "set": {"Paint": {"this": "Paint"}, "Load": LOAD}}]}
+    result = evaluate(document(each(copy, where={"Paint": "Blue"})), start=begin(carts=CARTS))
+    assert (result["linked"]["carts"][-1]["name"], result["linked"]["carts"][-1]["values"]) == ("Blue one", {"Paint": "Blue", "Load": 2})
+    assert messages(evaluate(document(each(copy, where={"Load": None})), start=begin(carts=CARTS))) == ["Waits for an earlier step: Bare has no Load"]

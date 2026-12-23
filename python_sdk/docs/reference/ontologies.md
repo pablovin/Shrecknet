@@ -4,11 +4,11 @@ Ontology CRUD and world stats endpoints.
 
 ## Methods
 
-### `create(self)`
+### `create(self, *, name, description=None, rpg_system=None, image_url=None)`
 
 Create ontology.
 
-### `list(self)`
+### `list(self, *, name=None, description=None, rpg_system=None, skip=0, limit=50)`
 
 List ontologies with optional filters and pagination.
 
@@ -24,9 +24,55 @@ Patch ontology fields.
 
 Delete ontology by id.
 
-### `world_stats(self)`
+### `world_stats(self, *, ontology_ids=None, include_content_counts=True)`
 
 Return world stats for one or multiple ontologies.
+
+### `world_web(self, ontology_id)`
+
+Read compact world topology (up to 20,000 nodes and 60,000 edges).
+
+### `scene_sources(self, ontology_id, *, skip=0, limit=10)`
+
+Read distinct source cards without fetching scene or narrative bodies.
+
+### `folio_detail(self, ontology_id, page_id)`
+
+Read bounded Living Folio detail for a page, not an entity node ID.
+
+### `create_folio(self, ontology_id, payload)`
+
+Create one page as an admin; the same request ID/content safely replays.
+
+### `find_folio_creation(self, ontology_id, request_id)`
+
+Recover a creation by its current-admin/world-scoped request ID.
+
+### `patch_folio(self, ontology_id, page_id, patch)`
+
+Save supplied fields as an admin; HTTP 409 means the revision is stale.
+
+### `folio_authors(self, ontology_id, page_id)`
+
+Read distinct public author summaries for a Folio page.
+
+### `folio_relationships(self, ontology_id, page_id, *, entity_id=None, query=None, group=None, skip=0, limit=30)`
+
+Read a bounded relationship page, optionally filtered by entity, query, or group.
+
+### `scenes(self, ontology_id, *, query=None, related_entity_id=None, source_entity_id=None, has_perspectives=False, related_only=False, skip=0, limit=30)`
+
+Search before pagination, with canonical provenance and authorized counts.
+
+### `scene_source(self, ontology_id, scene_id)`
+
+Resolve one scene reference to its exact source page.
+
+### `elders(self, ontology_id, *, skip=0, limit=100)`
+
+List compact active Elder portraits assigned to an authorized world.
+
+## Notes
 
 ### Atlas discovery
 

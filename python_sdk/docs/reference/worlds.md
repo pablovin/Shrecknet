@@ -14,8 +14,8 @@ Fetch a world by id.
 
 ### `create(self, *, name, description=None, image_url=None, rpg_system=None, rpg_edition=None, rpg_subversion=None)`
 
-Create a Shreckworld and its empty ontology.
+Create a world and its empty ontology as one operation.
 
 ### `update(self, world_id, **metadata)`
 
-Update supplied metadata. Pass `None` to clear an optional field.
+Update supplied world metadata fields. Explicit null clears optional fields.

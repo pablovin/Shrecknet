@@ -2,9 +2,11 @@
 
 Shares Shrecknet identity; querying/resolution never mutates game state.
 
-Integer scope arguments address ontology-owned items directly, e.g. `await sdk.shreckworld.sources(7)` and `await sdk.shreckworld.query(7, "Explain combat")`. Integer ontology IDs also work for action review and indexing/polling. String arguments retain legacy collection routes. `KnowledgeSource` and `KnowledgeAnswer` expose optional `ontology_id` and nullable `shreckworld_id`. Discover ontologies through the Shrecknet ontology resource; `worlds()` remains a legacy directory method; asynchronous agent-job methods also accept integer ontology IDs.
-
 ## Methods
+
+### `aclose(self)`
+
+No description.
 
 ### `worlds(self)`
 
@@ -16,15 +18,15 @@ Member-readable Ontology Studio blueprint (no evidence); `retired` names deleted
 
 ### `sources(self, world_id)`
 
-No description.
+List items directly by integer ontology ID; string IDs use legacy collections.
 
 ### `query(self, world_id, question, *, library_item_id=None, library_item_ids=None, selection=None, top_k=6, include_trace=False, mode='evidence', retrieval_strategy='single', response_detail=None)`
 
-Ask for single-path output or opt-in planned evidence/grounded answer output.
+Query an integer ontology ID directly, or a legacy string collection ID.
 
 ### `start_agent_query(self, world_id, question, *, library_item_id=None, library_item_ids=None, selection=None, top_k=6, include_trace=True, mode='evidence', response_detail='concise')`
 
-Queue a ShreckWorld planned query, optionally with a grounded answer, and return its lifecycle.
+Queue a planned evidence query, optionally with a grounded answer.
 
 ### `agent_job(self, world_id, job_id)`
 
@@ -54,17 +56,17 @@ Start a structured semantic generation (admin/world_builder token).
 
 Poll a specific attempt, or the latest attempt when job_id is omitted.
 
+## Notes
+
+Integer scope arguments address ontology-owned items directly, e.g. `await sdk.shreckworld.sources(7)` and `await sdk.shreckworld.query(7, "Explain combat")`. Integer ontology IDs also work for action review and indexing/polling. String arguments retain legacy collection routes. `KnowledgeSource` and `KnowledgeAnswer` expose optional `ontology_id` and nullable `shreckworld_id`. Discover ontologies through the Shrecknet ontology resource; `worlds()` remains a legacy directory method; asynchronous agent-job methods also accept integer ontology IDs.
+
 `metrics.embedding_backend` accepts `sentence_transformers`, `onnx`, `openvino`,
 and historical `hash`. Final job responses retain per-step `phase_seconds` and
 parser substep `parser_seconds`; processing/queue/elapsed durations remain
 available. See the [indexing workflow](../core_workflows/shreckworld-upload.md#track-indexing)
 for display and comparison guidance.
 
-### `aclose(self)`
-
-No description.
-
-## Model-target search option
+### Model-target search option
 
 `LLMModelTarget` (Shrecknet) and `ShreckWorldModelTarget` (ShreckWorld) accept
 `web_search_enabled: bool = False`. Saved targets preserve the option independently

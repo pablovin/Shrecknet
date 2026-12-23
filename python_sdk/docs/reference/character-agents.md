@@ -16,13 +16,17 @@ Update selected role targets; each supplied target replaces its object.
 
 No description.
 
-### `list_trait_evidence(self, character_agent_id)`
+### `list_trait_evidence(self, character_agent_id, *, trait=None, revision=None, skip=0, limit=100)`
 
 No description.
 
 ### `create(self, payload)`
 
 No description.
+
+### `generate_identity_summary(self, character_agent_id)`
+
+Generate missing summaries only; preserve manual traits, assignments and memories.
 
 ### `update(self, character_agent_id, payload)`
 
@@ -52,11 +56,11 @@ No description.
 
 No description.
 
-### `list_revisions(self, character_agent_id)`
+### `list_revisions(self, character_agent_id, *, skip=0, limit=100)`
 
 No description.
 
-### `list_identity_changes(self, character_agent_id)`
+### `list_identity_changes(self, character_agent_id, *, change_type=None, skip=0, limit=100)`
 
 No description.
 
@@ -68,7 +72,7 @@ No description.
 
 No description.
 
-### `wait_for_query(self, character_agent_id, job_id)`
+### `wait_for_query(self, character_agent_id, job_id, *, poll_interval=1.0)`
 
 No description.
 
@@ -84,11 +88,11 @@ No description.
 
 No description.
 
-### `list_embodiments(self, ontology_id)`
+### `list_embodiments(self, ontology_id, *, limit=20)`
 
 No description.
 
-### `list_perspectives(self, character_agent_id)`
+### `list_perspectives(self, character_agent_id, *, status=None, skip=0, limit=50)`
 
 No description.
 
@@ -168,7 +172,9 @@ No description.
 
 No description.
 
-## Weighted profile compatibility
+## Notes
+
+### Weighted profile compatibility
 
 The SDK reads `dispositions-v3-points-perspectives`,
 `dispositions-v4-weighted-scenes`, and `dispositions-v5-neutral-prior`. New profile grouping fields are
@@ -185,14 +191,14 @@ See [the canonical trait contract](../../../Documentation/Agents/CharacterAgent/
 across traits, preserving event recency when a stronger retelling becomes the
 representative or historical reads select only contributing perspectives.
 
-## Model-target search option
+### Model-target search option
 
 `LLMModelTarget` (Shrecknet) and `ShreckWorldModelTarget` (ShreckWorld) accept
 `web_search_enabled: bool = False`. Saved targets preserve the option independently
 of reasoning. See [shared agent web search](../../../Documentation/Architecture/LLM_WEB_SEARCH.md)
 for capability discovery and supported provider behavior.
 
-### Generate summaries for a manual character
+#### Generate summaries for a manual character
 
 After `client.character_agents.create(...)`, call
 `await client.character_agents.generate_identity_summary(agent.id)` to generate

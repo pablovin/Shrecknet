@@ -16,7 +16,7 @@ from app.db.session import get_db
 from app.integrations import knowledge_graph
 from app.integrations.worlds import WorldScope, resolve_world
 from app.schemas.game_rules import ExecutionDecision, ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, LiveRunCreate, \
-    PlayableRulesRead
+    PlayableRulesRead, TableDice
 from app.services import game_play as service
 
 def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
@@ -63,6 +63,11 @@ def world_rolls(world: WorldScope = Depends(member_world), principal: ShrecknetP
                 cursor: str | None = Query(default=None, max_length=200), session: Session = Depends(get_db)):
     rows, next_cursor = service.world_rolls(session, world, principal, waiting, limit, cursor)
     return {"items": rows, "next_cursor": next_cursor}
+
+
+@router.get("/dice", response_model=TableDice)
+def table_dice(world: WorldScope = Depends(member_world), session: Session = Depends(get_db)):
+    return {"items": [{"id": row.id, "actor_id": row.actor_id, "dice": row.dice} for row in service.table_dice(session, world)]}
 
 
 @router.post("/executions/{execution_id}/decision", response_model=ExecutionRead)

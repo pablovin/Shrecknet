@@ -278,6 +278,17 @@ class ExecutionPage(Strict):
     next_cursor: str | None
 
 
+class TableRoll(Strict):
+    """Dice that somebody at the table threw: who and which numbers, and nothing about the character or the rule."""
+    id: str
+    actor_id: str
+    dice: list[dict[str, Any]]
+
+
+class TableDice(Strict):
+    items: list[TableRoll]
+
+
 # ------------------------------------------------------------------------- publication (slice 2)
 
 class RuleSource(Strict):

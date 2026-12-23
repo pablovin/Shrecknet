@@ -24,6 +24,7 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
@@ -48,6 +49,9 @@ if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
 
 ROLL_ROLES = frozenset({"admin", "gm"})
+# How long the dice of a roll lie on the table: a page that asks every few seconds misses none.
+TABLE_DICE = timedelta(seconds=30)
+MOST_TABLE_DICE = 20
 
 
 def can_roll(principal: ShrecknetPrincipal, obj: dict[str, Any]) -> bool:
@@ -330,6 +334,14 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
     execution.effects = effects
     session.commit()
     session.refresh(execution)
+
+
+def table_dice(session: Session, world: WorldScope) -> list[GameExecution]:
+    """The live rolls of the last moments, oldest first, for everybody who plays in the world."""
+    rows, _ = rules.list_executions(session, world.active_ontology_id, rule_id=None, object_id=None, mode="live",
+                                    limit=MOST_TABLE_DICE, cursor=None, world_id=world.id,
+                                    since=datetime.now(timezone.utc) - TABLE_DICE)
+    return rows[::-1]
 
 
 def object_rolls(session: Session, world: WorldScope, object_id: str, token: str, read_object: ObjectReader,

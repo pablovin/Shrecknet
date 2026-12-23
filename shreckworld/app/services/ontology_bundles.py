@@ -40,7 +40,8 @@ _BLUEPRINT_PATH = re.compile(r"^blueprints/[A-Za-z0-9._-]+\.json$")
 DOCUMENTS = {"sheet_layout": ("layouts", 2, "layout_differs"), "creation": ("creations", 3, "creation_differs"),
              "market": ("markets", 4, "market_differs"),
              "procedure": ("procedures", 5, "procedure_differs"),
-             "contest": ("contests", 6, "contest_differs")}
+             "contest": ("contests", 6, "contest_differs"),
+             "hunt": ("hunts", 7, "hunt_differs")}
 
 
 def slug(value: str, fallback: str = "blueprint") -> str:
@@ -207,6 +208,7 @@ def check_bundle(bundle: BlueprintBundle) -> None:
             studio.validate_market(blueprint.market)
             studio.validate_procedure(blueprint.procedure)
             studio.validate_contest(blueprint.contest)
+            studio.validate_hunt(blueprint.hunt)
         except HTTPException as exc:
             raise _invalid(f"{blueprint.name}: {exc.detail}") from exc
         seen_props = set()
@@ -330,7 +332,7 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
             session.query(OntologyProperty).filter(OntologyProperty.entity_id == row.id).delete(
                 synchronize_session=False)
             row.deleted, row.evidence, row.review_status, row.parent_id = False, [], "approved", None
-            row.sheet_layout = row.creation = row.market = row.procedure = row.contest = None
+            row.sheet_layout = row.creation = row.market = row.procedure = row.contest = row.hunt = None
         row.description, row.aliases = blueprint.description, list(blueprint.aliases)
         row.ai_generation_allowed = blueprint.ai_generation_allowed
         session.flush()

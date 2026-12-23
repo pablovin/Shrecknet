@@ -40,6 +40,8 @@ class OntologyEntity(Base):
     procedure: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # How two instances meet in a bout, such as a joust (app/schemas/contest.py); null = none.
     contest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # How instances hunt a quarry together (app/schemas/hunt.py); null = none.
+    hunt: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):

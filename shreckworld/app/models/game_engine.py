@@ -338,6 +338,35 @@ class GameContest(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class GameHunt(Base):
+    """A hunt of objects of one entity type after a quarry of its document, hour by hour.
+
+    Never deleted, only `abandoned`. Contract: Documentation/Architecture/HUNTS.md.
+    """
+
+    __tablename__ = "game_engine_hunts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    world_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # A copy, as a contest's.
+    document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    quarry: Mapped[str] = mapped_column(String(40), nullable=False)
+    # `app.services.hunt_engine`: "phase", "hour", "hunters", "log" and "losses".
+    state: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # What the last actions changed: the state before each, with only the lengths of its log and losses.
+    undo: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    background: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(24), default="running", nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class GameTrade(Base):
     """One purchase or sale of a character (Documentation/Architecture/MARKET.md).
 

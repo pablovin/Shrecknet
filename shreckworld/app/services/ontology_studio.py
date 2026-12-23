@@ -14,6 +14,7 @@ from app.models.ontology_studio import (WorldOntology, OntologyEntity, OntologyP
 from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
 from app.schemas.market import MAX_MARKET_CHARS, MarketDocument
 from app.schemas.contest import MAX_CONTEST_CHARS, ContestDocument
+from app.schemas.hunt import MAX_HUNT_CHARS, HuntDocument
 from app.schemas.procedure import MAX_PROCEDURE_CHARS, ProcedureDocument
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
@@ -111,6 +112,11 @@ def validate_procedure(procedure: dict | None) -> None:
 def validate_contest(contest: dict | None) -> None:
     """Check a contest document's shape (422). Names the world lacks are reported by the contest."""
     _validate_entity_document("contest", contest, ContestDocument, MAX_CONTEST_CHARS)
+
+
+def validate_hunt(hunt: dict | None) -> None:
+    """Check a hunt document's shape (422). Names the world lacks are reported by the hunt."""
+    _validate_entity_document("hunt", hunt, HuntDocument, MAX_HUNT_CHARS)
 
 
 def _validate_entity_document(field: str, document: dict | None, model: type[BaseModel], max_chars: int) -> None:
@@ -262,7 +268,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             evidence=entity.get("evidence", []), review_status=entity.get("review_status", "approved"),
             ai_generation_allowed=entity.get("ai_generation_allowed", True),
             sheet_layout=entity.get("sheet_layout"), creation=entity.get("creation"), market=entity.get("market"),
-            procedure=entity.get("procedure"), contest=entity.get("contest"),
+            procedure=entity.get("procedure"), contest=entity.get("contest"), hunt=entity.get("hunt"),
         ))
     db.flush()
     for entity in previous.get("entities", []):
@@ -361,7 +367,7 @@ def graph(session: Session, ontology_id: int) -> dict:
                       "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status,
                       "ai_generation_allowed": e.ai_generation_allowed, "sheet_layout": e.sheet_layout,
                       "creation": e.creation, "market": e.market, "procedure": e.procedure,
-                      "contest": e.contest} for e in entities],
+                      "contest": e.contest, "hunt": e.hunt} for e in entities],
         "properties": [{"id": p.id, "entity_id": p.entity_id, "name": p.name, "data_type": p.data_type,
                         "required": p.required, "cardinality": p.cardinality, "description": p.description,
                         "constraints": p.constraints, "semantic_type": p.semantic_type,
@@ -394,6 +400,7 @@ def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple
         row["has_market"] = row.pop("market") is not None
         row["has_procedure"] = row.pop("procedure") is not None
         row["has_contest"] = row.pop("contest") is not None
+        row["has_hunt"] = row.pop("hunt") is not None
     known = {row["id"] for kind in ("entities", "properties", "relationships") for row in current[kind]}
     wanted = {str(value) for value in retired_ids if value} - known
     result["retired"] = _retired_names(session, ontology_id, wanted) if wanted else {}
@@ -474,6 +481,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     validate_market(data.get("market"))
     validate_procedure(data.get("procedure"))
     validate_contest(data.get("contest"))
+    validate_hunt(data.get("hunt"))
     name = data["name"].strip()
     if not name:
         raise HTTPException(422, "Entity name is required")
@@ -484,7 +492,8 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
                          aliases=data.get("aliases", []), parent_id=data.get("parent_id"),
                          ai_generation_allowed=data.get("ai_generation_allowed", True),
                          sheet_layout=data.get("sheet_layout"), creation=data.get("creation"), market=data.get("market"),
-                         procedure=data.get("procedure"), contest=data.get("contest"))
+                         procedure=data.get("procedure"), contest=data.get("contest"),
+                         hunt=data.get("hunt"))
     session.add(row)
     snapshot(session, owner, author)
     session.commit()
@@ -502,8 +511,9 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
     validate_market(data.get("market"))
     validate_procedure(data.get("procedure"))
     validate_contest(data.get("contest"))
+    validate_hunt(data.get("hunt"))
     for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout",
-                  "creation", "market", "procedure", "contest"):
+                  "creation", "market", "procedure", "contest", "hunt"):
         if field in data:
             setattr(row, field, data[field])
     if not isinstance(row.name, str) or not row.name.strip():

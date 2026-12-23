@@ -27,6 +27,10 @@ someone else's object. `node_avatar_url` is the portrait's address; an empty str
 
 Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property.
 
+### `store_backdrop(self, ontology_id, content, *, filename='picture')`
+
+Upload a wide picture that belongs to no object, e.g. for a contest's background (Game Masters and admins); returns its address.
+
 ### `delete(self, ontology_id, object_id)`
 
 Delete an object and its links (owner or admin).

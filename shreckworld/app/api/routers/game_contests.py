@@ -72,7 +72,7 @@ def start(contest_id: str, payload: ContestStart, call: _Call = Depends()):
 @router.put("/{contest_id}/background", response_model=ContestRead)
 def set_background(contest_id: str, payload: Background, call: _Call = Depends()):
     """Put an uploaded picture behind the contest's page, or take it away."""
-    return call.read(service.set_background(call.session, call.get(contest_id), payload.path, payload.expected_revision, call.principal))
+    return call.read(service.set_background(call.session, call.get(contest_id), payload.background, payload.expected_revision, call.principal))
 
 
 @router.post("/{contest_id}/fighters/{index}/heal", response_model=ContestRead)

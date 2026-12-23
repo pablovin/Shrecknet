@@ -211,7 +211,7 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 | `PUT /contests/{id}` | as `POST`, with `expected_revision` | `ContestRead`. Replaces everything of a draft. Game Masters only. |
 | `GET /contests/{id}` | - | `ContestRead`. |
 | `POST /contests/{id}/start` | `{expected_revision, order?}` | `ContestRead`, `running`, with the bouts of the first stage. `order` names the fighters' numbers, from 0, two by two; without it they are drawn by lot. Game Masters only. `422` when a fighter has no value for a property that the kind requires. |
-| `PUT /contests/{id}/background` | `{expected_revision, path}` | `ContestRead`. The picture behind the page, in every status but `abandoned`; `null` takes it away. `path` is where Shrecknet stored it (`/media/knowledge-graph/….webp`, from [`POST /backdrops`](KNOWLEDGE_GRAPH_API.md#pictures)), else `422`. Game Masters only. |
+| `PUT /contests/{id}/background` | `{expected_revision, background}` | `ContestRead`. The picture behind the page, in every status but `abandoned`; `null` takes it away. `background` is where Shrecknet stored it (`/media/knowledge-graph/….webp`, from [`POST /backdrops`](KNOWLEDGE_GRAPH_API.md#pictures)), else `422`. Game Masters only. |
 | `POST /contests/{id}/fighters/{index}/heal` | `{expected_revision, amount}` | `ContestRead`. Heals an NPC, at most what it lost. Game Masters only. |
 | `POST /contests/{id}/finish` | `{expected_revision}` | `ContestRead`, `finished`, with the awards. Game Masters only. `409` before the last bout is over. |
 | `POST /contests/{id}/awards/{award_id}` | `{take}` | `ContestRead`. `true` writes the award onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |

@@ -494,7 +494,7 @@ def test_a_side_with_nothing_to_choose_rolls_at_once(lists):
 def test_a_final_that_only_waits_for_dice_can_still_be_taken_back(lists):
     call, _, _, ids, _ = lists
     single = copy.deepcopy(DOCUMENT)
-    del single["kinds"][0]["choices"][0]["options"][1]
+    single["kinds"][0]["choices"][0]["options"][1]["when"] = {"gt": [{"own": "won"}, 9]}
     set_document(ids["character"], single)
     made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[*BOTH, {"npc": "squire", "name": "Kay"}])
     contest = call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"], order=[0, 1, 2])
@@ -514,12 +514,12 @@ def test_the_pictures_of_the_fighters_and_behind_the_page(lists):
     assert made["document"]["theme"]["paper"] == "#f8e4c5"
     path = "/media/knowledge-graph/world-7_ab-c.webp"
     url = f"/{made['id']}/background"
-    call("3", "PUT", url, 403, expected_revision=1, path=path)
+    call("3", "PUT", url, 403, expected_revision=1, background=path)
     for wrong in ("https://elsewhere.example/a.webp", "/media/knowledge-graph/../a.webp", "//x/media/knowledge-graph/a.webp"):
-        call("gm", "PUT", url, 422, expected_revision=1, path=wrong)
-    call("gm", "PUT", url, 409, expected_revision=7, path=path)
-    assert call("gm", "PUT", url, expected_revision=1, path=path)["background"] == path
-    assert call("gm", "PUT", url, expected_revision=2, path=None)["background"] is None
+        call("gm", "PUT", url, 422, expected_revision=1, background=wrong)
+    call("gm", "PUT", url, 409, expected_revision=7, background=path)
+    assert call("gm", "PUT", url, expected_revision=1, background=path)["background"] == path
+    assert call("gm", "PUT", url, expected_revision=2, background=None)["background"] is None
     from app.schemas.contest import ContestDocument
     from app.services.game_contests import _picture
 

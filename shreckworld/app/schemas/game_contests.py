@@ -48,7 +48,7 @@ class ContestStart(Versioned):
 
 class Background(Versioned):
     """Only files that Shrecknet stored: the page of every reader loads it."""
-    path: str | None = Field(max_length=300, pattern=r"^/media/knowledge-graph/[A-Za-z0-9_-]+\.webp$",
+    background: str | None = Field(max_length=300, pattern=r"^/media/knowledge-graph/[A-Za-z0-9_-]+\.webp$",
                              description="Where Shrecknet stored the uploaded picture; null takes it away.")
 
 

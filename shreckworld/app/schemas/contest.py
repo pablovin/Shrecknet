@@ -127,6 +127,12 @@ class Harm(Strict):
     inputs: dict[Name, Constant] = Field(default_factory=dict, max_length=20)
 
 
+class Tally(Strict):
+    """The awards rule's number inputs for the bouts of this kind that a fighter won and lost."""
+    won: Name
+    lost: Name
+
+
 class Kind(Strict):
     """One kind of bout, such as a joust."""
     key: Key
@@ -149,6 +155,8 @@ class Kind(Strict):
     requires: list[Name] = Field(default_factory=list, max_length=20)
     # What the other side is worth to the winner. Worked out in every round; the smallest one counts.
     worth: Expression = 0
+    # A sheet that keeps a score of such bouts gets it with the award.
+    tally: Tally | None = None
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -207,6 +215,8 @@ class ContestDocument(Strict):
         unique("setting", [setting.key for setting in self.settings])
         unique("kind", [kind.key for kind in self.kinds])
         unique("npc", [npc.key for npc in self.npcs])
+        if self.awards is None and any(kind.tally for kind in self.kinds):
+            raise ValueError("a 'tally' is written by the awards' rule, and there are no 'awards'")
         known = {setting.key for setting in self.settings}
         for operand, name in _operands(self.awards.model_dump(exclude_none=True) if self.awards else {}):
             if operand != "setting" or name not in known:

@@ -292,6 +292,7 @@ def _awards(row: GameContest, document: ContestDocument, champion: int) -> list[
         return []
     taking_part = engine.award_amount(document.awards.taking_part, row.settings)
     first = engine.award_amount(document.awards.champion, row.settings)
+    tally = engine.kind_of(document, row.kind).tally
     found = []
     for index, fighter in enumerate(row.fighters):
         if not fighter["object_id"]:
@@ -304,9 +305,12 @@ def _awards(row: GameContest, document: ContestDocument, champion: int) -> list[
         if index == champion:
             parts.append({"kind": "champion", "amount": first, "bout": None})
         parts = [part for part in parts if part["amount"]]
-        if parts:
+        # Only bouts that were fought: no byes, and nobody who yielded before the first round.
+        fought = [bout["fighters"][bout["winner"]] == index for bout in row.bouts
+                  if index in bout["fighters"] and bout["winner"] is not None and bout["rounds"]] if tally else []
+        if parts or fought:
             found.append({"id": str(uuid4()), "fighter": index, "parts": parts, "amount": sum(part["amount"] for part in parts),
-                          **_OPEN})
+                          **({"won": sum(fought), "lost": len(fought) - sum(fought)} if tally else {}), **_OPEN})
     return found
 
 
@@ -614,8 +618,10 @@ def settle_award(call: BoutCall, award_id: str, take: bool, write_object: Object
     def write(row: GameContest, award: Mapping[str, Any]) -> Any:
         awards = _document(row.document).awards
         text = {awards.text: row.name} if awards.text else {}
+        tally = engine.kind_of(_document(row.document), row.kind).tally
+        score = {tally.won: award["won"], tally.lost: award["lost"]} if tally else {}
         return _write(call, row.fighters[award["fighter"]]["object_id"], awards.rule,
-                      {**awards.inputs, **text, awards.input: award["amount"]}, f"award:{award['id']}:{award['attempt']}", write_object)
+                      {**awards.inputs, **text, **score, awards.input: award["amount"]}, f"award:{award['id']}:{award['attempt']}", write_object)
 
     def change(act: Callable[[GameContest, dict[str, Any], int], None]) -> GameContest:
         for attempt in range(ATTEMPTS):
@@ -697,7 +703,7 @@ def read(row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
     return {**summary(row), "document": row.document, "settings": row.settings, "game_master": is_game_master(principal),
             "background": row.background,
             "awards": [{name: award[name] for name in ("id", "fighter", "parts", "amount", "status", "execution_id")}
-                       for award in row.awards],
+                       | {name: award.get(name) for name in ("won", "lost")} for award in row.awards],
             "bouts": [_bout_read(row, kind, bout, principal) for bout in row.bouts]}
 
 

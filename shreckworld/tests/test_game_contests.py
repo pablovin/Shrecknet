@@ -31,6 +31,9 @@ TAKE = {"format": "shreck-rule/1", "inputs": [ME, STRENGTH, NUMBER("amount")],
         "steps": [READ, {"id": "left", "op": "compute", "expr": {"sub": [V("left_before"), V("amount")]}}],
         "outcomes": [{"key": "done", "label": "Taken", "effects": [{"op": "set", "property": "strength", "value": V("left")}]}]}
 EARN = {**TAKE, "steps": [READ, {"id": "left", "op": "compute", "expr": {"add": [V("left_before"), V("amount")]}}]}
+# Shows in STR what arrived: the amount, ten for each bout won and one for each lost.
+SCORE = {**TAKE, "inputs": [ME, STRENGTH, *map(NUMBER, ("amount", "won", "lost"))],
+         "steps": [READ, {"id": "left", "op": "compute", "expr": {"add": [V("left_before"), V("amount"), {"mul": [V("won"), 10]}, V("lost")]}}]}
 
 DOCUMENT = {
     "format": "shreck-contest/1", "title": "Match",
@@ -58,7 +61,7 @@ def lists(world, kg_objects, kg_writes):  # noqa: F811
     client, headers, ids, rolls = world
     _as("admin")
     _publish(client, headers, *(_create(client, headers, name, document) for name, document in (
-        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Earn", EARN), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
+        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Earn", EARN), ("Score", SCORE), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
          "steps": [READ, {"id": "left", "op": "compute", "expr": V("mine")}]}))))
     set_document(ids["character"], DOCUMENT)
 
@@ -529,3 +532,30 @@ def test_the_pictures_of_the_fighters_and_behind_the_page(lists):
     document = ContestDocument.model_validate({**DOCUMENT, "picture": "Arms"})
     assert _picture(Named(), document, {"entity_id": "e", "values": {"p": {"current_value": arms}}}) == arms
     assert _picture(Named(), document, {"entity_id": "e", "values": {}}) is None
+
+
+def test_the_score_of_the_bouts_goes_onto_the_sheet_with_the_award(lists):
+    call, rolls, objects, ids, _ = lists
+    scored = copy.deepcopy(DOCUMENT)
+
+    scored["awards"] = {"rule": "Score", "input": "amount", "taking_part": 5}
+    scored["kinds"][0]["tally"] = {"won": "won", "lost": "lost"}
+    set_document(ids["character"], scored)
+    contest = begin(call, rounds=1)
+    done = play(call, rolls, contest, 1, [12, 5, 1])
+    ended = call("gm", "POST", f"/{contest['id']}/finish", expected_revision=done["revision"])
+    assert [(award["fighter"], award["won"], award["lost"]) for award in ended["awards"]] == [(0, 1, 0), (1, 0, 1)]
+    before = [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)]
+    for award, who in zip(ended["awards"], "34"):
+        call(who, "POST", f"/{contest['id']}/awards/{award['id']}", take=True)
+    assert [strength(objects, ids, who) for who in (PERCIVAL, GAWAIN)] == [before[0] + 15, before[1] + 6]
+
+
+def test_a_score_needs_the_rule_of_the_awards(lists):
+    from app.schemas.contest import ContestDocument
+    scored = copy.deepcopy(DOCUMENT)
+    scored["kinds"][0]["tally"] = {"won": "won", "lost": "lost"}
+    ContestDocument.model_validate(scored)
+    del scored["awards"]
+    with pytest.raises(ValueError, match="tally"):
+        ContestDocument.model_validate(scored)

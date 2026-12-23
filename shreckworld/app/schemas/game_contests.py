@@ -134,6 +134,9 @@ class AwardRead(Strict):
     fighter: int
     parts: list[AwardPart]
     amount: int
+    # The bouts it fought, when the document wants them on the sheet.
+    won: int | None = None
+    lost: int | None = None
     status: Literal["open", "taking", "taken", "waived"]
     execution_id: str | None
 

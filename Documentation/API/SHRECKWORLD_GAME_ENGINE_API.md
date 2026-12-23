@@ -228,7 +228,7 @@ isn't open and a rule that is missing or fails.
 
 A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `finished`, `abandoned`), `revision`, `fighters` (`object_id`,
 `name`, `npc`, `healed`, `picture`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
-`document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `status`, `execution_id`) and `game_master`. A part of an award
+`document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `won`, `lost`, `status`, `execution_id`) and `game_master`. `won` and `lost` are `null` when the kind has no `tally`. A part of an award
 is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
 
 A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,

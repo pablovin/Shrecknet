@@ -53,6 +53,8 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
     A bout in which that is all that has happened hasn't begun.
 14. **The background is an address, not a file.** Shrecknet stores the Game Master's picture; the contest takes only a path of its media
     folder, because the page of every reader loads it.
+15. **A bout gives no experience checks by itself.** Whether it merits one is the Game Master's decision, and the sheet has *Experience check* for
+    any skill already. A second way to approve them would only repeat it.
 
 ## The bracket
 
@@ -93,6 +95,7 @@ without a value stops the start (`422`).
 | `out` | True when this side is beaten. |
 | `over`, `points` | When `over` is true for either side, or both are beaten, the higher `points` win. Equal points: another round, or, when both are beaten, the Game Master decides. |
 | `harm` | `{loss, property, rule, input, inputs?}`: what a side lost in the round, the property it lowers, and the rule that writes it. |
+| `tally` | `{won, lost}`: number inputs of the `awards` rule. They get how many bouts the fighter won and lost, for a sheet that keeps such a score. Bouts without a played round don't count. |
 | `worth` | What the opponent is worth to this side if it wins the bout. Worked out in every round; the smallest one counts. |
 
 An award is the sum of `taking_part`, the `worth` of every bout that the fighter won after at least one round, and `champion` for the

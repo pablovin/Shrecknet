@@ -149,6 +149,18 @@ class WorldRuleset(Base):
     updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class WorldCalendar(Base):
+    """The period that a world's table is in, such as its campaign year (app/services/world_calendar.py)."""
+
+    __tablename__ = "game_engine_world_calendars"
+
+    world_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    period: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class GameRule(Base):
     """An executable rule (`shreck-rule/1` JSON document), editable per world ontology.
 

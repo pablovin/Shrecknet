@@ -350,6 +350,8 @@ class FormField(Strict):
     suggestions: dict[Label, list[Label]] = Field(default_factory=dict, max_length=30)
     # Another value than the default is to be agreed with the Game Master: the draft lists it.
     agree: bool = False
+    # A new object takes the period that the world's table is in, where a Game Master keeps one; nobody types another.
+    table_period: bool = False
     # How a whole number is typed and shown: [{"label": "£", "size": 240, "before": true}, {"label": "d", "size": 1}].
     units: Units | None = None
 
@@ -361,6 +363,8 @@ class FormField(Strict):
             raise ValueError("the object's name and text are text")
         if self.type != "integer" and (self.min is not None or self.max is not None or self.units):
             raise ValueError("'min', 'max' and 'units' are for integers")
+        if self.table_period and self.type != "integer":
+            raise ValueError("'table_period' is for an integer")
 
         kinds = {"text": str, "integer": int, "boolean": bool}
         if self.default is not None and type(self.default) is not kinds[self.type]:

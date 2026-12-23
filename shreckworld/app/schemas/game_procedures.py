@@ -20,6 +20,8 @@ class Strict(BaseModel):
 class RunStart(Strict):
     again: bool = Field(default=False, description="Run a period that was finished already: Game Masters and "
                                                    "administrators only.")
+    early: bool = Field(default=False, description="Run a period that the table hasn't ended yet: Game Masters and "
+                                                   "administrators only.")
     trial: str | None = Field(default=None, min_length=1, max_length=40, description=(
         "Try out some pages on a copy instead: the key of one of the document's `trials`. Nothing is ever written."))
 
@@ -87,6 +89,8 @@ class ProcedureRead(Strict):
     label: str | None
     problem: str | None
     again: bool
+    # Because the table is still in this period (`/calendar`), which a Game Master may overrule too.
+    waiting: bool
     open: RunSummary | None
     runs: list[RunSummary]
     trials: list[TrialRead]

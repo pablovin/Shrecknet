@@ -145,7 +145,9 @@ administrators; others `403`). A run of another world is `404`.
 | Method and path | Request | Response / behavior |
 | --- | --- | --- |
 | `GET /objects/{object_id}/procedure` | — | `ProcedureRead`. `404` when neither the object's type nor an ancestor has a procedure. |
-| `POST /objects/{object_id}/procedure` | `{again?, trial?}` | `201 RunRead`. With `trial`, the key of one of the document's `trials`, a [trial](../Architecture/PROCEDURES.md#10-a-trial-is-a-run-that-is-never-written) begins: `409` when the caller has an open one with this object, `422` for an unknown key, and the refusals after this sentence don't apply. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
+| `GET /calendar` | — | `{enabled, period, revision}`: the [table's year](../Architecture/PROCEDURES.md#11-the-table-can-hold-a-period-back), for every member of the world. Without one yet `false`, `513` and revision `0`. |
+| `PUT /calendar` | `{enabled, period, expected_revision}` | The same. Game Masters and administrators only (`403`). `409` when it changed meanwhile. A `period` one higher ends the last one, one lower reopens it. |
+| `POST /objects/{object_id}/procedure` | `{again?, early?, trial?}` | `201 RunRead`. A period that the table hasn't ended: `403` for players, `409` for Game Masters without `early: true`. With `trial`, the key of one of the document's `trials`, a [trial](../Architecture/PROCEDURES.md#10-a-trial-is-a-run-that-is-never-written) begins: `409` when the caller has an open one with this object, `422` for an unknown key, and the refusals after this sentence don't apply. `409` when the object has an open run. `422` when it isn't ready for one, with the reason. A period that was finished already: `403` for players, `409` for Game Masters and administrators until they send `again: true`. |
 | `GET /procedures/{id}` | — | `RunRead`. |
 | `PATCH /procedures/{id}` | `{expected_revision, answers}` | `RunRead`. `answers` is `{step: answer}`: each replaces that step's answer, `null` clears it. Only steps of the open page (`409`), and not those before a roll (`409`). `422` for an answer the step can't take, `403` for an option of a Game Master. An answer that is the stored one is always accepted. |
 | `POST /procedures/{id}/rolls` | `{expected_revision, step, repeat?}` | `RunRead`. Throws the dice of one step on the server, once (`409` afterwards). An `improve` or `tests` step that stopped at a full group goes on with its next die. `422` when the step has no dice, something before it on the page isn't done, or it isn't chosen what is rolled. With `repeat`, the `id` of a roll of a `tests` step, that roll is made again: `409` without a reroll left, when more dice have fallen since or it was repeated already, `422` when there is no such roll. |
@@ -157,7 +159,7 @@ administrators; others `403`). A run of another world is `404`.
 | `DELETE /procedures/{id}?expected_revision={n}` | — | `204`. Gives the run up (`abandoned`). Once dice were rolled, for Game Masters and administrators only. |
 
 `ProcedureRead` has `title`, `text`, `label` (the period the object is in now, or `null`), `problem` (why no run can start, or `null`), `again` (true when the
-problem is that this period was finished, which a Game Master may overrule), `open` (a `RunSummary` or `null`) and `runs` (the newest 50).
+problem is that this period was finished, which a Game Master may overrule), `waiting` (true while the table hasn't ended this period, which a Game Master may overrule with `early`), `open` (a `RunSummary` or `null`) and `runs` (the newest 50).
 
 `RunSummary` has `id`, `object_id`, `object_name`, `period`, `label`, `status` (`open`, `finishing`, `finished`, `abandoned`), `revision`, `created_by`,
 `created_at` and `updated_at`.

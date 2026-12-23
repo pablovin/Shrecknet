@@ -249,6 +249,24 @@ def test_types_lists_what_can_be_made(world, ids):
                                       "text": "Build one.", "methods": DOCUMENT["methods"]}]
 
 
+def test_a_new_object_takes_the_period_of_the_table(world, ids, monkeypatch):
+    call, _, _ = world
+    document = copy.deepcopy(DOCUMENT)
+    document["pages"][0]["steps"][0]["fields"][1].update(table_period=True, agree=False)
+    from app.models.ontology_studio import OntologyEntity
+    from app.schemas.world_calendar import CalendarRead
+
+    monkeypatch.setattr("app.services.game_creations._types", lambda *_: [
+        OntologyEntity(id=ids["Robot"], name="Robot", creation=document)])
+    assert begin(call, ids)["document"] == document  # a table without a year: whatever the player types
+    monkeypatch.setattr("app.services.world_calendar.read", lambda *_: CalendarRead(enabled=True, period=514, revision=1))
+    draft = begin(call, ids)
+    assert draft["draft"]["values"]["Oil"] == 514
+    draft = fill(call, draft, who={"fields": {"name": "Bolt", "oil": 400}})
+    assert any("at least 514" in problem["message"] for problem in draft["draft"]["problems"])
+    assert document["pages"][0]["steps"][0]["fields"][1]["default"] == 0  # the type's own document stays
+
+
 def test_a_player_makes_a_robot_from_the_first_step_to_the_last(world, ids):
     call, graph, dice = world
     draft = begin(call, ids)

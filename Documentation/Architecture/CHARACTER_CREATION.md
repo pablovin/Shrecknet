@@ -203,7 +203,8 @@ chosen only while that is true. One with `agree: true` is listed in `agreed` whe
 **`form`**: a field has `key`, `label`, `type` (`text`, the default, `integer` or `boolean`) and one target: a `property`, a `var`
 (a number or true/false for later steps), or the `object`'s `name` or `text`. Optional: `required`, `default`, `min` and `max` (integers), `hint`,
 `multiline`, `suggestions` (ideas by group), `units` (how a whole number is typed and shown, as in a
-[layout](CHARACTER_SHEETS.md#fields): £ and d, for example). A `var` may also hold a text, for a value that is set or for an entry. With `agree: true`, any other value than the default is listed in the draft's `agreed` and in the
+[layout](CHARACTER_SHEETS.md#fields): £ and d, for example). A `var` may also hold a text, for a value that is set or for an entry. An integer with `table_period: true` is the period that the
+world's table is in when the draft begins, and nobody types another one; without a [table's year](PROCEDURES.md#11-the-table-can-hold-a-period-back) it is an ordinary field. With `agree: true`, any other value than the default is listed in the draft's `agreed` and in the
 record.
 
 **`numbers`** has either `dice` or `points`.

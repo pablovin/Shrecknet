@@ -14,6 +14,7 @@ Business rules (Documentation/Architecture/CHARACTER_CREATION.md):
 """
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,7 @@ from app.services import creation_engine as engine
 from app.services import game_rules as rules
 from app.services import guided_drafts as drafts
 from app.services import ontology_studio as studio
+from app.services import world_calendar as calendar
 from app.services.game_engine import _cursor, _decode_cursor, now
 from app.services.game_rule_engine import Blueprint
 from app.services.guided_drafts import MAX_RECORD_CHARS, agreed_text, is_game_master, placed, settle, times
@@ -188,7 +190,7 @@ def start(session: Session, world: WorldScope, payload: CreationStart, principal
             GameCreation.status == "draft")) >= MAX_OPEN_DRAFTS:
         raise HTTPException(409, f"You have {MAX_OPEN_DRAFTS} open drafts here. Finish or abandon one first.")
     row = GameCreation(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=entity.id,
-                       entity_name=entity.name, document=entity.creation, method="", created_by=principal.user_id,
+                       entity_name=entity.name, document=_in_the_table_s_period(session, world.id, entity.creation), method="", created_by=principal.user_id,
                        player_id=player, created_at=now())  # with microseconds, as the list's cursor compares it
     document = _document(row)
     row.method = _method(document, payload.method)
@@ -197,6 +199,20 @@ def start(session: Session, world: WorldScope, payload: CreationStart, principal
     session.commit()
     session.refresh(row)
     return row
+
+
+def _in_the_table_s_period(session: Session, world_id: str, document: dict[str, Any]) -> dict[str, Any]:
+    """The draft's copy of the document, where the fields for the period have only the one that the table is in."""
+    table = calendar.read(session, world_id)
+    if not table.enabled:
+        return document
+    copied = copy.deepcopy(document)
+    for page in copied["pages"]:
+        for step in page["steps"]:
+            for field in step.get("fields") or [] if step["kind"] == "form" else []:
+                if field.get("table_period"):
+                    field.update(default=table.period, min=table.period, max=table.period)
+    return copied
 
 
 def get(session: Session, world: WorldScope, creation_id: str, principal: ShrecknetPrincipal) -> GameCreation:

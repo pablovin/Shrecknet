@@ -397,7 +397,7 @@ def words(problems):
 def test_the_overview_says_what_can_be_started(world):
     call, _, _ = world
     assert call("GET") == {"title": "Service", "text": "Once a year.", "label": "Service 42", "problem": None, "again": False,
-                           "open": None, "runs": [], "trials": []}
+                           "waiting": False, "open": None, "runs": [], "trials": []}
     run = call("POST", status=201)
     seen = call("GET")
     assert seen["open"] == seen["runs"][0] and len(seen["runs"]) == 1
@@ -545,6 +545,59 @@ def test_a_finished_period_is_run_again_only_by_a_game_master(world, ids):
     assert run["calculation_problem"] is None
     graph.objects["bolt"].values[ids["Age"]] = {"current_value": 3}  # a year later everybody may
     assert call("GET")["again"] is False
+
+
+CALENDAR = "/calendar"
+
+
+def test_the_table_s_year_is_the_game_master_s(world):
+    call, _, _ = world
+    first = {"enabled": False, "period": 513, "revision": 0}
+    assert call("GET", CALENDAR) == first
+    call("PUT", CALENDAR, 403, enabled=True, period=42, expected_revision=0)
+    _as("gm", "9")
+    assert call("PUT", CALENDAR, enabled=True, period=42, expected_revision=0) == {"enabled": True, "period": 42, "revision": 1}
+    for revision in (0, 7):
+        call("PUT", CALENDAR, 409, enabled=True, period=50, expected_revision=revision)
+    _as("player", "3")
+    assert call("GET", CALENDAR)["period"] == 42
+    assert call("GET", CALENDAR, where="world-8") == first
+
+
+def test_a_period_is_run_after_the_table_ended_it(world):
+    call, _, dice = world
+    _as("gm", "9")
+    call("PUT", CALENDAR, enabled=True, period=42, expected_revision=0)
+    seen = call("GET")
+    assert (seen["waiting"], seen["again"]) == (True, False) and "the table is in 42" in seen["problem"]
+    call("POST", status=409)
+    _as("player", "3")
+    call("POST", status=403)
+    call("POST", status=403, early=True)
+    _as("gm", "9")
+    call("PUT", CALENDAR, enabled=True, period=43, expected_revision=1)  # the year ends
+    _as("player", "3")
+    assert (call("GET")["waiting"], call("GET")["problem"]) == (False, None)
+    run = up_to_end(call, dice)
+    _as("gm", "9")
+    call("PUT", CALENDAR, enabled=True, period=42, expected_revision=2)  # and is opened again
+    _as("player", "3")
+    assert "again" in act(call, run, "finish", 403)["detail"]
+    _as("gm", "9")
+    call("PUT", CALENDAR, enabled=True, period=43, expected_revision=3)
+    _as("player", "3")
+    assert act(call, run, "finish")["status"] == "finished"
+
+
+def test_a_game_master_runs_a_period_early_and_a_table_without_a_year_holds_nobody_back(world):
+    call, _, _ = world
+    _as("gm", "9")
+    call("PUT", CALENDAR, enabled=True, period=40, expected_revision=0)
+    run = call("POST", status=201, early=True)
+    call("DELETE", f"/procedures/{run['id']}", 204, params={"expected_revision": run["revision"]})
+    call("PUT", CALENDAR, enabled=False, period=40, expected_revision=1)
+    _as("player", "3")
+    call("POST", status=201)
 
 
 def test_a_run_that_changes_nothing_can_be_finished(world, ids):

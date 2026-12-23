@@ -36,6 +36,7 @@ from app.schemas.procedure import ProcedureDocument
 from app.services import game_rules as rules
 from app.services import guided_drafts as drafts
 from app.services import procedure_engine as engine
+from app.services import world_calendar as calendar
 from app.services.game_engine import now
 from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
 from app.services.game_rules import ObjectReader
@@ -168,17 +169,23 @@ def overview(session: Session, world: WorldScope, object_id: str, principal: Shr
     start = (_take(blueprint, document, obj, token, read_object) if document.start_needs_linked()
              else {"object": _copy(blueprint, obj, []), "linked": {}})
     label = problem = None
-    again = False
+    again = waiting = False
     try:
         period = engine.period_of(document, start)
         label = _label(document, period)
         problem = engine.refusal(document, start, period)
         if problem is None and _was_run(document, start, period):
             again, problem = True, f"{label} was finished already"
+        if (problem is None or again) and (table := calendar.waiting(session, world.id, period)) is not None:
+            waiting, problem = True, problem or _too_early(label, table)
     except StepError as exc:
         problem = str(exc)
-    return {"title": document.title, "text": document.text, "label": label, "problem": problem, "again": again,
+    return {"title": document.title, "text": document.text, "label": label, "problem": problem, "again": again, "waiting": waiting,
             "open": next((summary(row) for row in rows if row.open_key), None), "runs": [summary(row) for row in rows], "trials": trials}
+
+
+def _too_early(label: str, table: int) -> str:
+    return f"{label} can't be run yet: the table is in {table}, and the Game Master ends it"
 
 
 def _was_run(document: ProcedureDocument, start: Mapping[str, Any], period: int) -> bool:
@@ -322,6 +329,9 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
             raise HTTPException(403, f"{label} was finished already. Only a Game Master can run it again")
         if not payload.again:
             raise HTTPException(409, f"{label} was finished already. Say 'again' to run it once more")
+    table = None if trial else calendar.waiting(session, world.id, period)
+    if table is not None and not (payload.early and is_game_master(principal)):
+        raise HTTPException(409 if is_game_master(principal) else 403, _too_early(_label(document, period), table))
     row = GameProcedure(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=obj.entity_id, object_id=obj.id,
                         object_name=obj.alias, open_key=_trial_key(obj.id, principal.user_id) if trial else obj.id,
                         trial={"key": trial.key, "title": trial.title, "past": []} if trial else None,
@@ -686,6 +696,10 @@ def finish(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, payl
     if not again:
         _require_open(row, payload.expected_revision)
         document = _document_of(row)
+        table = calendar.waiting(session, row.world_id, row.period)
+        if table is not None and not is_game_master(principal):  # the Game Master went back to it
+            raise HTTPException(403, f"{_label(document, row.period)} can't be finished yet: the table is in {table} "
+                                     "again. Everything stays as it is until the Game Master ends it")
         state = _evaluate(row, document)
         if current_page(document, state, row.closed or []) is not None:
             raise HTTPException(422, "Go through every page first")

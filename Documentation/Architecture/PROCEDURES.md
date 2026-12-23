@@ -136,6 +136,19 @@ differs in this:
 Only the pages of the trial are worked out. What they read from a page outside it has no value: use `default`, or keep such pages together. The period only counts up: a page outside the trial that
 adds a year to the object's age doesn't take place, so pages for trials take the age from the period.
 
+### 11. The table can hold a period back
+
+A world can have the period that its table is in, such as the campaign's year. It is one number, `GET` and `PUT /calendar`, which every member reads and only Game Masters and administrators
+change. While it is `enabled`:
+
+- A period can be run once the table is past it: with the table in 513, winter 513 starts for nobody but a Game Master. Ending the year makes the number 514, for every object of the world at once.
+- Who is behind catches up, one period after the other. Who is ahead waits for the table.
+- Going back to 513 reopens the year. Finished runs stay. An open run of that period can be read and changed, but only a Game Master finishes it before the year ends again.
+- A Game Master may start one early (`early: true`). Trials are never held back.
+- New objects take the table's period where their [creation document](CHARACTER_CREATION.md) has a field with `table_period`.
+
+An object's own period still comes from its values, so objects that existed before the table had a year go on from where they are. Without `enabled` nobody is held back, and the number is kept.
+
 ### 11. Who may do what
 
 | | Others | Owner | Game Master, administrator |
@@ -411,6 +424,7 @@ address, `&runId=<run id>` beside `objectId`, so a reload stays in it. It uses t
 
 ## Operations
 
+- `create_schema` adds the table `game_engine_world_calendars` (a world without a row has no table's year) at startup. An older ShreckWorld ignores it.
 - `create_schema` adds the table `game_engine_procedures`, its nullable column `trial`, and the nullable column `procedure` on `shreckworld_ontology_entities` at startup. No
   manual migration.
 - The runs are part of ShreckWorld's database and so of the `shreckworlds` [backup category](../Deployment/BACKUPS.md).

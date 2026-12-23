@@ -111,6 +111,9 @@ IMPROVE = {"key": "learn", "kind": "improve", "groups": ["skills", "bonds", "man
     ([{**APPLY, "set": {"P": {"is": ["Model"]}}}], {}, "'is' takes [property, text, ...]"),
     ([{**APPLY, "set": {"P": {"count": "skills", "above": 3}}}], {}, "'count' takes the key of a group"),
     ([{**APPLY, "set": {"P": {"linked": "carts", "where": {"Paint": {}}}}}], {}, "'linked' takes a key"),
+    ([{**APPLY, "set": {"P": {"linked": "carts", "property": "Load", "entries": "Trips"}}}], {}, "'linked' takes a key"),
+    ([{**APPLY, "set": {"P": {"linked": "carts", "entries": ""}}}], {}, "'linked' takes a key"),
+    ([{**APPLY, "set": {"P": {"linked": "boats", "entries": "Trips"}}}], {}, "there is no linked key 'boats'"),
     ([{**APPLY, "change": [{"list": "Bonds"}]}], {}, "give either 'values' or 'remove'"),
     ([{**APPLY, "change": [{"list": "Bonds", "values": {"a": 1}, "remove": True}]}], {}, "give either 'values' or 'remove'"),
     ([{"key": "f", "kind": "form", "fields": [
@@ -283,6 +286,18 @@ def test_a_linked_object_gets_entries_and_checks():
     assert [item for item in result["changes"] if item["object"] == "Old"] == [
         {"kind": "check", "object": "Old", "name": "Paint", "side": 2, "on": True},
         {"kind": "added", "object": "Old", "name": "Log", "entry": {"what": "Sold in 42", "price": 42}}]
+
+
+def test_the_lists_of_linked_objects_are_counted():
+    count = {"linked": "carts", "entries": "trips", "where": {"to": "Town", "paid": True}}
+    doc = document({"key": "a", "kind": "apply", "set": {"Fits": count, "All": {"linked": "carts", "entries": "Trips"}}},
+                   {"key": "gone", "kind": "apply", "linked": [{"objects": "carts", "where": {"Paint": "Red"}, "release": True}]},
+                   {"key": "b", "kind": "apply", "set": {"Left": count}})
+    trips = [{"to": "town", "paid": True}, {"to": "Town", "paid": False}, {"to": "Town"}, {"to": "Hill", "paid": True}]
+    start = begin(carts=[{**CARTS[0], "entries": {"Trips": trips}}, {**CARTS[1], "entries": {"Trips": trips[:1]}}, CARTS[2]])
+    found = evaluate(doc, start=start)["values"]
+    assert (found["Fits"], found["All"], found["Left"]) == (2, 5, 1)  # an entry has to fit whole; a released object is out
+    assert evaluate(doc)["values"]["All"] == 0
 
 
 def test_a_check_of_a_linked_object_needs_a_place():

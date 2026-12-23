@@ -88,6 +88,13 @@ def _where(where: Any) -> bool:
 def _operand(path: str, expr: Any) -> bool:
     if not isinstance(expr, dict):
         return False
+    if "linked" in expr:
+        # Over the linked objects of a procedure: how many fit, or the sum of one of their properties. With
+        # 'entries' the 'where' is about the entries of a list property of theirs: how many of those fit.
+        if (set(expr) - {"linked", "property", "entries", "where"} or not _text(expr["linked"]) or {"property", "entries"} <= set(expr)
+                or not all(_text(expr[key]) for key in ("property", "entries") if key in expr) or not _where(expr.get("where", {}))):
+            _fail(path, "'linked' takes a key of the document's `linked`, and optionally 'property' or 'entries', and 'where'")
+        return True
     if "entries" in expr:
         # The sum of a number field over the entries of a list property.
         if (set(expr) - {"entries", "field", "where"} or not _text(expr["entries"]) or not _text(expr.get("field"))
@@ -99,12 +106,6 @@ def _operand(path: str, expr: Any) -> bool:
         if (set(expr) - {"count", "from", "to"} or not _text(expr["count"])
                 or not all(ex.is_number(expr[key]) for key in ("from", "to") if key in expr)):
             _fail(path, "'count' takes the key of a group and optionally the numbers 'from' and 'to'")
-        return True
-    if "linked" in expr:
-        # Over the linked objects of a procedure: how many fit, or the sum of one of their properties.
-        if (set(expr) - {"linked", "property", "where"} or not _text(expr["linked"])
-                or ("property" in expr and not _text(expr["property"])) or not _where(expr.get("where", {}))):
-            _fail(path, "'linked' takes a key of the document's `linked`, and optionally 'property' and 'where'")
         return True
     if len(expr) != 1:
         return False

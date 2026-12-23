@@ -334,6 +334,7 @@ Those of [character creation](CHARACTER_CREATION.md#expressions), and:
 | `{"rolled": ["storm", "critical"]}` | How many rolls of a `tests` step, or of one test, ended like one of these, such as "10 Fame for each critical". Skipped rolls don't count. |
 | `{"count": "skills", "from": 16, "to": 19}` | How many values of a group lie in this range, both sides of two-sided ones included. `from` and `to` are optional. |
 | `{"linked": "carts", "where": {"Rusty": true}}` | How many linked objects fit; with `"property": "Load"`, the sum of that property. |
+| `{"linked": "carts", "entries": "Trips", "where": {"where": "Town", "paid": true}}` | How many entries of a list property of the linked objects fit, over all of them together. Here `where` is about the entries, not the objects. An older ShreckWorld refuses it. |
 
 In `where`, a list names several values that fit, `null` stands for a missing one, and `{"starts": "Hate"}` for every text that begins like that.
 

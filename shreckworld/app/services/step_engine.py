@@ -365,6 +365,10 @@ class Evaluation:
 
     def operand(self, expr: Mapping[str, Any]) -> Any:
         """The value of an operand (`schemas.steps._OPERANDS` and the longer ones) at this point."""
+        if "linked" in expr and "entries" in expr:
+            where = self.where(expr.get("where") or {})
+            lists = [item.get("entries") or {} for item in self.draft.linked.get(expr["linked"], []) if not item["released"]]
+            return sum(fits(entry, where) for have in lists for entry in have.get(find_name(have, expr["entries"])) or [])
         if "entries" in expr:
             where = self.where(expr.get("where") or {})
             return sum(entry.get(expr["field"]) or 0 for entry in self.entries(expr["entries"]) if fits(entry, where))

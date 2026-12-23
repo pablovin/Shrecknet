@@ -219,7 +219,7 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 | `POST /contests/{id}/bouts/{key}/roll` | `{round, side}` | `ContestRead`. Rolls for a side; the second roll works the round out. |
 | `POST /contests/{id}/bouts/{key}/yield` | `{round, side}` | `ContestRead`. The other side wins. |
 | `POST /contests/{id}/bouts/{key}/decide` | `{round, winner}` | `ContestRead`. Game Masters only. `409` when the bout is over. |
-| `POST /contests/{id}/bouts/{key}/undo` | `{round}` | `ContestRead`. Takes the last played round back. Game Masters only; `409` when a loss of it stands on a sheet, or when the next bout has begun. |
+| `POST /contests/{id}/bouts/{key}/undo` | `{round}` | `ContestRead`. Takes back that a side yielded or who was named the winner (`round` is the bout's), else the last played round. Game Masters only; `409` when a loss of it stands on a sheet, or when the next bout has begun. |
 | `POST /contests/{id}/bouts/{key}/losses/{loss_id}` | `{take}` | `ContestRead`. `true` writes the loss onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
 
 `409` also answers an action for another round than the current one, one out of turn, or one in a bout that is over; `422` a choice that

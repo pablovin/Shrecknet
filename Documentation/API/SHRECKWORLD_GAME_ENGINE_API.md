@@ -236,3 +236,35 @@ A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rol
 results and states of every played round) and `losses` (`id`, `side`, `round`, `amount`, `status`, `execution_id`). `choice` is `null`
 while the other side hasn't chosen, except for the user who locked it. `fighter` is `null` beside a bye. A loss is `open`, `taking`,
 `taken`, `waived` or, of an NPC, `kept`; an award has the same statuses without `kept`.
+
+## Hunts
+
+A group follows a quarry, under `/api/v1/game-engine/worlds/{world_id}/hunts`. The design and the document are in
+[Hunts](../Architecture/HUNTS.md). Every member of the world can read. Whoever may change a hunter's object values rolls for it and takes its
+losses; everything else is for Game Masters and administrators (`403`).
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `GET /hunts` | - | `{types: [{entity_id, entity_name, document}], hunts: [HuntSummary]}`, the newest 50 that aren't abandoned. |
+| `POST /hunts` | `{name, quarry, settings?, hunters}`, 1 to 20 object ids | `201 HuntRead`, which has begun. `422` for an unknown quarry or setting, the same object twice, hunters who don't share one type with a hunt, or a hunter without a required value. |
+| `GET /hunts/{id}` | - | `HuntRead`. |
+| `PUT /hunts/{id}/parties` | `{expected_revision, follows}` | `HuntRead`. `follows` has for every hunter the number of the leader, or `null` for who leads. `422` after the first roll of a phase, or when somebody follows a follower. |
+| `POST /hunts/{id}/roll` | `{task}` | `HuntRead`. Does the first task of a hunter, by its id. `409` when it isn't wanted any more. |
+| `POST /hunts/{id}/next` | `{expected_revision, skip?}` | `HuntRead`. Closes the phase or hour. `422` while somebody has to roll, unless `skip` is true. |
+| `POST /hunts/{id}/undo` | `{expected_revision}` | `HuntRead`. Takes the last action back, at most 20. `409` when its loss stands on a sheet. |
+| `POST /hunts/{id}/finish` | `{expected_revision}` | `HuntRead`, `finished`, at any time. Losses can still be settled. |
+| `PUT /hunts/{id}/background` | `{expected_revision, background}` | `HuntRead`. As for a contest. |
+| `POST /hunts/{id}/losses/{loss_id}` | `{take}` | `HuntRead`. `true` writes the loss onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
+| `DELETE /hunts/{id}?expected_revision={n}` | - | `204`; the running hunt is `abandoned`. |
+
+`409` also answers an old `expected_revision` and an action in a hunt that isn't running; `422` a rule that is missing or fails.
+
+A `HuntSummary` has `id`, `name`, `status` (`running`, `finished`, `abandoned`), `revision`, `quarry` (its key), `quarry_name`, `phase` (`begin`, `ride`,
+`pursuit`, `abay`, `over`), `hour`, `created_by`, `created_at` and `updated_at`. `HuntRead` adds `document`, `settings`, `hunters`, `log`, `losses` (`id`,
+`hunter`, `hour`, `amount`, `status`, `execution_id`), `background`, `parties_open`, `can_undo` and `game_master`.
+
+A hunter has `object_id`, `name`, `picture`, `place` (0 is at the quarry, `null` before the first roll), `follows`, `out`, `state` and `tasks`
+(`id`, `kind`: `begin`, `ride`, `pursuit` or `obstacle`, `obstacle`: its place in the document's table, `label`), rolled in that order. An entry of the `log` is one roll:
+`hour`, `phase`, `hunter`, `kind`, `obstacle`, `roll` and `their` (the rules' variables), `dice` and `their_dice`, `case` (what happened), `met` (`dice`, `obstacle`),
+`hurt` (`who`, `amount`), `from` and `to` (the hunter's place).
+

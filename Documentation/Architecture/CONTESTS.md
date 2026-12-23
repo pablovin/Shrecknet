@@ -1,6 +1,6 @@
 # Contests: bouts and tournaments
 
-Status: the document, bouts, brackets, NPC fighters, awards and their API are built in ShreckWorld. The ShreckOS page is not built yet. This page is the canonical design and the contract of the `shreck-contest/1` document.
+Status: the document, bouts, brackets, NPC fighters, awards and their API are built in ShreckWorld, their page in ShreckOS. This page is the canonical design and the contract of the `shreck-contest/1` document.
 
 Related pages: [Contests API](../API/SHRECKWORLD_GAME_ENGINE_API.md#contests) (the endpoints),
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#contest-document) (where a document is stored),
@@ -23,7 +23,7 @@ finishes the contest, and what every fighter earned waits to be taken onto its s
 | **Objects** | Shrecknet's Knowledge Graph | The characters. They change only when a loss or an award is taken. |
 
 Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_engine.py` (a round, pure functions),
-`services/game_contests.py` (who may do what, the stored contests, losses), `api/routers/game_contests.py` (the endpoints).
+`services/game_contests.py` (who may do what, the stored contests, losses), `services/contest_common.py` (what is shared with [hunts](HUNTS.md)), `api/routers/game_contests.py` (the endpoints).
 
 ## Decisions
 

@@ -131,7 +131,7 @@ def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, int]:
     thrown = {}
     for key, text in kind.shared.items():
         dice = parse_dice(text)
-        thrown[key] = sum(roll(dice.sides) for _ in range(dice.count)) + dice.modifier
+        thrown[key] = sum(roll(dice.sides) for _ in range(dice.count)) + dice.bonus
     return thrown
 
 

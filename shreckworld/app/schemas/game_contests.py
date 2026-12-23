@@ -66,7 +66,7 @@ class Decision(Strict):
 
 
 class UndoRound(Strict):
-    round: int = Field(ge=1, description="The round to take back: the last one that was played.")
+    round: int = Field(ge=1, description="The last round that was played, or the bout's round when it was yielded or decided.")
 
 
 class LossDecision(Strict):

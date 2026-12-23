@@ -39,7 +39,7 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
 6. **Both sides act at once.** An action names its `round` instead of the contest's revision; when two actions collide, the second one is
    worked out again on the new state. Setting up, starting and abandoning use `expected_revision`.
 7. **A contest keeps its document**, copied when it is made. The rules are those in play at the moment of a roll.
-8. **A Game Master can always step in:** play a side, name the winner, or take the last round back. A round whose loss stands on a sheet
+8. **A Game Master can always step in:** play a side, name the winner, or take the last thing back: that a side yielded or who was named the winner, else the last round. A round whose loss stands on a sheet
    can't be taken back. When that changes who won, the bout of the next stage is taken back too, as long as nobody has chosen in it;
    after that the change is refused (`409`).
 9. **Contests are never deleted**, only `abandoned`.

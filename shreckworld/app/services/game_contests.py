@@ -521,10 +521,18 @@ def decide(call: BoutCall, number: int, winner: int) -> GameContest:
 
 
 def undo(call: BoutCall, number: int) -> GameContest:
-    """A Game Master takes the last round back. What it did to a sheet has to be put right there first."""
+    """A Game Master takes the last thing back: that a side yielded or who was named the winner, else the last round.
+    What a round did to a sheet has to be put right there first."""
     _only_game_masters(call.principal)
 
     def act(_row: GameContest, _kind: Kind, bout: dict[str, Any]) -> None:
+        if bout["ended"] in ("yield", "game_master"):
+            if bout["round"] != number:
+                raise HTTPException(409, f"The bout ended in round {bout['round']}. Reload it.")
+            played = bool(bout["rounds"]) and bout["rounds"][-1]["round"] == number
+            chosen = all(side["choice"] is not None for side in bout["sides"])
+            bout.update(status="undecided" if played else "rolling" if chosen else "choosing", winner=None, ended=None)
+            return
         if not bout["rounds"] or bout["rounds"][-1]["round"] != number:
             raise HTTPException(409, "Only the last round that was played can be taken back. Reload the bout.")
         if any(loss["round"] == number and loss["status"] in ("taking", "taken") for loss in bout["losses"]):

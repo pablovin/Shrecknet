@@ -193,6 +193,28 @@ def test_a_side_yields_and_a_game_master_decides(lists):
     act(call, "3", contest, "choice", 409, round=1, side=0, choices={"how": "plain"})
 
 
+def test_the_end_of_a_bout_is_taken_back_before_its_rounds(lists):
+    call, rolls, *_ = lists
+    contest = begin(call)
+    for who, side in (("3", 0), ("4", 1)):
+        act(call, who, contest, "choice", round=1, side=side, choices={"how": "plain"})
+    act(call, "4", contest, "yield", round=1, side=1)
+    act(call, "gm", contest, "undo", 409, round=2)
+    bout = act(call, "gm", contest, "undo", round=1)["bouts"][0]
+    assert (bout["status"], bout["winner"], bout["ended"]) == ("rolling", None, None)
+    assert [side["choice"] for side in bout["sides"]] == [{"how": "plain"}, {"how": "plain"}]
+    rolls[:] = [12]
+    act(call, "3", contest, "roll", round=1, side=0)
+    rolls[:] = [3, 2]
+    act(call, "4", contest, "roll", round=1, side=1)
+    act(call, "gm", contest, "decide", round=2, winner=1)
+    bout = act(call, "gm", contest, "undo", round=2)["bouts"][0]
+    assert (bout["status"], bout["round"], len(bout["rounds"])) == ("choosing", 2, 1)
+    # Now the round itself.
+    bout = act(call, "gm", contest, "undo", round=1)["bouts"][0]
+    assert (bout["round"], bout["rounds"], bout["losses"]) == (1, [], [])
+
+
 def test_a_game_master_takes_the_last_round_back(lists):
     call, rolls, _, _, _ = lists
     contest = begin(call, rounds=1)

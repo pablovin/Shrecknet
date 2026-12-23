@@ -197,9 +197,13 @@ class WhichStep(BaseStep):
     optional: bool = False
     # Keeps the name of what was chosen, for texts.
     var: Key | None = None
+    # Vars that keep values of the linked object that was chosen, by property. One that it lacks stays empty.
+    keep: dict[Key, Name] = Field(default_factory=dict, max_length=20)
 
     @model_validator(mode="after")
     def _one_thing(self):
+        if self.keep and self.linked is None:
+            raise ValueError("'keep' is for a linked object")
         if (self.linked is None) == (self.entry is None):
             raise ValueError("give either 'linked' or 'entry'")
         if (self.entry is None) != (self.name is None):
@@ -301,7 +305,7 @@ class ProcedureDocument(Strict):
         _all_known("group", _named(content, "count"), groups)
         if "this" in linked:
             raise ValueError("'this' is the object of an 'each' step and can't be a linked key")
-        _all_known("linked key", [name for name in (*_named(content, "linked"), *_named(content, "objects")) if name != "this"],
+        _all_known("linked key", [name for name in (*_named(content, "linked"), *_named(content, "objects"), *_link_ends(content)) if name != "this"],
                    linked)
         if any(_lists(content["pages"], "objects")):
             raise ValueError("a procedure creates objects with 'new'")
@@ -317,9 +321,15 @@ class ProcedureDocument(Strict):
         return self
 
 
+def _link_ends(node: Any) -> Iterator[str]:
+    """The linked keys that links of new objects go to."""
+    for links in _lists(node, "links"):
+        yield from (link["to"] for link in links)
+
+
 def _uses_this(node: Any) -> bool:
     if isinstance(node, dict):
-        return (set(node) in ({"this"}, {"this_is"}) or node.get("objects") == "this"
+        return (set(node) in ({"this"}, {"this_is"}) or node.get("objects") == "this" or node.get("to") == "this"
                 or any(_uses_this(value) for value in node.values()))
     return isinstance(node, list) and any(map(_uses_this, node))
 

@@ -943,3 +943,24 @@ def test_steps_for_every_cart_and_a_new_one(world, ids):
                                    "values": {ids["Load"]: {"current_value": 4}}}]
     assert request["links"] == [{"relationship_id": ids["pulls"], "source": {"object_id": "bolt"}, "target": {"ref": "new-1"}}]
     assert request["release"] == [{"object_id": "bolt", "link_id": "link-1"}]
+
+
+def test_a_new_cart_is_linked_with_an_old_one(world, ids):
+    """Links between carts are sent with the new one, but not to a cart that the same run lets go."""
+    call, graph, dice = world
+    link = {"relationship": "pulls", "to": "this"}
+    document = changed(["pages", 2, "steps", 1], {"key": "every", "kind": "each", "objects": "carts", "steps": [
+        {"key": "copy", "kind": "apply", "new": [{"linked": "carts", "name": "Copy of {this}", "links": [
+            link, {**link, "direction": "incoming"}]}]},
+        {"key": "luck", "kind": "roll", "dice": {"luck": "1D6"}, "outcomes": [
+            {"when": {"eq": [{"var": "luck"}, 1]}, "label": "Lost", "linked": [{"objects": "this", "release": True}]},
+            {"label": "Fine"}]}]})
+    edit(lambda db, revision: studio.update_entity(db, 7, ids["Machine"], {"procedure": document}, revision, "1"))
+    run = roll(call, dice, answer(call, up_to_trip(call, dice), place={"option": "town"}), "luck@old", 1)
+    run = close(call, close(call, roll(call, dice, run, "luck@wag", 5), "trip"), "pay")
+    act(call, run, "finish")
+    request, = graph.sent
+    assert [item["ref"] for item in request["objects"]] == ["new-1", "new-2"]
+    old, new = {"object_id": "wag"}, {"ref": "new-2"}
+    assert request["links"][2:] == [{"relationship_id": ids["pulls"], "source": new, "target": old},
+                                    {"relationship_id": ids["pulls"], "source": old, "target": new}]

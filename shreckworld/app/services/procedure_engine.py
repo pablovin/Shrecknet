@@ -331,8 +331,22 @@ class _Run(Evaluation):
         if not name or "{" in name:
             self.view.problem("Give the new one a name")
         number = sum(bool(one.get("new")) for found in self.draft.linked.values() for one in found) + 1
+        links = [link for link in map(self.link_of, item.links) if link]
         items.append({"id": f"new-{number}", "name": name, "new": True, "released": False,
-                      "values": {name: self.value(value) for name, value in item.set.items()}})
+                      "values": {name: self.value(value) for name, value in item.set.items()},
+                      **({"links": links} if links else {})})
+
+    def link_of(self, link: Any) -> dict[str, Any] | None:
+        """The object that a new one is linked with, or None where no single one has the name."""
+        if link.to == "this":
+            found = [self.this]
+        else:
+            name = self.filled(link.named).strip().casefold()
+            found = [item for item in self.draft.linked.get(link.to, [])
+                     if not item["released"] and item["name"].strip().casefold() == name]
+        if len(found) != 1:
+            return None
+        return {"to": found[0]["id"], "relationship": link.relationship, "direction": link.direction}
 
     def do_pick(self, step: Any, answer: Any) -> None:
         before = self.sums()
@@ -370,6 +384,10 @@ class _Run(Evaluation):
             return
         if step.var:
             self.draft.vars[step.var] = chosen[1]
+        for key, name in step.keep.items():
+            value = chosen[2]["values"].get(find_name(chosen[2]["values"], name))
+            if value is not None:
+                self.draft.vars[key] = value
         (self.change_linked if step.linked else self.change_entries)(change, chosen[2])
 
     # -- rolls against a value ---------------------------------------------

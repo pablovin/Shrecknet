@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 BUNDLE_FORMAT = "shreckworld.ontology-blueprints"
-BUNDLE_FORMAT_VERSION = 5
+BUNDLE_FORMAT_VERSION = 6
 
 
 class _Strict(BaseModel):

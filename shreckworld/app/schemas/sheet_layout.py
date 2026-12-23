@@ -348,8 +348,19 @@ class Column(_Strict):
     blocks: list[Block] = Field(min_length=1, max_length=30)
 
 
+class PageNeeds(_Strict):
+    """What a page is for only once a linked object has it, such as a manor with a built Horse Herd: one entry of
+    its list `property` holds every value of `entry` (texts ignoring case). Until then the page is shown greyed out
+    with `text`; it hides and forbids nothing."""
+    source: Source
+    property: Name
+    entry: dict[RuleKey, bool | int | Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=5)
+    text: str = Field(min_length=1, max_length=300)
+
+
 class Page(_Strict):
     title: Label
+    needs: PageNeeds | None = None
     columns: list[Column] = Field(min_length=1, max_length=4)
 
 

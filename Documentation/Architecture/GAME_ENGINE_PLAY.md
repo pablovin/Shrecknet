@@ -257,6 +257,12 @@ once. A write that Shrecknet refuses leaves it `waiting`.
 
 The owner of an object may still change its values by hand, as Shrecknet allows. Turning `approval` off leaves waiting rolls to be decided.
 
+### 14. Everybody at the table sees the dice
+
+`GET /dice` gives every member the dice of the last moments and who threw them, so that the 3D dice of ShreckOS fall on every screen. It names neither the
+character nor the rule or its outcome; those stay with who can read the character and with Game Masters. Nothing new is stored: it reads the log of live rolls. Test runs, guided
+steps (creation, winter), contests and hunts are not in it; the last two show their dice on their own pages.
+
 ## API
 
 ShreckWorld, prefix `/api/v1/game-engine/worlds/{world_id}`. Every route needs a Shrecknet
@@ -270,6 +276,7 @@ bearer token of a member who can open the world (Shrecknet resolves it with the 
 | POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id, idempotency_key?}`; applies its effects (slice 2). |
 | GET | `/objects/{object_id}/executions?limit=25&cursor=` | Live rolls whose primary object is this object, newest first. |
 | GET | `/executions?waiting=false&limit=25&cursor=` | Every live roll of the world, or only those that wait for a decision. Game Masters and administrators (`403`). |
+| GET | `/dice` | `{items: [{id, actor_id, dice}]}`: the dice of the live rolls of the last 30 seconds, at most 20, oldest first, for every member. |
 | POST | `/executions/{id}/decision` | `{add}`: write or skip what the roll asked for. Game Masters and administrators (`403`); `409` when nothing of it waits (any more), or when the sheet refused it, and then it still waits. |
 
 ### Playable rules

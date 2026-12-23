@@ -1486,6 +1486,19 @@ def test_live_runs_roll_on_the_server_and_are_logged_for_the_object(world):
     assert len(client.get(f"{PLAY}/objects/obj-gawain/executions", headers=headers).json()["items"]) == 1
     assert client.get(f"{PLAY}/objects/nobody/executions", headers=headers).status_code == 404
 
+    # The dice on the table: everybody's, oldest first, without the character or the outcome, and only for a moment.
+    table = client.get(f"{PLAY}/dice", headers=headers).json()["items"]
+    assert [(item["actor_id"], [die["rolls"] for die in item["dice"]]) for item in table] == [
+        ("3", [die["rolls"] for die in record["dice"]]), ("2", [[20]])]
+    assert set(table[0]) == {"id", "actor_id", "dice"} and table[0]["id"] == record["id"]
+    from app.db.session import session_factory
+    from app.models.game_engine import GameExecution
+    from app.services import game_play
+    with session_factory()() as session:
+        session.get(GameExecution, record["id"]).created_at -= game_play.TABLE_DICE
+        session.commit()
+    assert [item["actor_id"] for item in client.get(f"{PLAY}/dice", headers=headers).json()["items"]] == ["2"]
+
 
 def test_live_calls_resolve_inside_the_same_version(world):
     client, headers, ids, rolls = world

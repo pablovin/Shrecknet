@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -34,6 +35,8 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import ObjectWriteError, ObjectWriter, write_values
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameExecution, GameRulesetVersion
+from app.models.ontology_studio import OntologyEntity
+from app.schemas.contest import ContestDocument
 from app.schemas.game_rules import LiveRunCreate
 from app.services import game_rule_engine as engine
 from app.services import game_rules as rules
@@ -73,8 +76,11 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     published = {data["id"] for data in map(rules.entry_rule_data, entries)}
     loader = rules.version_loader(entries)
     allowed = can_roll(principal, obj)
+    in_bouts = _round_rules(session, blueprint, str(obj["entity_id"]))
     found = []
     for entry in _runnable(entries):
+        if entry["name"] in in_bouts:
+            continue
         inputs = engine.sheet_inputs(entry["document"], blueprint, obj)
         linked = engine.linked_inputs(entry["document"], blueprint, obj)
         listed = engine.entry_inputs(entry["document"], blueprint, obj)
@@ -94,6 +100,16 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     return {"world_id": world.id, "ontology_id": ontology_id,
             "version": rules.version_read(session, version) if version else None,
             "object": rules.object_summary(obj, blueprint), "can_roll": allowed, "rules": found}
+
+
+def _round_rules(session: Session, blueprint: engine.Blueprint, entity_id: str) -> set[str]:
+    """Rules that work out the rounds of this type's contests (CONTESTS.md, decision 10): no sheet offers them."""
+    owner = next((eid for eid in blueprint.lineage(entity_id) if (blueprint.entities.get(eid) or {}).get("has_contest")), None)
+    row = session.get(OntologyEntity, owner) if owner else None
+    try:
+        return ContestDocument.model_validate(row.contest).round_rules() if row is not None and row.contest else set()
+    except ValidationError:
+        return set()
 
 
 def _in_play(session: Session, world: WorldScope, definition_id: str,

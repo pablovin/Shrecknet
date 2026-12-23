@@ -244,6 +244,19 @@ Sandbox runs (`mode: test`) evaluate effects exactly like live runs and list the
 with status `simulated` and the value they would set; they never write. So an author sees "would
 mark Sword's experience check" while testing the rule.
 
+### 13. An effect can ask a Game Master
+
+A rule marks an effect with [`ask`](GAME_ENGINE_RULES.md) when somebody has to judge the situation, such as the experience check after a plain success. The
+table decides whether anybody is asked: with `approval` on (`PUT /calendar`), such an effect of a player's roll is stored as `waiting` and not written, and
+the record's `waiting` is true. Everything else that the roll changes is written at once. Without `approval`, for a Game Master's own roll, and where the
+sheet already says so (`unchanged`), nobody is asked.
+
+Game Masters and administrators see every live roll of the world (`GET /executions`) and decide (`POST /executions/{id}/decision`): `add: true` writes the
+effect on the sheet as it is now, and of a list entry only the fields that the roll changed; `add: false` makes it `skipped`. Both keep `decided_by`. A roll is decided
+once. A write that Shrecknet refuses leaves it `waiting`.
+
+The owner of an object may still change its values by hand, as Shrecknet allows. Turning `approval` off leaves waiting rolls to be decided.
+
 ## API
 
 ShreckWorld, prefix `/api/v1/game-engine/worlds/{world_id}`. Every route needs a Shrecknet
@@ -256,6 +269,8 @@ bearer token of a member who can open the world (Shrecknet resolves it with the 
 | POST | `/rules/{definition_id}/input-options` | Choices left for a rule in play, given the objects chosen so far (same body and response as the sandbox's `POST .../input-options`). |
 | POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id, idempotency_key?}`; applies its effects (slice 2). |
 | GET | `/objects/{object_id}/executions?limit=25&cursor=` | Live rolls whose primary object is this object, newest first. |
+| GET | `/executions?waiting=false&limit=25&cursor=` | Every live roll of the world, or only those that wait for a decision. Game Masters and administrators (`403`). |
+| POST | `/executions/{id}/decision` | `{add}`: write or skip what the roll asked for. Game Masters and administrators (`403`); `409` when nothing of it waits (any more), or when the sheet refused it, and then it still waits. |
 
 ### Playable rules
 
@@ -441,6 +456,9 @@ the first skill of the list is rarely what they meant. A rule with dice still st
   Shrecknet first, or every rule that writes is refused, because a missing value counts as false. Rollback: rules
   that use the new inputs or effects fail validation in older code.
 - The passions slice (2026-12-16) needs no migration and has the same rollback.
+
+`create_schema` adds the nullable columns `waiting` on `game_engine_executions` and `approval` on `game_engine_world_calendars` at startup. Before a rollback
+to a ShreckWorld without them, decide what waits: an older one shows such effects and never writes them.
 
 ## Later slices
 

@@ -336,11 +336,13 @@ class _Validator:
                 continue
             if "when" in effect:
                 self.condition(f"{where}.when", effect["when"], variables)
+            if "ask" in effect and (not isinstance(effect["ask"], bool) or effect.get("op") not in ("set", "change")):
+                self.error(f"{where}.ask", "Must be true or false, on a 'set' or a 'change'")
             op = effect.get("op")
             if isinstance(op, str) and op in LIST_EFFECTS:
                 self.list_effect(where, effect, variables)
                 continue
-            self.keys(where, effect, {"op", "property", "slot", "value", "when"}, {"op", "property", "value"})
+            self.keys(where, effect, {"op", "property", "slot", "value", "when", "ask"}, {"op", "property", "value"})
             if "op" in effect and op != "set":
                 self.error(f"{where}.op", "Must be 'set', 'add', 'change' or 'remove'")
             prop = effect.get("property")
@@ -363,11 +365,11 @@ class _Validator:
         if op == "add":
             self.keys(path, effect, {"op", "when", "list"} | values, {"list"} | values)
         elif "entry" in effect:
-            self.keys(path, effect, {"op", "when", "entry"} | values, values)
+            self.keys(path, effect, {"op", "when", "ask", "entry"} | values, values)
             if self.named(effect["entry"]).get("kind") != "entry":
                 self.error(f"{path}.entry", "Must name an entry input")
         else:
-            self.keys(path, effect, {"op", "when", "list", "where"} | values, {"list"} | values)
+            self.keys(path, effect, {"op", "when", "ask", "list", "where"} | values, {"list"} | values)
             if "where" in effect:
                 self.where(f"{path}.where", effect["where"])
         if "list" in effect:
@@ -1506,7 +1508,8 @@ class _Runner:
             key = effect_property(effect, by_key)
             obj, prop, pid = objects[by_key[key]["object"]], chosen[key], resolved[key]["property_id"]
             target = {"outcome": prefix + outcome["key"], "input": prefix + key, "object_id": str(obj["id"]),
-                      "object_alias": obj["alias"], "property_id": pid, "name": prop["name"]}
+                      "object_alias": obj["alias"], "property_id": pid, "name": prop["name"],
+                      **({"ask": True} if effect.get("ask") else {})}
             if effect["op"] in LIST_EFFECTS:
                 chosen_id = resolved[effect["entry"]]["entry_id"] if "entry" in effect else None
                 # A text as it is, what another input says, or an expression's value.

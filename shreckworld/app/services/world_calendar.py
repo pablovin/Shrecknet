@@ -18,13 +18,15 @@ _CONFLICT = "Somebody else changed the table's year meanwhile. Reload it."
 
 def read(session: Session, world_id: str) -> CalendarRead:
     row = session.get(WorldCalendar, world_id, populate_existing=True)
-    return CalendarRead(enabled=row.enabled, period=row.period, revision=row.revision) if row else CalendarRead(
-        enabled=False, period=FIRST_PERIOD, revision=0)
+    return CalendarRead(enabled=row.enabled, period=row.period, approval=bool(row.approval),
+                        revision=row.revision) if row else CalendarRead(
+        enabled=False, period=FIRST_PERIOD, approval=False, revision=0)
 
 
 def change(session: Session, world_id: str, payload: CalendarUpdate, user_id: str) -> CalendarRead:
     values = {"enabled": payload.enabled, "period": payload.period, "updated_by": user_id,
-              "revision": payload.expected_revision + 1}
+              "revision": payload.expected_revision + 1,
+              **({} if payload.approval is None else {"approval": payload.approval})}
     if payload.expected_revision == 0:
         session.add(WorldCalendar(world_id=world_id, **values))
     elif session.execute(update(WorldCalendar).where(

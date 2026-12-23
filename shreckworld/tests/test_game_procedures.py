@@ -552,11 +552,11 @@ CALENDAR = "/calendar"
 
 def test_the_table_s_year_is_the_game_master_s(world):
     call, _, _ = world
-    first = {"enabled": False, "period": 513, "revision": 0}
+    first = {"enabled": False, "period": 513, "approval": False, "revision": 0}
     assert call("GET", CALENDAR) == first
     call("PUT", CALENDAR, 403, enabled=True, period=42, expected_revision=0)
     _as("gm", "9")
-    assert call("PUT", CALENDAR, enabled=True, period=42, expected_revision=0) == {"enabled": True, "period": 42, "revision": 1}
+    assert call("PUT", CALENDAR, enabled=True, period=42, expected_revision=0) == {"enabled": True, "period": 42, "approval": False, "revision": 1}
     for revision in (0, 7):
         call("PUT", CALENDAR, 409, enabled=True, period=50, expected_revision=revision)
     _as("player", "3")

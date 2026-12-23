@@ -259,7 +259,7 @@ def test_a_new_object_takes_the_period_of_the_table(world, ids, monkeypatch):
     monkeypatch.setattr("app.services.game_creations._types", lambda *_: [
         OntologyEntity(id=ids["Robot"], name="Robot", creation=document)])
     assert begin(call, ids)["document"] == document  # a table without a year: whatever the player types
-    monkeypatch.setattr("app.services.world_calendar.read", lambda *_: CalendarRead(enabled=True, period=514, revision=1))
+    monkeypatch.setattr("app.services.world_calendar.read", lambda *_: CalendarRead(enabled=True, period=514, approval=False, revision=1))
     draft = begin(call, ids)
     assert draft["draft"]["values"]["Oil"] == 514
     draft = fill(call, draft, who={"fields": {"name": "Bolt", "oil": 400}})

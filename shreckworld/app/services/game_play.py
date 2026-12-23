@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,7 @@ from app.models.game_engine import GameExecution, GameRulesetVersion
 from app.schemas.game_rules import LiveRunCreate
 from app.services import game_rule_engine as engine
 from app.services import game_rules as rules
+from app.services import world_calendar as calendar
 from app.services.game_rules import ObjectReader
 
 if TYPE_CHECKING:
@@ -165,8 +166,86 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
         if existing is None:
             raise
         return existing, False
+    if principal.role not in ROLL_ROLES and calendar.read(session, world.id).approval:
+        _hold(session, execution, resolved.objects.values())
     write_effects(session, execution, resolved.objects.values(), ontology_id, token, write_object)
     return execution, True
+
+
+def _hold(session: Session, execution: GameExecution, objects: Iterable[dict[str, Any]]) -> None:
+    """What a roll asks for waits for a Game Master, unless the sheet says so already (decision 13)."""
+    by_id = {str(obj["id"]): obj.get("values") or {} for obj in objects}
+    effects = [dict(effect) for effect in execution.effects or []]
+    for effect in effects:
+        if effect.get("ask") and effect["status"] == "pending":
+            stored = dict(by_id[effect["object_id"]].get(effect["property_id"]) or {})
+            effect["status"] = "waiting" if _apply(stored, effect) else "unchanged"
+    execution.effects = effects
+    execution.waiting = any(effect["status"] == "waiting" for effect in effects)
+    session.commit()
+    session.refresh(execution)
+
+
+def world_rolls(session: Session, world: WorldScope, principal: ShrecknetPrincipal, waiting: bool, limit: int,
+                cursor: str | None) -> tuple[list[GameExecution], str | None]:
+    """Every live roll of the world, newest first, for its Game Masters."""
+    _only_game_masters(principal)
+    return rules.list_executions(session, world.active_ontology_id, rule_id=None, object_id=None, mode="live",
+                                 limit=limit, cursor=cursor, world_id=world.id, waiting=waiting)
+
+
+def decide(session: Session, world: WorldScope, execution_id: str, add: bool, principal: ShrecknetPrincipal,
+           token: str, read_object: ObjectReader, write_object: ObjectWriter = write_values) -> GameExecution:
+    """A Game Master writes what a roll asked for, on the sheet as it is now, or skips it."""
+    _only_game_masters(principal)
+    execution = session.get(GameExecution, execution_id, populate_existing=True)
+    if execution is None or execution.world_id != world.id or execution.mode != "live":
+        raise HTTPException(404, "Roll not found")
+    if not execution.waiting:
+        raise HTTPException(409, "Nothing of this roll waits for a decision")
+    effects = [dict(effect) for effect in execution.effects]
+    asked = [index for index, effect in enumerate(effects) if effect["status"] == "waiting"]
+    ids = {effects[index]["object_id"] for index in asked}
+    objects = [read_object(world.active_ontology_id, object_id, token).model_dump() for object_id in ids] if add else []
+    stored = {str(obj["id"]): obj["values"] for obj in objects}
+    for index in asked:
+        effect = effects[index]
+        effect.update(status="pending" if add else "skipped", decided_by=principal.user_id)
+        if add and "op" in effect:
+            _on_the_entry_of_today(effect, stored[effect["object_id"]])
+    # Two decisions at once: only the first one finds it waiting.
+    won = session.execute(update(GameExecution).where(
+        GameExecution.id == execution_id, GameExecution.waiting.is_(True),
+    ).values(waiting=False, effects=effects).execution_options(synchronize_session=False)).rowcount
+    session.commit()
+    session.refresh(execution)
+    if won != 1:
+        raise HTTPException(409, "Nothing of this roll waits for a decision")
+    write_effects(session, execution, objects, world.active_ontology_id, token, write_object)
+    if add and any(execution.effects[index]["status"] in ("conflict", "failed") for index in asked):
+        # It can be tried again.
+        execution.effects = [{**effect, "status": "waiting"} if index in asked and effect["status"] in ("conflict", "failed")
+                             else effect for index, effect in enumerate(execution.effects)]
+        execution.waiting = True
+        session.commit()
+        session.refresh(execution)
+        raise HTTPException(409, next(effect["message"] for effect in execution.effects if effect["status"] == "waiting"))
+    return execution
+
+
+def _on_the_entry_of_today(effect: dict[str, Any], values: dict[str, Any]) -> None:
+    """Only the fields that the roll changed are written: the entry may have changed since."""
+    entries = (values.get(effect["property_id"]) or {}).get(effect["slot"]) or []
+    today = next((entry for entry in entries if isinstance(entry, dict) and entry.get("id") == effect["entry_id"]), None)
+    if today is not None:
+        before = effect["previous"] or {}
+        effect["value"] = {**today, **{name: value for name, value in effect["value"].items() if before.get(name) != value}}
+        effect["previous"] = today
+
+
+def _only_game_masters(principal: ShrecknetPrincipal) -> None:
+    if principal.role not in ROLL_ROLES:
+        raise HTTPException(403, "Only a Game Master or an administrator can do this")
 
 
 def _apply(entry: dict[str, Any], effect: dict[str, Any]) -> bool:

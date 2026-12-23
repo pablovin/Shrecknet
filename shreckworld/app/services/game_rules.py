@@ -357,9 +357,14 @@ def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: Sandb
 
 
 def list_executions(session: Session, ontology_id: int, *, rule_id: str | None, object_id: str | None,
-                    mode: str | None, limit: int, cursor: str | None) -> tuple[list[GameExecution], str | None]:
+                    mode: str | None, limit: int, cursor: str | None, world_id: str | None = None,
+                    waiting: bool = False) -> tuple[list[GameExecution], str | None]:
     """Newest first, stable by `(created_at, id)`."""
     query = select(GameExecution).where(GameExecution.ontology_id == ontology_id)
+    if world_id:
+        query = query.where(GameExecution.world_id == world_id)
+    if waiting:
+        query = query.where(GameExecution.waiting.is_(True))
     if rule_id:
         query = query.where(GameExecution.rule_id == rule_id)
     if object_id:

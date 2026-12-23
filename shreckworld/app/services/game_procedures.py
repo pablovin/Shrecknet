@@ -16,7 +16,9 @@ Business rules (Documentation/Architecture/PROCEDURES.md):
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
@@ -61,9 +63,16 @@ def _object(ontology_id: int, object_id: str, token: str, read_object: ObjectRea
     return obj
 
 
+@lru_cache(maxsize=4)
+def _checked(text: str) -> ProcedureDocument:
+    """A large document takes most of a second to check, and every request needs it, some more than once.
+    It is found again by its whole text, so a changed one is always checked. Nobody may change what this returns."""
+    return ProcedureDocument.model_validate(json.loads(text))
+
+
 def _document(content: Any) -> ProcedureDocument:
     try:
-        return ProcedureDocument.model_validate(content)
+        return _checked(json.dumps(content))
     except ValidationError as exc:
         raise HTTPException(409, "This procedure was written for another version of ShreckWorld") from exc
 

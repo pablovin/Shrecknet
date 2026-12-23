@@ -50,6 +50,8 @@ property Rust in this world").
 
 Starting copies the document, the object, and the linked objects that the document names, with their revisions. Reading or
 changing a run never touches the stored objects. A later change of the document doesn't reach a run that has begun.
+Each process remembers the last four documents that it checked, by their whole text: a large one takes most of a second to check, and
+every request needs it.
 
 When a stored object changes meanwhile, the run is `outdated`: it can be read and changed, but not finished. Taking over the new
 values (`refresh`) replaces the copy and keeps answers and dice. Everything is worked out again from there, and a closed page that

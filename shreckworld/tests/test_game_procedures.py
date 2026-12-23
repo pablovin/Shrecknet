@@ -16,6 +16,7 @@ from app.models.game_engine import GameProcedure
 from app.models.ontology_studio import OntologyLearnRun
 from app.schemas.procedure import MAX_PROCEDURE_CHARS
 from app.repositories.source_scope import OntologyScope
+from app.services import game_procedures as procedures
 from app.services import ontology_bundles as bundles
 from app.services import ontology_studio as studio
 from test_game_creations import DOCUMENT as CREATION
@@ -141,6 +142,19 @@ def test_reopening_a_review_restores_the_procedure(db):
     studio.apply_proposals(db, run, {"p": "accept"}, base, "admin")
     studio.restore_review(db, run, "admin")
     assert procedure_of(studio.graph(db, 7)) == DOCUMENT
+
+
+def test_a_document_is_checked_once_until_it_changes():
+    procedures._checked.cache_clear()
+    first = procedures._document(DOCUMENT)
+    before = first.model_dump(mode="json")
+    assert procedures._document(copy.deepcopy(DOCUMENT)) is first
+    assert procedures._document({**DOCUMENT, "title": "Another"}).title == "Another"
+    assert procedures._document(DOCUMENT) is first and first.model_dump(mode="json") == before
+    for _ in range(2):  # a refusal isn't kept as an answer
+        with pytest.raises(HTTPException) as refused:
+            procedures._document({**DOCUMENT, "pages": []})
+        assert refused.value.status_code == 409
 
 
 def test_existing_databases_gain_the_column_and_the_table(tmp_path, monkeypatch):

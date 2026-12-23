@@ -56,6 +56,7 @@ KIND = ("kinds", 0)
     (changed([*KIND, "out"], {"property": "Oil"}), "unknown operator"),
     (changed([*KIND, "over"], {"setting": "wind"}), "no setting 'wind'"),
     (changed([*KIND, "shared"], {}), "no shared die 'floor'"),
+    (changed([*KIND, "over"], {"their": "reckless"}), "no state or choice gives 'reckless'"),
     (changed([*KIND, "shared"], {"floor": "six"}), "must be dice"),
     (changed([*KIND, "results", 0, "when"], None), "needs a 'when'"),
     (changed([*KIND, "state", 0, "key"], "reach"), "both carried and set"),

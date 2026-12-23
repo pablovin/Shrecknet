@@ -267,7 +267,7 @@ A `HuntSummary` has `id`, `name`, `status` (`running`, `finished`, `abandoned`),
 
 `bay` is the quarry: `lost`, `stance` (`flees`, `fights`), `fallen`, `hurt_by` (hunters' numbers), `rounds` since it was reached and `attackers`, how many may attack next.
 
-A hunter has `object_id`, `name`, `picture`, `place` (0 is at the quarry, `null` before the first roll), `follows`, `out`, `state` and `tasks`
+A hunter has `object_id`, `name`, `picture`, `place` (0 is at the quarry, `null` before the first roll), `follows`, `out`, `down` (out because the quarry struck him or her down), `state` and `tasks`
 (`id`, `kind`: `begin`, `ride`, `pursuit`, `obstacle`, `strike` or `fight`, `obstacle`: its place in the document's table, `label`), rolled in that order. An entry of the `log` is one roll:
 `hour`, `phase`, `hunter`, `by` (the user who rolled), `kind`, `obstacle`, `roll` and `their` (the rules' variables), `dice` and `their_dice`, `case` (what happened), `met` (`dice`, `faces`, `total`, `obstacle`),
 `hurt` (`who`, `amount`, `dice`, `faces`), `from` and `to` (the hunter's place). One of an attack also has `weapon`, `opposed`, `blow` and `back` (`result`, `dice`, `loss`; `back` is `null` when the hunter wasn't struck at).

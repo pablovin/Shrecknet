@@ -56,6 +56,8 @@ class HunterRead(Strict):
     # The leader's number; null leads.
     follows: int | None
     out: bool
+    # Out because the quarry struck him or her down.
+    down: bool
     state: dict[str, Any]
     # Rolled in this order.
     tasks: list[TaskRead]

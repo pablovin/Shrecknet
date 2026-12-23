@@ -265,7 +265,7 @@ def base_bundle(**changes) -> dict:
 
 
 @pytest.mark.parametrize("document,message", [
-    (base_bundle(format_version=6), "newer than this server supports"),
+    (base_bundle(format_version=7), "newer than this server supports"),
     (base_bundle(format="other"), "format"),
     (base_bundle(blueprints=[{"name": "Knight"}, {"name": "knight"}]), "appears twice"),
     (base_bundle(blueprints=[{"name": "Knight", "parent": "Squire"}, {"name": "Horse"}]), "not in the bundle"),

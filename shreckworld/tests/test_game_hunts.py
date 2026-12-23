@@ -135,10 +135,10 @@ def test_who_may_do_what(woods):
 
 
 def test_a_roll_counts_once(woods):
-    call, _, _, _, _, _ = woods
+    call, roll, _, _, _, _ = woods
     hunt = begin(call)
     task = hunt["hunters"][0]["tasks"][0]["id"]
-    call("3", "POST", f"/{hunt['id']}/roll", task=task)
+    roll("3", hunt, 0, 5)
     call("3", "POST", f"/{hunt['id']}/roll", 409, task=task)
     call("3", "POST", f"/{hunt['id']}/next", 403, expected_revision=1)
     call("gm", "POST", f"/{hunt['id']}/next", 409, expected_revision=1)
@@ -226,8 +226,9 @@ def test_going_on_without_who_does_not_roll(woods):
     call("gm", "POST", f"/{hunt['id']}/undo", expected_revision=hunt["revision"])
 
 
-def test_two_rolls_at_once_both_count(woods, monkeypatch):
+def test_two_rolls_at_once_both_count(woods, world, monkeypatch):  # noqa: F811
     call, roll, _, _, _, _ = woods
+    rolls = world[3]
     hunt = begin(call)
     hunt = roll("3", hunt, 0, 5)
     from app.services import game_hunts as service
@@ -238,10 +239,12 @@ def test_two_rolls_at_once_both_count(woods, monkeypatch):
             raced.append(True)
             roll("4", hunt, 1, 20)
             _as("player", "3")
+            rolls[:] = [5]  # for the first roll, which is played again
         return real(session, row, *args, **changes)
 
     monkeypatch.setattr(service, "save", save)
     monkeypatch.setattr(service, "_require_hunter", lambda *_: None)
+    rolls[:] = [5]
     both = call("3", "POST", f"/{hunt['id']}/roll", task=hunt["hunters"][0]["tasks"][0]["id"])
     assert len(both["log"]) == 3 and places(both)[1] == 2
 

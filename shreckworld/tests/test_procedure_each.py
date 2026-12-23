@@ -170,3 +170,46 @@ def test_they_can_be_numbered_in_the_order_of_a_property():
 def test_the_schema_refuses(steps, message):
     with pytest.raises(ValueError, match=message):
         document(*steps)
+
+
+def test_values_of_the_chosen_one_are_kept_for_the_object_it_is_at():
+    choose = {"key": "like", "kind": "which", "optional": True, "linked": {"objects": "carts", "where": {"Paint": ["Red", "Blue"]}},
+              "var": "model", "keep": {"paint": "Paint", "load": "Load"}}
+    copy = {"key": "copy", "kind": "apply", "when": {"given": "paint"}, "linked": [
+        {"objects": "this", "set": {"Paint": {"var": "paint"}, "Load": {"add": [{"default": [{"var": "load"}, 0]}, 1]}}}]}
+    result = evaluate(document(each(choose, copy)), {"like@old": {"which": "new"}, "like@bare": {"which": "bare"}}, start=begin(carts=CARTS))
+    assert result["problems"] == []
+    # What one of them kept isn't there for the next, and a missing value stays missing.
+    assert carts(result) == {"Old": ({"Load": 3, "Paint": "Blue"}, False), "New": ({"Load": 2, "Paint": "Blue"}, False),
+                             "Bare": ({"Load": 1, "Paint": "Red"}, False)}
+
+
+def test_a_new_object_is_linked_with_others_too():
+    copy = {"key": "copy", "kind": "apply", "new": [{"linked": "carts", "name": "Copy of {this}", "links": [
+        {"to": "this", "relationship": "copy of"}, {"to": "carts", "named": " new ", "relationship": "copied by", "direction": "incoming"},
+        {"to": "carts", "named": "Nobody", "relationship": "copy of"}]}]}
+    result = evaluate(document(each(copy, where={"Paint": "Blue"})), start=begin(carts=CARTS))
+    assert result["linked"]["carts"][-1]["links"] == [{"to": "new", "relationship": "copy of", "direction": "outgoing"},
+                                                      {"to": "new", "relationship": "copied by", "direction": "incoming"}]
+    twice = begin(carts=[*CARTS, {"id": "other", "name": "NEW", "values": {"Load": 1, "Paint": "Red"}}])
+    assert len(evaluate(document(each(copy, where={"Paint": "Blue"})), start=twice)["linked"]["carts"][-1]["links"]) == 1
+
+
+@pytest.mark.parametrize("link", [
+    {"to": "this", "relationship": "copy of"}, {"to": "carts", "relationship": "copy of"}, {"to": "horses", "named": "x", "relationship": "copy of"}])
+def test_a_link_needs_an_object(link):
+    with pytest.raises(ValueError):
+        document({"key": "copy", "kind": "apply", "new": [{"linked": "carts", "name": "Copy", "links": [link]}]})
+
+
+def test_only_a_linked_object_has_values_to_keep():
+    with pytest.raises(ValueError, match="keep"):
+        document({"key": "like", "kind": "which", "entry": {"list": "Bonds", "remove": True}, "name": "what", "keep": {"x": "Load"}})
+
+
+def test_a_text_of_the_object_goes_over_to_a_new_one():
+    copy = {"key": "copy", "kind": "apply", "vars": {"paint": {"this": "Paint"}},
+            "new": [{"linked": "carts", "name": "{paint} one", "set": {"Paint": {"this": "Paint"}, "Load": LOAD}}]}
+    result = evaluate(document(each(copy, where={"Paint": "Blue"})), start=begin(carts=CARTS))
+    assert (result["linked"]["carts"][-1]["name"], result["linked"]["carts"][-1]["values"]) == ("Blue one", {"Paint": "Blue", "Load": 2})
+    assert messages(evaluate(document(each(copy, where={"Load": None})), start=begin(carts=CARTS))) == ["Waits for an earlier step: Bare has no Load"]

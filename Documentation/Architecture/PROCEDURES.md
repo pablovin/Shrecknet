@@ -192,7 +192,7 @@ Keys follow `^[a-z][a-z0-9_]{0,39}$`; a step's key is unique in the whole docume
 | `marks` | ticks checks by hand: any number, or exactly `count` | `groups`, `count` |
 | `improve` | puts the checks in order and rolls for them | `groups`, `dice` (one die, default `1D20`) |
 | `tests` | chooses what is rolled where the document leaves it open, and rolls everything at once | `tests`, `dice` (one die, default `1D20`), `shares` |
-| `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var` |
+| `which` | chooses one linked object or one entry of a list, and only that one changes | `linked` or `entry` with its `name`, `optional`, `var`, `keep` |
 | `each` | works out its own steps once for every linked object that fits, one object after the other | `objects`, `where`, `order`, `place`, `steps` (up to 20, no `each` among them) |
 
 **`improve`** throws one die for every check in its groups. A die above the value raises it by 1, and so does the die's highest number, whatever the
@@ -202,6 +202,7 @@ die of its own at the end.
 
 **`which`** takes one change of [the kinds below](#changes), either `linked` (`{"objects": "carts", "where": {...}, "release": true}`) or `entry` (as in `change`, with the field `name`
 that names an entry), and offers everything that fits its `where`. `var` keeps the name of what was chosen, for a text such as `"Lost {cart}"`. Where nothing fits, nobody is asked.
+`keep` puts values of a chosen linked object into vars: `{"paint": "Paint"}`. A value that the object lacks leaves its var empty. In an `each` step, the object it is at can so take over values of another one.
 
 #### Rolls against a value
 
@@ -269,6 +270,11 @@ The [changes of character creation](CHARACTER_CREATION.md#changes) without `obje
 | `linked` | After `change`. Changes the linked objects of one key: `{"objects": "carts", "where": {"Rusty": [null, false]}, ...}` |
 | `new` | Last. Creates objects: `{"linked": "carts", "name": "{who}", "set": {"Load": 4}}`. Entity type and link are those of the linked key |
 
+`links` of a `new` (up to 5) link the new object with others than the one of the run:
+`"links": [{"relationship": "copy of", "to": "this"}, {"relationship": "copy of", "to": "carts", "named": "{model}"}]`. `to` is `this` in an `each` step, or a linked key with the name (`named`,
+upper and lower case alike) of one of its objects. `direction` is `outgoing` (the default, from the new object) or `incoming`. There is no link where no object or more than one has that name,
+nor with an object that the same run lets go.
+
 A new object counts among the linked ones at once, with an id such as `new-1`. It is created and linked in the batch that finishes the run, by the player who finishes it. Without a name its step stays open.
 
 `entries` and `marks` of a `linked` change add to the lists of those objects and tick checks on them:
@@ -283,7 +289,7 @@ lacks stays missing, and the step's `notes` say so.
 `{period}` and `{name}` in a text that is set, or that a `where` asks for, become the period's number and the object's name, and `{who}` the content of the `var` who. A name without a value stays as it is written.
 The labels of results, and of a `tests` roll and its outcomes, are filled in the same way.
 A var can also keep a text: `"vars": {"place": "Dock of {name}"}` in an option, a result or an `apply` step makes `{place}` in later texts "Dock of" and the object's name.
-`{"property": "Model"}` as the value of a var or of a `set` takes over the text that the object holds.
+`{"property": "Model"}` as the value of a var or of a `set` takes over the text that the object holds, and `{"this": "Paint"}` that of the object an `each` step is at.
 
 ### Expressions
 

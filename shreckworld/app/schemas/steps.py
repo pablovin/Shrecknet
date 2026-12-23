@@ -235,11 +235,27 @@ class LinkedChange(Strict):
     release: bool = False
 
 
+class NewLink(Strict):
+    """A link of a new object with another one: the one an `each` step is at ("this"), or of the objects of a
+    linked key the only one with the name `named`. Without such an object there is no link."""
+    to: Key
+    named: Label | None = None
+    relationship: Name
+    direction: Literal["outgoing", "incoming"] = "outgoing"
+
+    @model_validator(mode="after")
+    def _one_object(self):
+        if (self.to == "this") != (self.named is None):
+            raise ValueError("'named' says which object of a linked key is meant, and \"this\" needs no name")
+        return self
+
+
 class NewLinked(Strict):
     """A new object of a procedure, linked like the others of this linked key. Later steps see it among them."""
     linked: Key
     name: Label
     set: dict[Name, Value] = Field(default_factory=dict, max_length=100)
+    links: list[NewLink] = Field(default_factory=list, max_length=5)
 
 
 class Changes(Strict):
@@ -645,6 +661,8 @@ def _vars(document: dict[str, Any]) -> Iterator[str]:
                 yield from node["dice"]
             if isinstance(node.get("var"), str) and len(node) > 1:
                 yield node["var"]
+            if node.get("kind") == "which" and isinstance(node.get("keep"), dict):
+                yield from node["keep"]
             if node.get("kind") == "each" and "place" in node:
                 yield node["place"]
             for value in node.values():

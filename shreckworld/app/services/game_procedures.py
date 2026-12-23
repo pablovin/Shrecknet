@@ -562,7 +562,26 @@ def _new_objects(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, A
             if (about.get("direction") == "incoming") != (walked == "incoming"):
                 ends.reverse()
             links.append({"relationship_id": relationship_id, "source": ends[0], "target": ends[1]})
+    links += _links_between(blueprint, state, problems)
     return objects, links
+
+
+def _links_between(blueprint: Blueprint, state: Mapping[str, Any], problems: list[str]) -> list[dict[str, Any]]:
+    """Links of created objects with others than the run's own. One that was let go since gets none."""
+    there = {item["id"]: {"ref" if item.get("new") else "object_id": item["id"]}
+             for items in state["linked"].values() for item in items if not item["released"]}
+    links = []
+    for item in (one for items in state["linked"].values() for one in items if one["id"] in there):
+        for link in item.get("links") or []:
+            relationship_id, walked = next(iter(blueprint.link_directions(link["relationship"])), (None, None))
+            if relationship_id is None:
+                problems.append(f"this world has no link {link['relationship']}")
+            elif link["to"] in there:
+                ends = [there[item["id"]], there[link["to"]]]
+                if (link["direction"] == "incoming") != (walked == "incoming"):
+                    ends.reverse()
+                links.append({"relationship_id": relationship_id, "source": ends[0], "target": ends[1]})
+    return links
 
 
 def record_text(row: GameProcedure, state: Mapping[str, Any], waived: list[str]) -> str:

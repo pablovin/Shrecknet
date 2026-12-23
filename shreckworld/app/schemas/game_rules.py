@@ -139,6 +139,7 @@ class LiveRunCreate(RunInputsCreate):
     # Optional client key (a new UUID per click): the same user repeating it for the same rule gets
     # the stored record back without a new roll or new writes (GAME_ENGINE_PLAY.md, decision 11).
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
+    gm_only: bool = Field(default=False, description="Only Game Masters and who rolls see this roll.")
 
 
 class SandboxRunCreate(RunInputsCreate):
@@ -253,6 +254,8 @@ class ExecutionRead(Strict):
     effects: list[dict[str, Any]] = []
     # One of them waits for a Game Master.
     waiting: bool = False
+    # Only Game Masters and who rolled see it.
+    gm_only: bool = False
     idempotency_key: str | None = None
     created_at: datetime
 
@@ -263,9 +266,9 @@ class ExecutionRead(Strict):
     def no_effects(cls, value: Any) -> Any:
         return [] if value is None else value
 
-    @field_validator("waiting", mode="before")
+    @field_validator("waiting", "gm_only", mode="before")
     @classmethod
-    def not_waiting(cls, value: Any) -> Any:
+    def null_is_false(cls, value: Any) -> Any:
         return bool(value)
 
 
@@ -282,6 +285,8 @@ class TableRoll(Strict):
     """Dice that somebody at the table threw: who and which numbers, and nothing about the character or the rule."""
     id: str
     actor_id: str
+    # Of who threw them; null when that user has none yet.
+    colour: str | None
     dice: list[dict[str, Any]]
 
 

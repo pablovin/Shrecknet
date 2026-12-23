@@ -228,7 +228,7 @@ isn't open and a rule that is missing or fails.
 
 A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `finished`, `abandoned`), `revision`, `fighters` (`object_id`,
 `name`, `npc`, `healed`, `picture`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
-`document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `won`, `lost`, `status`, `execution_id`) and `game_master`. `won` and `lost` are `null` when the kind has no `tally`. A part of an award
+`document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `won`, `lost`, `status`, `execution_id`), `game_master` and `dice_colours` (the colours of those who threw dice here, by user id). `won` and `lost` are `null` when the kind has no `tally`. A part of an award
 is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
 
 A bout has `key` (`<stage>-<slot>`), `stage`, `slot`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,
@@ -265,7 +265,7 @@ losses; everything else is for Game Masters and administrators (`403`).
 
 A `HuntSummary` has `id`, `name`, `status` (`running`, `finished`, `abandoned`), `revision`, `quarry` (its key), `quarry_name`, `phase` (`begin`, `ride`,
 `pursuit`, `abay`, `over`), `hour`, `created_by`, `created_at` and `updated_at`. `HuntRead` adds `document`, `settings`, `hunters`, `log`, `losses` (`id`,
-`hunter`, `hour`, `amount`, `status`, `execution_id`), `awards` (the same without `hour`), `bay`, `background`, `parties_open`, `can_undo` and `game_master`.
+`hunter`, `hour`, `amount`, `status`, `execution_id`), `awards` (the same without `hour`), `bay`, `background`, `parties_open`, `can_undo`, `game_master` and `dice_colours`, as in a contest.
 
 `bay` is the quarry: `lost`, `stance` (`flees`, `fights`), `fallen`, `hurt_by` (hunters' numbers), `rounds` since it was reached and `attackers`, how many may attack next.
 

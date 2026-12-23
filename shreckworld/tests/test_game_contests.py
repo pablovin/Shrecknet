@@ -531,7 +531,11 @@ def test_a_bout_from_before_the_dice_had_a_thrower_goes_on(lists, world):  # noq
     for user, side in (("3", 0), ("4", 1)):
         act(call, user, contest, "choice", round=1, side=side, choices={"how": "plain"})
     rolls[:] = [12]
-    assert act(call, "3", contest, "roll", round=1, side=0)["bouts"][0]["sides"][0]["rolled_by"] == "3"
+    from app.services import dice_colours
+    with session_factory()() as session:
+        dice_colours.choose(session, "3", "#112233")
+    rolling = act(call, "3", contest, "roll", round=1, side=0)
+    assert rolling["bouts"][0]["sides"][0]["rolled_by"] == "3" and rolling["dice_colours"]["3"] == "#112233"
 
 
 def test_a_final_that_only_waits_for_dice_can_still_be_taken_back(lists):

@@ -259,9 +259,21 @@ The owner of an object may still change its values by hand, as Shrecknet allows.
 
 ### 14. Everybody at the table sees the dice
 
-`GET /dice` gives every member the dice of the last moments and who threw them, so that the 3D dice of ShreckOS fall on every screen. It names neither the
+`GET /dice` gives every member the dice of the last moments and who threw them, except those of a roll that they may not see (below), so that the 3D dice of ShreckOS fall on every screen. It names neither the
 character nor the rule or its outcome; those stay with who can read the character and with Game Masters. Nothing new is stored: it reads the log of live rolls. Test runs, guided
 steps (creation, winter), contests and hunts are not in it; the last two show their dice on their own pages.
+
+**Who sees a roll.** Whoever rolls decides, before the roll: everybody at the table (the default), or only the Game Masters (`gm_only: true` in the run
+request). Such a roll is seen by Game Masters, administrators and who made it. The server leaves it out of `GET /dice`, `GET /objects/{id}/executions` and the
+rules' own execution log for everybody else, the owner of the character and world builders included. What the roll changed stands on the sheet like any other
+change, because the sheet is everybody's. A roll can't be shown or hidden afterwards. Contests, hunts and guided steps have no such choice: their rolls are the event itself.
+
+### 15. Dice colours
+
+Every user has one colour for their dice, on every screen and in every world. They get it when it is first asked for, which ShreckOS does right after the
+login: one of 16 that the fewest others have. `PUT /dice-colour` changes it to any `#rrggbb`. ShreckWorld keeps it (`game_engine_dice_colours`), because only it knows dice;
+the user's account in Shrecknet has nothing of it. Whoever sees dice of others gets the colours with them: `colour` in `GET /dice`, and `dice_colours`
+(user id to colour) in a contest and a hunt. A user who never opened ShreckOS since has none there, and a client then derives one from the user's id.
 
 ## API
 
@@ -273,11 +285,18 @@ bearer token of a member who can open the world (Shrecknet resolves it with the 
 | --- | --- | --- |
 | GET | `/objects/{object_id}/playable-rules` | The active version's rules a sheet can start for this object, and whether the caller may roll. |
 | POST | `/rules/{definition_id}/input-options` | Choices left for a rule in play, given the objects chosen so far (same body and response as the sandbox's `POST .../input-options`). |
-| POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id, idempotency_key?}`; applies its effects (slice 2). |
+| POST | `/rules/{definition_id}/runs` | Roll a rule in play (201): `{inputs, version_id, idempotency_key?, gm_only?}`; applies its effects (slice 2). |
 | GET | `/objects/{object_id}/executions?limit=25&cursor=` | Live rolls whose primary object is this object, newest first. |
 | GET | `/executions?waiting=false&limit=25&cursor=` | Every live roll of the world, or only those that wait for a decision. Game Masters and administrators (`403`). |
-| GET | `/dice` | `{items: [{id, actor_id, dice}]}`: the dice of the live rolls of the last 30 seconds, at most 20, oldest first, for every member. |
+| GET | `/dice` | `{items: [{id, actor_id, colour, dice}]}`: the dice of the live rolls of the last 30 seconds that the caller may see, at most 20, oldest first. |
 | POST | `/executions/{id}/decision` | `{add}`: write or skip what the roll asked for. Game Masters and administrators (`403`); `409` when nothing of it waits (any more), or when the sheet refused it, and then it still waits. |
+
+Outside the prefix, for the caller's own account:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/game-engine/dice-colour` | `{colour, palette}`: the caller's dice colour (given now when there is none yet) and the colours a page offers. |
+| PUT | `/api/v1/game-engine/dice-colour` | `{colour}`, `#rrggbb` (`422` otherwise). The same answer. |
 
 ### Playable rules
 
@@ -349,7 +368,7 @@ record of the rules page with `mode: "live"` and
 
 ```json
 {"world_id": "<world id>", "version_id": "<uuid>", "definition_id": "<uuid>", "table_id": null, "session_id": null,
- "idempotency_key": "<uuid or null>", "effects": []}
+ "idempotency_key": "<uuid or null>", "gm_only": false, "effects": []}
 ```
 
 `effects` (slice 2) lists what the run changed or tried to change, in order:
@@ -463,6 +482,9 @@ the first skill of the list is rarely what they meant. A rule with dice still st
   Shrecknet first, or every rule that writes is refused, because a missing value counts as false. Rollback: rules
   that use the new inputs or effects fail validation in older code.
 - The passions slice (2026-12-16) needs no migration and has the same rollback.
+
+`create_schema` adds the table `game_engine_dice_colours` and the nullable column `gm_only` on `game_engine_executions` (2026-12-23). An older ShreckWorld ignores
+both, and then shows `gm_only` rolls to everybody: after a rollback they are secret no longer.
 
 `create_schema` adds the nullable columns `waiting` on `game_engine_executions` and `approval` on `game_engine_world_calendars` at startup. Before a rollback
 to a ShreckWorld without them, decide what waits: an older one shows such effects and never writes them.

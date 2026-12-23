@@ -42,6 +42,7 @@ if TYPE_CHECKING:  # the authenticated caller; only user_id and role are used
     from app.api.deps import ShrecknetPrincipal
 
 AUTHOR_ROLES = frozenset({"admin", "world_builder", "gm"})
+GAME_MASTER_ROLES = frozenset({"admin", "gm"})
 ObjectReader = Callable[[int, str, str], KnowledgeGraphObject]
 
 _random = secrets.SystemRandom()
@@ -359,13 +360,16 @@ def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: Sandb
 
 def list_executions(session: Session, ontology_id: int, *, rule_id: str | None, object_id: str | None,
                     mode: str | None, limit: int, cursor: str | None, world_id: str | None = None,
-                    waiting: bool = False, since: datetime | None = None) -> tuple[list[GameExecution], str | None]:
-    """Newest first, stable by `(created_at, id)`."""
+                    waiting: bool = False, since: datetime | None = None,
+                    viewer: ShrecknetPrincipal | None = None) -> tuple[list[GameExecution], str | None]:
+    """Newest first, stable by `(created_at, id)`. `viewer`: without the `gm_only` rolls that this user may not see."""
     query = select(GameExecution).where(GameExecution.ontology_id == ontology_id)
     if world_id:
         query = query.where(GameExecution.world_id == world_id)
     if waiting:
         query = query.where(GameExecution.waiting.is_(True))
+    if viewer and viewer.role not in GAME_MASTER_ROLES:
+        query = query.where(or_(GameExecution.gm_only.is_not(True), GameExecution.actor_id == viewer.user_id))
     if since:
         query = query.where(GameExecution.created_at >= since)
     if rule_id:

@@ -14,7 +14,7 @@ Business rules:
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -31,6 +31,7 @@ from app.schemas.contest import ContestDocument, Kind
 from app.schemas.game_contests import ContestCreate, ContestUpdate, FighterWrite
 from app.services import contest_common as common
 from app.services import contest_engine as engine
+from app.services import dice_colours
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
 from app.services.contest_engine import ContestError, Round
@@ -556,13 +557,21 @@ def settle_award(call: BoutCall, award_id: str, take: bool, write_object: Object
 
 # --- Reading --------------------------------------------------------------------------------
 
-def read(row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
+def read(session: Session, row: GameContest, principal: ShrecknetPrincipal) -> dict[str, Any]:
     kind = engine.kind_of(_document(row.document), row.kind)
     return {**summary(row), "document": row.document, "settings": row.settings, "game_master": is_game_master(principal),
+            "dice_colours": dice_colours.of(session, _rollers(row)),
             "background": row.background,
             "awards": [{name: award[name] for name in ("id", "fighter", "parts", "amount", "status", "execution_id")}
                        | {name: award.get(name) for name in ("won", "lost")} for award in row.awards],
             "bouts": [_bout_read(row, kind, bout, principal) for bout in row.bouts]}
+
+
+def _rollers(row: GameContest) -> Iterator[str | None]:
+    for bout in row.bouts:
+        yield from bout.get("rolled_by", NOBODY)
+        for played in bout["rounds"]:
+            yield from (side.get("rolled_by") for side in played["sides"])
 
 
 # Both sides of a bout that was stored before it kept its dice or who threw them.

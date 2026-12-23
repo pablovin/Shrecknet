@@ -1490,7 +1490,7 @@ def test_live_runs_roll_on_the_server_and_are_logged_for_the_object(world):
     table = client.get(f"{PLAY}/dice", headers=headers).json()["items"]
     assert [(item["actor_id"], [die["rolls"] for die in item["dice"]]) for item in table] == [
         ("3", [die["rolls"] for die in record["dice"]]), ("2", [[20]])]
-    assert set(table[0]) == {"id", "actor_id", "dice"} and table[0]["id"] == record["id"]
+    assert set(table[0]) == {"id", "actor_id", "colour", "dice"} and table[0]["id"] == record["id"]
     from app.db.session import session_factory
     from app.models.game_engine import GameExecution
     from app.services import game_play
@@ -1498,6 +1498,72 @@ def test_live_runs_roll_on_the_server_and_are_logged_for_the_object(world):
         session.get(GameExecution, record["id"]).created_at -= game_play.TABLE_DICE
         session.commit()
     assert [item["actor_id"] for item in client.get(f"{PLAY}/dice", headers=headers).json()["items"]] == ["2"]
+
+
+def test_a_roll_for_game_masters_is_hidden_from_the_others(world):
+    client, headers, ids, rolls = world
+    version_id, definitions = _publish(client, headers, _create(client, headers))
+    url = f"{PLAY}/rules/{definitions['Unopposed Roll']}/runs"
+
+    def roll(role, user, obj, die, **more):
+        _as(role, user)
+        rolls.append(die)
+        body = {"inputs": {"character": obj, "characteristic": ids["STR"]}, "version_id": version_id, **more}
+        response = client.post(url, headers=headers, json=body)
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def seen(role, user):
+        """The rolls of Percival's log, of the table's dice and of the rules' own log."""
+        _as(role, user)
+        log = client.get(f"{PLAY}/objects/obj-percival/executions", headers=headers).json()["items"]
+        dice = client.get(f"{PLAY}/dice", headers=headers).json()["items"]
+        return {item["id"] for item in log}, {item["id"] for item in dice}
+
+    public, secret = roll("gm", "2", "obj-percival", 3), roll("gm", "2", "obj-percival", 4, gm_only=True)
+    asked = roll("player", "3", "obj-percival", 5, gm_only=True)
+    assert [item["gm_only"] for item in (public, secret, asked)] == [False, True, True]
+    everything = {public["id"], secret["id"], asked["id"]}
+    assert seen("gm", "2") == seen("gm", "9") == seen("admin", "1") == (everything, everything)
+    assert seen("player", "3") == ({public["id"], asked["id"]},) * 2  # the owner sees no secret roll for the knight
+    assert seen("player", "4") == ({public["id"]},) * 2
+    # A world builder writes rules but doesn't lead the table.
+    _as("world_builder", "8")
+    assert [item["id"] for item in client.get(f"{BASE}/executions?mode=live", headers=headers).json()["items"]] == [public["id"]]
+
+
+def test_everybody_has_a_dice_colour_and_can_change_it(world):
+    client, headers, ids, rolls = world
+    url = "/api/v1/game-engine/dice-colour"
+    given = {}
+    for user in "123456":
+        _as("player", user)
+        found = client.get(url, headers=headers).json()
+        given[user] = found["colour"]
+        assert found["colour"] in found["palette"]
+        assert client.get(url, headers=headers).json()["colour"] == found["colour"]
+    assert len(set(given.values())) == 6  # nobody shares one while there are others
+
+    _as("player", "3")
+    assert client.put(url, headers=headers, json={"colour": "#00FF7F"}).json()["colour"] == "#00ff7f"
+    assert client.get(url, headers=headers).json()["colour"] == "#00ff7f"
+    for wrong in ("red", "#12345", "#12345g", "url(x)"):
+        assert client.put(url, headers=headers, json={"colour": wrong}).status_code == 422
+    _as("player", "4")
+    assert client.get(url, headers=headers).json()["colour"] == given["4"]
+
+    version_id, definitions = _publish_as_admin(client, headers)
+    for role, user in (("player", "3"), ("gm", "77")):  # 77 never asked for a colour
+        _as(role, user)
+        rolls.append(7)
+        body = {"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}, "version_id": version_id}
+        assert client.post(f"{PLAY}/rules/{definitions['Unopposed Roll']}/runs", headers=headers, json=body).status_code == 201
+    assert [item["colour"] for item in client.get(f"{PLAY}/dice", headers=headers).json()["items"]] == ["#00ff7f", None]
+
+
+def _publish_as_admin(client, headers):
+    _as("admin")
+    return _publish(client, headers, _create(client, headers))
 
 
 def test_live_calls_resolve_inside_the_same_version(world):

@@ -165,6 +165,8 @@ class ContestRead(ContestSummary):
     awards: list[AwardRead]
     background: str | None
     game_master: bool
+    # Of those who threw dice here: user id -> `#rrggbb`.
+    dice_colours: dict[str, str]
 
 
 class ContestTypeRead(Strict):

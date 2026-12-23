@@ -143,9 +143,9 @@ def list_executions(ontology_id: int = Depends(authorized_world),
                     object_id: str | None = Query(default=None, max_length=64),
                     mode: Literal["test", "live"] | None = None,
                     limit: int = Query(default=25, ge=1, le=100), cursor: str | None = Query(default=None, max_length=200),
-                    session: Session = Depends(get_db)):
+                    principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     rows, next_cursor = service.list_executions(session, ontology_id, rule_id=rule_id, object_id=object_id,
-                                                mode=mode, limit=limit, cursor=cursor)
+                                                mode=mode, limit=limit, cursor=cursor, viewer=principal)
     return {"items": rows, "next_cursor": next_cursor}
 
 

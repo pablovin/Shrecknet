@@ -28,6 +28,7 @@ from app.schemas.game_hunts import HuntCreate
 from app.schemas.hunt import HuntDocument, Quarry
 from app.services import contest_common as common
 from app.services import contest_engine
+from app.services import dice_colours
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
 from app.services.contest_engine import ContestError
@@ -272,7 +273,7 @@ def settle(call: common.Call, hunt_id: str, kind: Literal["losses", "awards"], i
 
 # --- Reading --------------------------------------------------------------------------------
 
-def read(row: GameHunt, principal: ShrecknetPrincipal) -> dict[str, Any]:
+def read(session: Session, row: GameHunt, principal: ShrecknetPrincipal) -> dict[str, Any]:
     hunt = _hunt(row)
 
     def task(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -290,4 +291,5 @@ def read(row: GameHunt, principal: ShrecknetPrincipal) -> dict[str, Any]:
             "bay": {**{name: quarry[name] for name in ("lost", "stance", "fallen", "hurt_by", "rounds")},
                     "attackers": 0 if bay is None else bay.attackers if quarry["rounds"] else bay.first},
             "background": row.background, "parties_open": running and hunt.fresh, "can_undo": running and bool(row.undo),
-            "game_master": is_game_master(principal)}
+            "game_master": is_game_master(principal),
+            "dice_colours": dice_colours.of(session, (entry.get("by") for entry in row.state["log"]))}

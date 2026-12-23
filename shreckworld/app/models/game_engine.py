@@ -157,6 +157,8 @@ class WorldCalendar(Base):
     world_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     period: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Whether the effects of a player's rolls that `ask` wait for a Game Master.
+    approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
 
@@ -220,6 +222,8 @@ class GameExecution(Base):
     # Write-back (GAME_ENGINE_PLAY.md, decisions 7-12): the matched outcomes' effects and each
     # one's result. The only field updated after insert, once, when a live run's writes finish.
     effects: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # True while one of them waits for a Game Master (GAME_ENGINE_PLAY.md, decision 13).
+    waiting: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # A live run's client key: the same user repeating it gets this record back (decision 11).
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

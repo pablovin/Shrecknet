@@ -143,9 +143,9 @@ blueprint, so a renamed rule will still need its layouts edited by hand.
 without asking anyone, and the player can correct the box by hand (decision 6). Pendragon leaves a plain success to the Game Master, but that needs a table
 where the Game Master is present.
 
-Far future, not planned yet: once ShreckTables replace Foundry as the place to play, a critical
-still ticks its check by itself, and a plain success sends the Game Master a notification. They decide
-whether the situation merits the check, and only then is it ticked.
+Since 2026-12-23 a world can leave a plain success to its Game Master: the rule's effect says `ask`, and with the table's setting
+`approval` on it waits for their yes ([GAME_ENGINE_PLAY.md, decision 13](GAME_ENGINE_PLAY.md#13-an-effect-can-ask-a-game-master)).
+A critical still ticks its check by itself.
 
 ### 12. A table column can roll, and can offer the next roll
 

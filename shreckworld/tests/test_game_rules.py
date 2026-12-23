@@ -1668,6 +1668,96 @@ def test_live_rolls_write_their_effects_once_through_the_knowledge_graph(world, 
     assert allowed.status_code == 201 and allowed.json()["effects"][0]["status"] == "applied"
 
 
+def test_what_a_players_roll_asks_for_waits_for_a_game_master(world, kg_objects, kg_writes):
+    from app.integrations.knowledge_graph import ObjectWriteError
+    client, headers, ids, rolls = world
+    calls, failures = kg_writes
+    asking = copy.deepcopy(SKILL_CHECK)
+    for outcome in asking["outcomes"]:
+        if outcome["key"] == "success":
+            for effect in outcome["effects"]:
+                effect["ask"] = True
+    version_id, definitions = _publish(client, headers, _create(client, headers, "Skill check", asking))
+    sword = kg_objects["obj-percival"]["values"][ids["Sword"]]
+
+    def roll(die, key):
+        rolls.append(die)
+        run = client.post(f"{PLAY}/rules/{definitions['Skill check']}/runs", headers=headers, json={
+            "inputs": {"character": "obj-percival", "skill": ids["Sword"]}, "version_id": version_id, "idempotency_key": key})
+        assert run.status_code == 201, run.text
+        return run.json()
+
+    def decide(record, add, status=200):
+        answer = client.post(f"{PLAY}/executions/{record['id']}/decision", headers=headers, json={"add": add})
+        assert answer.status_code == status, answer.text
+        return answer.json()
+
+    def marked():
+        return bool(kg_objects["obj-percival"]["values"][ids["Sword"]].get("improvement_mark"))
+
+    # A table that doesn't want it writes at once, as before.
+    _as("player", "3")
+    first = roll(7, "a")
+    assert (first["effects"][0]["status"], first["waiting"], marked()) == ("applied", False, True)
+    kg_objects["obj-percival"]["values"][ids["Sword"]] = sword
+    _as("gm", "2")
+    settings = client.put(f"{PLAY}/calendar", headers=headers, json={"enabled": False, "period": 513, "approval": True, "expected_revision": 0})
+    assert settings.json()["approval"] is True
+    # Left out, it stays.
+    assert client.put(f"{PLAY}/calendar", headers=headers, json={"enabled": False, "period": 514, "expected_revision": 1}).json()["approval"] is True
+
+    _as("player", "3")
+    calls.clear()
+    waits, critical = roll(7, "b"), roll(15, "c")
+    assert (waits["effects"][0]["status"], waits["waiting"]) == ("waiting", True)
+    assert (critical["effects"][0]["status"], critical["waiting"], marked(), len(calls)) == ("applied", False, True, 1)
+    kg_objects["obj-percival"]["values"][ids["Sword"]] = sword
+    # Only Game Masters see every roll, and decide.
+    decide(waits, True, 403)
+    assert client.get(f"{PLAY}/executions", headers=headers).status_code == 403
+    _as("gm", "2")
+    feed = client.get(f"{PLAY}/executions", headers=headers).json()["items"]
+    assert [item["id"] for item in feed] == [critical["id"], waits["id"], first["id"]]
+    assert [item["id"] for item in client.get(f"{PLAY}/executions?waiting=true", headers=headers).json()["items"]] == [waits["id"]]
+
+    # A write that fails leaves it waiting, so it can be tried again.
+    failures.append(ObjectWriteError("Object revision conflict; reload before editing", conflict=True))
+    decide(waits, True, 409)
+    assert client.get(f"{PLAY}/executions?waiting=true", headers=headers).json()["items"][0]["id"] == waits["id"]
+    done = decide(waits, True)
+    assert (done["effects"][0]["status"], done["effects"][0]["decided_by"], done["waiting"], marked()) == ("applied", "2", False, True)
+    decide(waits, False, 409)
+
+    # What the sheet says already asks nobody, and a skipped one writes nothing.
+    _as("player", "3")
+    assert (roll(7, "d")["effects"][0]["status"], len(rolls)) == ("unchanged", 0)
+    kg_objects["obj-percival"]["values"][ids["Sword"]] = sword
+    skipped = roll(7, "e")
+    _as("gm", "2")
+    calls.clear()
+    assert decide(skipped, False)["effects"][0]["status"] == "skipped" and calls == [] and not marked()
+    # A Game Master's own roll needs nobody's leave.
+    assert roll(7, "f")["effects"][0]["status"] == "applied"
+
+
+def test_a_late_decision_keeps_what_an_entry_became_meanwhile():
+    from app.services.game_play import _on_the_entry_of_today
+    effect = {"property_id": "p", "slot": "current_value", "op": "change", "entry_id": "e",
+              "previous": {"id": "e", "value": 15, "checked": False}, "value": {"id": "e", "value": 15, "checked": True}}
+    _on_the_entry_of_today(effect, {"p": {"current_value": [{"id": "e", "value": 16, "checked": False}]}})
+    assert effect["value"] == {"id": "e", "value": 16, "checked": True}
+
+
+def test_only_a_set_or_a_change_can_ask():
+    document = copy.deepcopy(SKILL_CHECK)
+    effect = next(effect for outcome in document["outcomes"] for effect in outcome.get("effects") or [])
+    effect["ask"] = "yes"
+    with pytest.raises(engine.RuleDocumentError):
+        engine.validate_document(document)
+    effect["ask"] = True
+    engine.validate_document(document)
+
+
 def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_value():
     from types import SimpleNamespace
 

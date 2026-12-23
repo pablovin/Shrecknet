@@ -15,7 +15,7 @@ from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations import knowledge_graph
 from app.integrations.worlds import WorldScope, resolve_world
-from app.schemas.game_rules import ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, LiveRunCreate, \
+from app.schemas.game_rules import ExecutionDecision, ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, LiveRunCreate, \
     PlayableRulesRead
 from app.services import game_play as service
 
@@ -55,6 +55,21 @@ def live_run(definition_id: str, payload: LiveRunCreate, response: Response, wor
     if not created:
         response.status_code = status.HTTP_200_OK
     return execution
+
+
+@router.get("/executions", response_model=ExecutionPage)
+def world_rolls(world: WorldScope = Depends(member_world), principal: ShrecknetPrincipal = Depends(get_current_user),
+                waiting: bool = Query(default=False), limit: int = Query(default=25, ge=1, le=100),
+                cursor: str | None = Query(default=None, max_length=200), session: Session = Depends(get_db)):
+    rows, next_cursor = service.world_rolls(session, world, principal, waiting, limit, cursor)
+    return {"items": rows, "next_cursor": next_cursor}
+
+
+@router.post("/executions/{execution_id}/decision", response_model=ExecutionRead)
+def decide(execution_id: str, payload: ExecutionDecision, world: WorldScope = Depends(member_world),
+           token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(get_current_user),
+           session: Session = Depends(get_db)):
+    return service.decide(session, world, execution_id, payload.add, principal, token, read_kg_object, write_kg_values)
 
 
 @router.get("/objects/{object_id}/executions", response_model=ExecutionPage)

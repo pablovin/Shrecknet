@@ -776,6 +776,8 @@ when the outcome matches:
 - In a field of type `property`, a literal text is a semantic type (`"applies_to": "Skill"`).
 - An effect's own `where` takes literals only.
 - Any effect may have `when`, a condition: the effect is skipped when it is false.
+- A `set` or a `change` may have `ask: true`: where the world's table wants it, what a player's roll brings waits for a Game Master
+  ([decision 13](GAME_ENGINE_PLAY.md#13-an-effect-can-ask-a-game-master)). Everywhere else it is written like the others.
 - Effects run in order, and one on a list sees what the earlier ones did to it: a wound that `change` brings to 0
   can be removed by the next effect. Steps are not evaluated again.
 - A property and slot are `set` at most once per outcome, also with `when`. An `optional` property can't be written to.

@@ -249,8 +249,10 @@ class ExecutionRead(Strict):
     outcome: dict[str, Any]
     trace: list[dict[str, Any]]
     # Write-back: what the run changed or tried to change, with each effect's status (applied,
-    # unchanged, conflict, failed, simulated, pending). `[]` for runs without effects.
+    # unchanged, conflict, failed, simulated, pending, waiting, skipped). `[]` for runs without effects.
     effects: list[dict[str, Any]] = []
+    # One of them waits for a Game Master.
+    waiting: bool = False
     idempotency_key: str | None = None
     created_at: datetime
 
@@ -260,6 +262,15 @@ class ExecutionRead(Strict):
     @classmethod
     def no_effects(cls, value: Any) -> Any:
         return [] if value is None else value
+
+    @field_validator("waiting", mode="before")
+    @classmethod
+    def not_waiting(cls, value: Any) -> Any:
+        return bool(value)
+
+
+class ExecutionDecision(Strict):
+    add: bool = Field(description="Write what waits, or skip it.")
 
 
 class ExecutionPage(Strict):

@@ -521,7 +521,9 @@ def test_everybody_sees_who_threw_which_dice(lists, world):  # noqa: F811
 def test_a_bout_from_before_the_dice_had_a_thrower_goes_on(lists, world):  # noqa: F811
     call, rolls, _, _, _ = lists
     contest = begin(call)
-    with service.session_factory()() as session:
+    from app.db.session import session_factory
+    from app.models.game_engine import GameContest
+    with session_factory()() as session:
         row = session.get(GameContest, contest["id"])
         row.bouts = [{key: value for key, value in bout.items() if key not in ("rolled_by", "dice")} for bout in row.bouts]
         session.commit()

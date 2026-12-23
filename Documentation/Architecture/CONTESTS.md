@@ -1,0 +1,77 @@
+# Contests: bouts between two objects
+
+Status: the document, single bouts and their API are built in ShreckWorld. Brackets with more than two fighters and the ShreckOS page
+are not built yet. This page is the canonical design and the contract of the `shreck-contest/1` document.
+
+Related pages: [Contests API](../API/SHRECKWORLD_GAME_ENGINE_API.md#contests) (the endpoints),
+[Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#contest-document) (where a document is stored),
+[Game Engine rules](GAME_ENGINE_RULES.md) (the rules that work a round out), [Live play](GAME_ENGINE_PLAY.md) (how a loss is written).
+
+## What it does
+
+Two characters meet in a joust or a sword fight. A Game Master sets the contest up and starts it. In every round both players choose in
+secret, for example a weapon and a way to fight; then each rolls for their own character; then the server works out what happened to both.
+Everybody in the world can watch. What a character lost is written on its sheet only when its player or a Game Master takes it.
+
+| Part | Owner | What it is |
+| --- | --- | --- |
+| **Contest document** | `contest` on a blueprint entity type in ShreckWorld | The kinds of bout, as data: choices, which rules run with what, what a side carries, when it ends. |
+| **Rules** | The world's active ruleset version | One for a side's own roll, others for what a round does to a side. They hold the game's numbers. |
+| **Contest** | `game_engine_contests` in ShreckWorld | Fighters, settings, bouts with every round, and the losses. |
+| **Objects** | Shrecknet's Knowledge Graph | The characters. They change only when a loss is taken. |
+
+Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_engine.py` (a round, pure functions),
+`services/game_contests.py` (who may do what, the stored contests, losses), `api/routers/game_contests.py` (the endpoints).
+
+## Decisions
+
+1. **No game is built in.** The code knows choices, two rolls, a result for each side and a loss. That there are lances is in the document
+   and in the rules.
+2. **Choices are hidden until both are locked.** The server leaves a locked choice out of every answer except to the user who locked it,
+   Game Masters included, because they may be playing the other side.
+3. **Dice fall on the server, one side at a time.** The second roll works the round out. A side can't roll twice.
+4. **A round writes nothing.** A rule with effects is refused (`422`), and a refused roll is not kept.
+5. **Losses wait.** Each is `open` until somebody who may change the sheet takes it. The next rounds count open losses against the
+   document's `harm.property`, so that waiting changes nothing. A Game Master can waive one. Taking runs `harm.rule` as an ordinary live
+   roll with the caller's token; the run's idempotency key makes a repeated request harmless, and a refused write leaves the loss open.
+6. **Both sides act at once.** An action names its `round` instead of the contest's revision; when two actions collide, the second one is
+   worked out again on the new state. Setting up, starting and abandoning use `expected_revision`.
+7. **A contest keeps its document**, copied when it is made. The rules are those in play at the moment of a roll.
+8. **A Game Master can always step in:** play a side, name the winner, or take the last round back. A round whose loss stands on a sheet
+   can't be taken back.
+9. **Contests are never deleted**, only `abandoned`.
+
+## The document
+
+`{"format": "shreck-contest/1", "title", "text"?, "settings"?, "kinds"}`, at most 200,000 characters.
+
+- `settings`: what the Game Master decides for the whole contest: `{key, label, text?, type: "flag" | "number", default, min?, max?}`.
+- `kinds`, each a kind of bout:
+
+| Field | Meaning |
+| --- | --- |
+| `key`, `label`, `text?` | |
+| `choices` | `[{key, label, options}]`. An option is `{key, label, text?, skill?, set?, when?}`: `skill` names the property that is rolled (exactly one of the chosen options has one), `set` gives values to the expressions, `when` closes the option. |
+| `roll` | `{rule, skill, inputs?}`: the rule for a side's own roll. `skill` is its property input for the chosen skill. |
+| `shared` | `{key: dice}`: thrown once for both sides after the second roll. |
+| `results` | `[{when?, rule, inputs?}]`: the first whose `when` holds is run once for each side. Only the last one has no `when`. |
+| `state` | `[{key, label, start?, next}]`: what a side carries from round to round. |
+| `out` | True when this side is beaten. |
+| `over`, `points` | When `over` is true for either side, or both are beaten, the higher `points` win. Equal points: another round, or, when both are beaten, the Game Master decides. |
+| `harm` | `{loss, property, rule, input, inputs?}`: what a side lost in the round, the property it lowers, and the rule that writes it. |
+
+A rule is named by its published name. Its first object input is the side itself and its second one the opponent.
+
+**Expressions** use the operators of [rules](GAME_ENGINE_RULES.md) with these operands:
+
+| Operand | Value |
+| --- | --- |
+| `{"own": name}`, `{"their": name}` | Of this side or the other one: a `state`, a value of a chosen option's `set` (`false` or `0` when another option was chosen), or a variable of the round's rules: `roll.<variable>`, `result.<variable>` |
+| `{"setting": key}` | A setting |
+| `{"shared": key}` | A die thrown for both |
+| `{"var": "round"}` | The number of the round |
+
+## Operations
+
+The table is created and the column `contest` added at start-up; no migration is needed. Rolling back leaves both unused. A blueprint
+bundle with a contest has format version 6, which older servers refuse with a message.

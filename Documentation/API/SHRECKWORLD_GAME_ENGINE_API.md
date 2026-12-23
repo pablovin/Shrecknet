@@ -195,3 +195,29 @@ Errors of `finish`:
 New SQL tables are created additively by ShreckWorld's existing `create_schema` startup path. Existing `shreckworlds`, library items, source routes, read-only rule review, and ontology IDs are unchanged. The current ShreckWorld database and media are included in the existing `shreckworlds` backup category; restore should retain registry rows and must not reconcile dangling references by display name. Deploy ShreckWorld API/worker before the ShreckOS UI. Rollback may hide the app/disable new routes but must retain persisted drafts, runs, versions, and tables.
 
 See [ShreckWorld architecture](../Architecture/SHRECKWORLD.md) for service ownership and [backup operations](../Deployment/BACKUPS.md) for the bundle contract.
+
+## Contests
+
+Bouts between two objects, under `/api/v1/game-engine/worlds/{world_id}/contests`. The design and the document are in
+[Contests](../Architecture/CONTESTS.md). Every member of the world can read. "Side" is `0` or `1`; whoever may change that object's values
+(its owner, a Game Master or an administrator) acts for it, else `403`.
+
+| Method and path | Body | Result |
+| --- | --- | --- |
+| `GET /contests` | - | `{types: [{entity_id, entity_name, document}], contests: [ContestSummary]}`, the newest 50 that aren't abandoned. |
+| `POST /contests` | `{name, kind, settings?, fighters: [object id, object id]}` | `201 ContestRead`, a `draft`. Game Masters only. `422` for an unknown kind or setting, the same fighter twice, or a fighter whose type has no contest. |
+| `GET /contests/{id}` | - | `ContestRead`. |
+| `POST /contests/{id}/start` | `{expected_revision}` | `ContestRead`, `running`, with bout `"1"`. Game Masters only. |
+| `DELETE /contests/{id}?expected_revision={n}` | - | `204`; the contest is `abandoned`. Game Masters only. |
+| `POST /contests/{id}/bouts/{key}/choice` | `{round, side, choices: {choice: option}}` | `ContestRead`. Locks a side's choices; when both are locked the bout is `rolling`. |
+| `POST /contests/{id}/bouts/{key}/roll` | `{round, side}` | `ContestRead`. Rolls for a side; the second roll works the round out. |
+| `POST /contests/{id}/bouts/{key}/yield` | `{round, side}` | `ContestRead`. The other side wins. |
+| `POST /contests/{id}/bouts/{key}/decide` | `{round, winner}` | `ContestRead`. Game Masters only. |
+| `POST /contests/{id}/bouts/{key}/undo` | `{round}` | `ContestRead`. Takes the last played round back. Game Masters only; `409` when a loss of it stands on a sheet. |
+| `POST /contests/{id}/bouts/{key}/losses/{loss_id}` | `{take}` | `ContestRead`. `true` writes the loss onto the sheet, `false` waives it (Game Masters only). `409` when the sheet refused it; it can be tried again. |
+
+`409` also answers an action for another round than the current one, one out of turn, or one in a bout that is over; `422` a choice that
+isn't open and a rule that is missing or fails. A bout has `key`, `status` (`choosing`, `rolling`, `undecided`, `over`), `round`, `winner`,
+`ended` (`rules`, `yield`, `game_master`), `sides` (`fighter`, `state`, `chosen`, `choice`, `roll`, `options`), `rounds` (choices, dice,
+results and states of every played round) and `losses` (`id`, `side`, `round`, `amount`, `status`, `execution_id`). `choice` is `null`
+while the other side hasn't chosen, except for the user who locked it.

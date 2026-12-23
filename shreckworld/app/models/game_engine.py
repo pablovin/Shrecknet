@@ -305,6 +305,34 @@ class GameProcedure(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class GameContest(Base):
+    """Bouts between objects of one entity type, such as a tournament.
+
+    What a side suffers is kept here until its owner or a Game Master takes it onto the sheet. Contests are
+    never deleted, only `abandoned`. Contract: Documentation/Architecture/CONTESTS.md.
+    """
+
+    __tablename__ = "game_engine_contests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    world_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ontology_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # A copy: a later change to the blueprint's document doesn't reach contests that have begun.
+    document: Mapped[dict] = mapped_column(JSON, nullable=False)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    fighters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)  # {"object_id", "name"}
+    # `app.services.game_contests`: who meets whom, the round being played, the rounds before it, the losses.
+    bouts: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class GameTrade(Base):
     """One purchase or sale of a character (Documentation/Architecture/MARKET.md).
 

@@ -43,6 +43,7 @@ class EntityCreate(Versioned):
     creation: dict | None = None
     market: dict | None = None
     procedure: dict | None = None
+    contest: dict | None = None
 
 class EntityPatch(Versioned):
     name: str | None = None
@@ -54,6 +55,7 @@ class EntityPatch(Versioned):
     creation: dict | None = None  # null removes the creation document
     market: dict | None = None  # null removes the market
     procedure: dict | None = None  # null removes the procedure
+    contest: dict | None = None  # null removes the contest
 
 class PropertyCreate(Versioned):
     name: str = Field(min_length=1)
@@ -170,7 +172,7 @@ def _data(payload: BaseModel, exclude: set[str] = {"expected_revision"}) -> dict
     return payload.model_dump(exclude=exclude, exclude_unset=True, exclude_none=False)
 
 def _patch(payload: BaseModel) -> dict:
-    return {k: v for k,v in _data(payload).items() if v is not None or k in {"parent_id", "inverse_name", "sheet_layout", "creation", "market", "procedure"}}
+    return {k: v for k,v in _data(payload).items() if v is not None or k in {"parent_id", "inverse_name", "sheet_layout", "creation", "market", "procedure", "contest"}}
 
 @router.get("/ontology")
 def get_graph(ontology_id: int, token: str = Depends(oauth2_scheme),

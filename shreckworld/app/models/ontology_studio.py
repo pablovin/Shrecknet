@@ -38,6 +38,8 @@ class OntologyEntity(Base):
     market: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # A guided sequence that an instance goes through, such as a winter (app/schemas/procedure.py); null = none.
     procedure: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # How two instances meet in a bout, such as a joust (app/schemas/contest.py); null = none.
+    contest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):

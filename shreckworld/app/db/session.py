@@ -51,6 +51,11 @@ def create_schema() -> None:
         if "game_engine_procedures" in inspector.get_table_names():
             if "trial" not in {column["name"] for column in inspector.get_columns("game_engine_procedures")}:
                 connection.execute(text("ALTER TABLE game_engine_procedures ADD COLUMN trial JSON"))
+        if "game_engine_contests" in inspector.get_table_names():
+            columns = {column["name"] for column in inspector.get_columns("game_engine_contests")}
+            for name, definition in {"prize": "VARCHAR(500) NOT NULL DEFAULT ''", "awards": "JSON NOT NULL DEFAULT '[]'"}.items():
+                if name not in columns:
+                    connection.execute(text(f"ALTER TABLE game_engine_contests ADD COLUMN {name} {definition}"))
         if "shreckworld_document_chunks" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shreckworld_document_chunks")}
             additions = {

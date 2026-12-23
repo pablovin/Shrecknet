@@ -64,6 +64,8 @@ KIND = ("kinds", 0)
     (changed([*KIND, "choices", 0, "options", 1, "key"], "left"), "appears twice"),
     (changed(["settings", 1, "max"], 2), "around its default"),
     (changed(["settings", 0, "default"], 1), "doesn't fit"),
+    ({**DOCUMENT, "awards": {"rule": "Earn", "input": "x", "champion": {"own": "won"}}}, "only settings"),
+    ({**DOCUMENT, "npcs": [{"key": "a", "label": "A", "values": {"Oil": 1}}] * 2}, "appears twice"),
 ])
 def test_wrong_documents_are_refused(document, message):
     with pytest.raises(ValidationError, match=message):
@@ -162,6 +164,13 @@ def test_nobody_rolls_early_or_twice():
         engine.roll_side(now, 0, bout.run)
     with pytest.raises(engine.ContestError, match="Both sides roll"):
         engine.work_out(now, bout.run)
+
+
+@pytest.mark.parametrize("count", range(2, 33))
+def test_a_bracket_has_everybody_once_and_no_bout_of_two_byes(count):
+    found = engine.bracket(list(range(count)))
+    assert sorted(one for pair in found for one in pair if one is not None) == list(range(count))
+    assert len(found) in (1, 2, 4, 8, 16) and len(found) < count and all(pair[0] is not None for pair in found)
 
 
 @pytest.mark.parametrize("given, message", [({"wind": 1}, "no setting"), ({"soft": 1}, "yes or no"), ({"rounds": 10}, "from 1 to 9")])

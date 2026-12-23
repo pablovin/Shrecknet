@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.steps import Strict
 
@@ -12,15 +12,42 @@ Status = Literal["draft", "running", "finished", "abandoned"]
 SideIndex = Literal[0, 1]
 
 
+class FighterWrite(Strict):
+    """An object of a type with a contest, or an NPC of the document with a name of its own."""
+    object_id: str | None = Field(default=None, min_length=1, max_length=64)
+    npc: str | None = Field(default=None, min_length=1, max_length=40)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _one_or_the_other(self):
+        if (self.object_id is None) == (self.npc is None) or (self.npc is None) != (self.name is None):
+            raise ValueError("give an 'object_id', or an 'npc' with a 'name'")
+        return self
+
+
 class ContestCreate(Strict):
     name: str = Field(min_length=1, max_length=200)
     kind: str = Field(min_length=1, max_length=40)
     settings: dict[str, bool | int] = Field(default_factory=dict, max_length=20)
-    fighters: list[str] = Field(min_length=2, max_length=2, description="Object ids, all of a type with a contest.")
+    prize: str = Field(default="", max_length=500)
+    fighters: list[FighterWrite] = Field(min_length=2, max_length=32)
 
 
 class Versioned(Strict):
     expected_revision: int = Field(ge=1)
+
+
+class ContestUpdate(ContestCreate, Versioned):
+    """Replaces everything of a draft."""
+
+
+class ContestStart(Versioned):
+    order: list[int] | None = Field(default=None, max_length=32, description=(
+        "The fighters' numbers in the order of the first stage, two by two; byes are spread over it. Left out: drawn by lot."))
+
+
+class Healing(Versioned):
+    amount: int = Field(ge=1, le=1000)
 
 
 class InRound(Strict):
@@ -47,8 +74,11 @@ class LossDecision(Strict):
 
 
 class FighterRead(Strict):
-    object_id: str
+    object_id: str | None
     name: str
+    npc: str | None
+    # Of an NPC: how much of what it lost was healed.
+    healed: int
 
 
 class LossRead(Strict):
@@ -56,12 +86,12 @@ class LossRead(Strict):
     side: SideIndex
     round: int
     amount: int
-    status: Literal["open", "taking", "taken", "waived"]
+    status: Literal["open", "taking", "taken", "waived", "kept"]
     execution_id: str | None
 
 
 class SideRead(Strict):
-    fighter: int
+    fighter: int | None  # null beside a bye
     state: dict[str, Any]
     # Whether this side has chosen. What it chose is shown when both have, and before that to who chose it.
     chosen: bool
@@ -72,14 +102,32 @@ class SideRead(Strict):
 
 class BoutRead(Strict):
     key: str
+    # The bout's place in the bracket, both from 1.
+    stage: int
+    slot: int
     status: Literal["choosing", "rolling", "undecided", "over"]
     round: int
     winner: SideIndex | None
-    # How it ended: by the rules, because a side yielded, or by the Game Master.
-    ended: Literal["rules", "yield", "game_master"] | None
+    # How it ended: by the rules, because a side yielded, by the Game Master, or without an opponent.
+    ended: Literal["rules", "yield", "game_master", "bye"] | None
     sides: list[SideRead]
     rounds: list[dict[str, Any]]
     losses: list[LossRead]
+
+
+class AwardPart(Strict):
+    kind: Literal["taking_part", "bout", "champion"]
+    amount: int
+    bout: str | None
+
+
+class AwardRead(Strict):
+    id: str
+    fighter: int
+    parts: list[AwardPart]
+    amount: int
+    status: Literal["open", "taking", "taken", "waived"]
+    execution_id: str | None
 
 
 class ContestSummary(Strict):
@@ -89,6 +137,8 @@ class ContestSummary(Strict):
     status: Status
     revision: int
     fighters: list[FighterRead]
+    prize: str
+    champion: int | None
     created_by: str
     created_at: datetime
     updated_at: datetime
@@ -98,6 +148,7 @@ class ContestRead(ContestSummary):
     document: dict[str, Any]
     settings: dict[str, Any]
     bouts: list[BoutRead]
+    awards: list[AwardRead]
     game_master: bool
 
 

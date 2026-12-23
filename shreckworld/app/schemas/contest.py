@@ -144,6 +144,10 @@ class Kind(Strict):
     points: Expression = 0
     over: Expression = False
     harm: Harm | None = None
+    # Properties that a fighter must have a value for, such as the damage of a horse in a joust.
+    requires: list[Name] = Field(default_factory=list, max_length=20)
+    # What the other side is worth to the winner. Worked out in every round; the smallest one counts.
+    worth: Expression = 0
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -160,12 +164,33 @@ class Kind(Strict):
         return self
 
 
+class Npc(Strict):
+    """A fighter without a sheet, by its strength. It exists only in the contest."""
+    key: Key
+    label: Label
+    # By the property's name; numbers, or dice such as "5D6".
+    values: dict[Name, int | float | str] = Field(min_length=1, max_length=60)
+
+
+class Awards(Strict):
+    """What fighters earn at the end, and the rule that writes it: its number input, its text input, and others."""
+    rule: Name
+    input: Name
+    text: Name | None = None
+    inputs: dict[Name, Constant] = Field(default_factory=dict, max_length=20)
+    # Both read only settings.
+    taking_part: Expression = 0
+    champion: Expression = 0
+
+
 class ContestDocument(Strict):
     format: Literal["shreck-contest/1"]
     title: Label
     text: Help | None = None
     settings: list[Setting] = Field(default_factory=list, max_length=20)
     kinds: list[Kind] = Field(min_length=1, max_length=10)
+    npcs: list[Npc] = Field(default_factory=list, max_length=20)
+    awards: Awards | None = None
 
     def round_rules(self) -> set[str]:
         """The rules that only a round runs. A `harm` rule isn't one of them: it belongs to the sheet too."""
@@ -176,7 +201,11 @@ class ContestDocument(Strict):
     def _consistent(self):
         unique("setting", [setting.key for setting in self.settings])
         unique("kind", [kind.key for kind in self.kinds])
+        unique("npc", [npc.key for npc in self.npcs])
         known = {setting.key for setting in self.settings}
+        for operand, name in _operands(self.awards.model_dump(exclude_none=True) if self.awards else {}):
+            if operand != "setting" or name not in known:
+                raise ValueError(f"awards: only settings can be read, and {name!r} is none")
         for kind in self.kinds:
             plain = {state.key for state in kind.state} | {
                 name for choice in kind.choices for option in choice.options for name in option.set}

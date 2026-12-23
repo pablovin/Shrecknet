@@ -16,7 +16,8 @@ from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
 from app.schemas.game_contests import (
-    ChoiceWrite, ContestCreate, ContestList, ContestRead, Decision, InRound, LossDecision, UndoRound, Versioned,
+    ChoiceWrite, ContestCreate, ContestList, ContestRead, ContestStart, ContestUpdate, Decision, Healing, InRound, LossDecision,
+    UndoRound, Versioned,
 )
 from app.services import game_contests as service
 
@@ -55,9 +56,35 @@ def read(contest_id: str, call: _Call = Depends()):
     return call.read(call.get(contest_id))
 
 
+@router.put("/{contest_id}", response_model=ContestRead)
+def update(contest_id: str, payload: ContestUpdate, call: _Call = Depends()):
+    """Set a draft up anew."""
+    return call.read(service.update(call.session, call.world, call.get(contest_id), payload, call.principal, call.token, read_kg_object))
+
+
 @router.post("/{contest_id}/start", response_model=ContestRead)
-def start(contest_id: str, payload: Versioned, call: _Call = Depends()):
-    return call.read(service.start(call.session, call.get(contest_id), payload.expected_revision, call.principal))
+def start(contest_id: str, payload: ContestStart, call: _Call = Depends()):
+    """Draw the first stage."""
+    return call.read(service.start(call.session, call.world, call.get(contest_id), payload.expected_revision, payload.order,
+                                   call.principal, call.token, read_kg_object))
+
+
+@router.post("/{contest_id}/fighters/{index}/heal", response_model=ContestRead)
+def heal(contest_id: str, index: int, payload: Healing, call: _Call = Depends()):
+    """Heal an NPC, which has no sheet."""
+    return call.read(service.heal(call.session, call.get(contest_id), index, payload.amount, payload.expected_revision, call.principal))
+
+
+@router.post("/{contest_id}/finish", response_model=ContestRead)
+def finish(contest_id: str, payload: Versioned, call: _Call = Depends()):
+    """End a contest that has its champion and work out the awards."""
+    return call.read(service.finish(call.session, call.get(contest_id), payload.expected_revision, call.principal))
+
+
+@router.post("/{contest_id}/awards/{award_id}", response_model=ContestRead)
+def settle_award(contest_id: str, award_id: str, payload: LossDecision, call: _Call = Depends()):
+    """Take what a fighter earned onto the sheet, or waive it."""
+    return call.read(service.settle_award(call.bout(contest_id, ""), award_id, payload.take, write_kg_values))
 
 
 @router.delete("/{contest_id}", status_code=status.HTTP_204_NO_CONTENT)

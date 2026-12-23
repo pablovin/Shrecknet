@@ -30,6 +30,7 @@ BLOW = {"format": "shreck-rule/1", "inputs": [ME, FOE, STRENGTH, NUMBER("mine"),
 TAKE = {"format": "shreck-rule/1", "inputs": [ME, STRENGTH, NUMBER("amount")],
         "steps": [READ, {"id": "left", "op": "compute", "expr": {"sub": [V("left_before"), V("amount")]}}],
         "outcomes": [{"key": "done", "label": "Taken", "effects": [{"op": "set", "property": "strength", "value": V("left")}]}]}
+EARN = {**TAKE, "steps": [READ, {"id": "left", "op": "compute", "expr": {"add": [V("left_before"), V("amount")]}}]}
 
 DOCUMENT = {
     "format": "shreck-contest/1", "title": "Match",
@@ -43,8 +44,12 @@ DOCUMENT = {
         "state": [{"key": "won", "label": "Won", "next": {"add": [{"own": "won"}, {"if": [{"gt": [{"their": "result.hit"}, 0]}, 1, 0]}]}}],
         "out": {"lt": [{"own": "result.left"}, 4]}, "points": {"own": "won"},
         "over": {"gte": [{"var": "round"}, {"setting": "rounds"}]},
-        "harm": {"loss": {"own": "result.hit"}, "property": "STR", "rule": "Take It", "input": "amount"}}]}
+        "harm": {"loss": {"own": "result.hit"}, "property": "STR", "rule": "Take It", "input": "amount"},
+        "requires": ["STR"], "worth": {"div": [{"their": "roll.value"}, 10]}}],
+    "npcs": [{"key": "squire", "label": "Squire", "values": {"STR": 8, "Sword": 10}}, {"key": "ghost", "label": "Ghost", "values": {"Sword": 10}}],
+    "awards": {"rule": "Earn", "input": "amount", "taking_part": 5, "champion": {"mul": [{"setting": "rounds"}, 10]}}}
 PERCIVAL, GAWAIN = "obj-percival", "obj-gawain"
+BOTH = [{"object_id": PERCIVAL}, {"object_id": GAWAIN}]
 
 
 @pytest.fixture
@@ -53,7 +58,7 @@ def lists(world, kg_objects, kg_writes):  # noqa: F811
     client, headers, ids, rolls = world
     _as("admin")
     _publish(client, headers, *(_create(client, headers, name, document) for name, document in (
-        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
+        ("Duel Roll", ROLL), ("Duel Blow", BLOW), ("Take It", TAKE), ("Earn", EARN), ("Writes", {**TAKE, "inputs": [ME, STRENGTH, NUMBER("mine")],
          "steps": [READ, {"id": "left", "op": "compute", "expr": V("mine")}]}))))
     set_document(ids["character"], DOCUMENT)
 
@@ -75,13 +80,13 @@ def set_document(entity, document):
 
 
 def begin(call, **settings):
-    made = call("gm", "POST", status=201, name="Spring", kind="duel", settings=settings, fighters=[PERCIVAL, GAWAIN])
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", settings=settings, fighters=BOTH)
     assert made["status"] == "draft" and made["bouts"] == []
-    return call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"])
+    return call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"], order=[0, 1])
 
 
-def act(call, who, contest, what, status=200, **body):
-    return call(who, "POST", f"/{contest['id']}/bouts/1/{what}", status, **body)
+def act(call, who, contest, what, status=200, key="1-1", **body):
+    return call(who, "POST", f"/{contest['id']}/bouts/{key}/{what}", status, **body)
 
 
 def play(call, rolls, contest, number, dice, how=("plain", "plain")):
@@ -145,7 +150,7 @@ def test_a_choice_is_hidden_until_both_have_chosen(lists):
 
 def test_who_may_do_what(lists):
     call, rolls, _, _, _ = lists
-    call("3", "POST", status=403, name="Mine", kind="duel", fighters=[PERCIVAL, GAWAIN])
+    call("3", "POST", status=403, name="Mine", kind="duel", fighters=BOTH)
     contest = begin(call)
     act(call, "4", contest, "choice", 403, round=1, side=0, choices={"how": "plain"})
     act(call, "8", contest, "yield", 403, round=1, side=0)
@@ -239,9 +244,10 @@ def test_setting_a_contest_up(lists):
     call, _, _, ids, _ = lists
     found = call("8", "GET")
     assert [(kind["entity_name"], kind["document"]["title"]) for kind in found["types"]] == [("Character", "Match")] and found["contests"] == []
-    base = {"name": "Spring", "kind": "duel", "fighters": [PERCIVAL, GAWAIN]}
-    for change in ({"kind": "race"}, {"settings": {"rounds": 99}}, {"settings": {"wind": 1}}, {"fighters": [PERCIVAL, PERCIVAL]},
-                   {"fighters": [PERCIVAL, "obj-horse"]}, {"fighters": [PERCIVAL]}):
+    base = {"name": "Spring", "kind": "duel", "fighters": BOTH}
+    for change in ({"kind": "race"}, {"settings": {"rounds": 99}}, {"settings": {"wind": 1}}, {"fighters": [BOTH[0], BOTH[0]]},
+                   {"fighters": [BOTH[0], {"object_id": "obj-horse"}]}, {"fighters": [BOTH[0]]}, {"fighters": [BOTH[0], {"npc": "giant", "name": "X"}]},
+                   {"fighters": [BOTH[0], {"npc": "squire"}]}, {"fighters": [{"npc": "squire", "name": n} for n in "AB"]}):
         call("gm", "POST", status=422, **{**base, **change})
     contest = begin(call, rounds=2)
     assert contest["settings"] == {"rounds": 2}
@@ -258,7 +264,7 @@ def test_a_sheet_offers_the_loss_rule_but_not_the_rules_of_a_round(lists, world)
     client, headers, _, _ = world
     offered = lambda: {rule["name"] for rule in client.get(  # noqa: E731
         f"{PLAY}/objects/{PERCIVAL}/playable-rules", headers=headers).json()["rules"]}
-    assert "Duel Roll" not in offered() and "Take It" in offered()
+    assert "Duel Roll" not in offered() and {"Take It", "Earn"} <= offered()
     set_document(ids["character"], None)
     assert {"Duel Roll", "Take It"} <= offered()
 
@@ -309,5 +315,133 @@ def test_existing_databases_gain_the_column_and_the_table(tmp_path, monkeypatch)
     create_schema()
     create_schema()
     assert "contest" in {c["name"] for c in inspect(engine).get_columns("shreckworld_ontology_entities")}
-    assert "game_engine_contests" in inspect(engine).get_table_names()
+    assert {"prize", "awards"} <= {c["name"] for c in inspect(engine).get_columns("game_engine_contests")}
     engine.dispose()
+
+
+# --- Brackets, NPCs and awards ----------------------------------------------------------------
+
+SQUIRES = [{"npc": "squire", "name": name} for name in ("Hob", "Wat")]
+
+
+def tournament(call, fighters, order=None, **settings):
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", settings=settings, prize="A gold ring", fighters=fighters)
+    return call("gm", "POST", f"/{made['id']}/start", expected_revision=made["revision"], **({"order": order} if order else {}))
+
+
+def pairs(contest):
+    return {bout["key"]: [side["fighter"] for side in bout["sides"]] for bout in contest["bouts"]}
+
+
+def fight(call, rolls, contest, key, number, dice, who=("gm", "gm")):
+    for side in (0, 1):
+        act(call, who[side], contest, "choice", key=key, round=number, side=side, choices={"how": "plain"})
+    rolls[:] = dice[:1]
+    act(call, who[0], contest, "roll", key=key, round=number, side=0)
+    rolls[:] = dice[1:]
+    return act(call, who[1], contest, "roll", key=key, round=number, side=1)
+
+
+def test_a_tournament_of_four_with_npcs_from_the_draw_to_the_glory(lists):
+    call, rolls, objects, ids, _ = lists
+    contest = tournament(call, [*BOTH, *SQUIRES], order=[0, 2, 1, 3], rounds=1)
+    assert pairs(contest) == {"1-1": [0, 2], "1-2": [1, 3]} and contest["champion"] is None
+    act(call, "3", contest, "choice", 403, round=1, side=1, choices={"how": "plain"})  # an NPC is the Game Master's
+    # Percival (Sword 15, STR 12) beats Hob but loses 0; Gawain is hit by nobody either.
+    contest = fight(call, rolls, contest, "1-1", 1, [12, 3, 2], ("3", "gm"))
+    assert contest["bouts"][0]["losses"][0]["status"] == "kept" and pairs(contest) == {"1-1": [0, 2], "1-2": [1, 3]}
+    contest = fight(call, rolls, contest, "1-2", 1, [12, 3, 2], ("4", "gm"))
+    assert pairs(contest)["2-1"] == [0, 1]
+    call("gm", "POST", f"/{contest['id']}/finish", 409, expected_revision=contest["revision"])
+    contest = fight(call, rolls, contest, "2-1", 1, [12, 3, 2], ("3", "4"))
+    assert contest["champion"] == 0
+    call("3", "POST", f"/{contest['id']}/finish", 403, expected_revision=contest["revision"])
+    done = call("gm", "POST", f"/{contest['id']}/finish", expected_revision=contest["revision"])
+    # A squire's Sword 10 is worth 1, Gawain's 14 is worth 1 (1.4), taking part 5, the champion 10. NPCs earn nothing.
+    assert [(award["fighter"], [part["amount"] for part in award["parts"]], award["amount"]) for award in done["awards"]] == [
+        (0, [5, 1, 1, 10], 17), (1, [5, 1], 6)]
+    act(call, "3", contest, "choice", 409, round=1, side=0, choices={"how": "plain"})
+    award = f"/{contest['id']}/awards/{done['awards'][0]['id']}"
+    call("4", "POST", award, 403, take=True)
+    assert call("3", "POST", award, take=True)["awards"][0]["status"] == "taken"
+    call("3", "POST", award, 409, take=True)
+    assert strength(objects, ids, PERCIVAL) == 12 + 17
+    assert call("gm", "POST", f"/{contest['id']}/awards/{done['awards'][1]['id']}", take=False)["awards"][1]["status"] == "waived"
+    # What was lost can still be taken after the end.
+    loss = next(loss for bout in done["bouts"] for loss in bout["losses"] if loss["status"] == "open")
+    act(call, "4", contest, f"losses/{loss['id']}", key="2-1", take=True)
+    assert strength(objects, ids, GAWAIN) == 13
+
+
+def test_losses_follow_a_fighter_into_the_next_bout_and_an_npc_can_be_healed(lists):
+    call, rolls, _, _, _ = lists
+    contest = tournament(call, [BOTH[0], *SQUIRES], order=[1, 0, 2], rounds=1)
+    assert pairs(contest) == {"1-1": [1, None], "1-2": [0, 2]}
+    assert contest["bouts"][0]["ended"] == "bye"
+    contest = fight(call, rolls, contest, "1-2", 1, [3, 9, 2])  # Percival 12 -> 10, Wat goes on
+    assert pairs(contest)["2-1"] == [1, 2]
+    contest = tournament(call, [BOTH[0], *SQUIRES, BOTH[1]], order=[1, 2, 0, 3], rounds=2)
+    contest = fight(call, rolls, contest, "1-1", 1, [9, 9])
+    contest = fight(call, rolls, contest, "1-1", 2, [3, 9, 1])  # Hob 8 -> 7
+    contest = act(call, "gm", contest, "decide", key="1-1", round=2, winner=0) if contest["bouts"][0]["winner"] is None else contest
+    contest = act(call, "gm", contest, "decide", key="1-2", round=1, winner=0)
+    final = pairs(contest)["2-1"]
+    squire = final[0]
+    lost = sum(loss["amount"] for loss in contest["bouts"][0]["losses"] if contest["bouts"][0]["sides"][loss["side"]]["fighter"] == squire)
+    contest = fight(call, rolls, contest, "2-1", 1, [9, 9])
+    assert contest["bouts"][-1]["rounds"][0]["sides"][0]["result"]["left"] == 8 - lost
+    if lost:
+        contest = call("gm", "POST", f"/{contest['id']}/fighters/{squire}/heal", expected_revision=contest["revision"], amount=99)
+        assert contest["fighters"][squire]["healed"] == lost
+        contest = fight(call, rolls, contest, "2-1", 2, [9, 9])
+        assert contest["bouts"][-1]["rounds"][1]["sides"][0]["result"]["left"] == 8
+    call("gm", "POST", f"/{contest['id']}/fighters/0/heal", 404, expected_revision=contest["revision"], amount=1)
+
+
+def test_a_healed_npc_and_an_open_loss_are_counted_exactly(lists):
+    call, rolls, _, _, _ = lists
+    contest = tournament(call, [BOTH[0], *SQUIRES, BOTH[1]], order=[1, 2, 0, 3], rounds=9)
+    contest = fight(call, rolls, contest, "1-1", 1, [3, 9, 3])  # Hob 8 -> 5
+    contest = act(call, "gm", contest, "decide", key="1-1", round=2, winner=0)
+    contest = fight(call, rolls, contest, "1-2", 1, [3, 9, 2], ("3", "4"))  # Percival 12 -> 10, open
+    contest = act(call, "gm", contest, "decide", key="1-2", round=2, winner=0)
+    contest = fight(call, rolls, contest, "2-1", 1, [9, 9])
+    assert [side["result"]["left"] for side in contest["bouts"][-1]["rounds"][0]["sides"]] == [5, 10]
+    contest = call("gm", "POST", f"/{contest['id']}/fighters/1/heal", expected_revision=contest["revision"], amount=2)
+    contest = fight(call, rolls, contest, "2-1", 2, [9, 9])
+    assert [side["result"]["left"] for side in contest["bouts"][-1]["rounds"][1]["sides"]] == [7, 10]
+
+
+def test_a_changed_result_takes_the_next_bout_back_until_it_has_begun(lists):
+    call, _, _, _, _ = lists
+    contest = tournament(call, [*BOTH, *SQUIRES], order=[0, 2, 1, 3], rounds=1)
+    rolls = lists[1]
+    contest = fight(call, rolls, contest, "1-1", 1, [12, 3, 2])
+    contest = act(call, "gm", contest, "decide", key="1-2", round=1, winner=0)
+    assert pairs(contest)["2-1"] == [0, 1]
+    contest = act(call, "gm", contest, "undo", key="1-1", round=1)
+    assert "2-1" not in pairs(contest)
+    contest = fight(call, rolls, contest, "1-1", 1, [3, 12, 2])
+    assert pairs(contest)["2-1"] == [2, 1]
+    act(call, "gm", contest, "choice", key="2-1", round=1, side=0, choices={"how": "plain"})
+    act(call, "gm", contest, "undo", 409, key="1-1", round=1)
+
+
+def test_the_draw_is_by_lot_and_a_draft_can_be_changed(lists):
+    call, rolls, _, _, _ = lists
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=BOTH)
+    body = {"name": "Summer", "kind": "duel", "settings": {"rounds": 5}, "prize": "", "fighters": [*BOTH, *SQUIRES]}
+    call("3", "PUT", f"/{made['id']}", 403, expected_revision=1, **body)
+    changed = call("gm", "PUT", f"/{made['id']}", expected_revision=1, **body)
+    assert (changed["name"], len(changed["fighters"]), changed["settings"]) == ("Summer", 4, {"rounds": 5})
+    call("gm", "PUT", f"/{made['id']}", 409, expected_revision=1, **body)
+    call("gm", "POST", f"/{made['id']}/start", 422, expected_revision=2, order=[0, 0, 1, 2])
+    rolls[:] = [1, 1, 1]  # the last one changes places with the first, three times
+    assert pairs(call("gm", "POST", f"/{made['id']}/start", expected_revision=2)) == {"1-1": [1, 2], "1-2": [3, 0]}
+    assert rolls == []
+
+
+def test_a_fighter_needs_what_the_bout_requires(lists):
+    call, _, _, _, _ = lists
+    made = call("gm", "POST", status=201, name="Spring", kind="duel", fighters=[BOTH[0], {"npc": "ghost", "name": "Bo"}])
+    assert "Bo has no STR" in call("gm", "POST", f"/{made['id']}/start", 422, expected_revision=1)["detail"]

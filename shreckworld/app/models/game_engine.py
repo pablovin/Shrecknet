@@ -163,6 +163,15 @@ class WorldCalendar(Base):
     updated_by: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class DiceColour(Base):
+    """The colour of a user's dice, `#rrggbb` (app/services/dice_colours.py)."""
+
+    __tablename__ = "game_engine_dice_colours"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    colour: Mapped[str] = mapped_column(String(7), nullable=False)
+
+
 class GameRule(Base):
     """An executable rule (`shreck-rule/1` JSON document), editable per world ontology.
 
@@ -224,6 +233,8 @@ class GameExecution(Base):
     effects: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     # True while one of them waits for a Game Master (GAME_ENGINE_PLAY.md, decision 13).
     waiting: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Live play: only Game Masters and who rolled see it (GAME_ENGINE_PLAY.md, decision 14).
+    gm_only: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # A live run's client key: the same user repeating it gets this record back (decision 11).
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

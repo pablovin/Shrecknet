@@ -34,7 +34,7 @@ class _Call(Call):
         return service.get(self.session, self.world, hunt_id)
 
     def read(self, row) -> dict[str, Any]:
-        return service.read(row, self.principal)
+        return service.read(self.session, row, self.principal)
 
 
 @router.get("", response_model=HuntList)

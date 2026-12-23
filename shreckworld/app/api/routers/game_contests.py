@@ -35,7 +35,7 @@ class _Call:
         return service.get(self.session, self.world, contest_id)
 
     def read(self, row) -> dict[str, Any]:
-        return service.read(row, self.principal)
+        return service.read(self.session, row, self.principal)
 
     def bout(self, contest_id: str, key: str):
         return service.BoutCall(self.session, self.world, contest_id, key, self.principal, self.token, read_kg_object)

@@ -12,6 +12,7 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
 - any member who can read the object sees which rules apply and its live rolls; only the
   object's owner (Shrecknet's `can_edit`, which includes administrators) or a Game Master may
   roll for it;
+- a roll with `gm_only` is seen by Game Masters and by who rolled it, in the logs and as dice (decision 14);
 - live dice are always rolled on the server (never fixed); calls resolve to entries of the same
   version; every run appends one `live` record with the world, version and definition;
 - write-back (slice 2, decisions 7-12): the matched outcomes' effects are absolute values; a rule
@@ -48,7 +49,7 @@ from app.services.game_rules import ObjectReader
 if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
 
-ROLL_ROLES = frozenset({"admin", "gm"})
+ROLL_ROLES = rules.GAME_MASTER_ROLES
 # How long the dice of a roll lie on the table: a page that asks every few seconds misses none.
 TABLE_DICE = timedelta(seconds=30)
 MOST_TABLE_DICE = 20
@@ -183,7 +184,7 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
             session, ontology_id, entry["document"], resolved, called, roll, None,
             rule_id=data["id"], rule_name=data["name"], rule_revision=data["revision"], rule_digest=data["digest"],
             actor_id=principal.user_id, mode="live", world_id=world.id, version_id=version.id,
-            definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key)
+            definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key, gm_only=payload.gm_only)
     except IntegrityError:  # the same key arrived twice at once: the first one rolled
         session.rollback()
         existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
@@ -336,17 +337,17 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
     session.refresh(execution)
 
 
-def table_dice(session: Session, world: WorldScope) -> list[GameExecution]:
-    """The live rolls of the last moments, oldest first, for everybody who plays in the world."""
+def table_dice(session: Session, world: WorldScope, principal: ShrecknetPrincipal) -> list[GameExecution]:
+    """The live rolls of the last moments, oldest first, that this member of the world may see."""
     rows, _ = rules.list_executions(session, world.active_ontology_id, rule_id=None, object_id=None, mode="live",
                                     limit=MOST_TABLE_DICE, cursor=None, world_id=world.id,
-                                    since=datetime.now(timezone.utc) - TABLE_DICE)
+                                    since=datetime.now(timezone.utc) - TABLE_DICE, viewer=principal)
     return rows[::-1]
 
 
-def object_rolls(session: Session, world: WorldScope, object_id: str, token: str, read_object: ObjectReader,
-                 limit: int, cursor: str | None) -> tuple[list[GameExecution], str | None]:
+def object_rolls(session: Session, world: WorldScope, object_id: str, principal: ShrecknetPrincipal, token: str,
+                 read_object: ObjectReader, limit: int, cursor: str | None) -> tuple[list[GameExecution], str | None]:
     """Live rolls whose primary object is this object, newest first (after checking it can be read)."""
     read_object(world.active_ontology_id, object_id, token)
     return rules.list_executions(session, world.active_ontology_id, rule_id=None, object_id=object_id,
-                                 mode="live", limit=limit, cursor=cursor)
+                                 mode="live", limit=limit, cursor=cursor, viewer=principal)

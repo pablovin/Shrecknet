@@ -120,6 +120,8 @@ class HuntRead(HuntSummary):
     parties_open: bool
     can_undo: bool
     game_master: bool
+    # Of those who threw dice here: user id -> `#rrggbb`.
+    dice_colours: dict[str, str]
 
 
 class HuntTypeRead(Strict):

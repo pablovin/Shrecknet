@@ -12,6 +12,7 @@ from app.models.shreckworld import (
     ShreckWorldSettings,
 )
 from app.models.game_engine import (
+    DiceColour,
     GameBinding,
     GameContest, GameCreation, GameHunt,
     GameProcedure,
@@ -47,6 +48,7 @@ __all__ = [
     "GameContest", "GameCreation", "GameHunt",
     "GameProcedure",
     "GameRulesetReview",
+    "DiceColour",
     "GameBinding",
     "GameDefinition",
     "GameRulesetVersion",

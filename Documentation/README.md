@@ -71,7 +71,7 @@ Welcome to the Shrecknet documentation! This directory contains all organized do
 - [Knowledge Graph objects](./API/KNOWLEDGE_GRAPH_API.md) — blueprint-built `:KGObject` nodes in Neo4j, value validation, read-time blueprint drift, owner/admin editing, uploaded pictures, batches, things that are let go and deleted later, and the object/link API.
 
 - [ShreckWorld Agent](./Agents/ShreckWorld/ShreckWorld%20Agent.md) — independent planned-evidence pipeline, coverage rules, persisted job lifecycle, and operations
-- [ShreckWorld game engine API, Phase 1](./API/SHRECKWORLD_GAME_ENGINE_API.md) — ruleset drafts/publication, ontology bindings, placeholder generation runs, ShreckTable administration, the drafts of a character creation, a character's market, the runs of a procedure, and contests
+- [ShreckWorld game engine API, Phase 1](./API/SHRECKWORLD_GAME_ENGINE_API.md) — ruleset drafts/publication, ontology bindings, placeholder generation runs, ShreckTable administration, the drafts of a character creation, a character's market, the runs of a procedure, contests, and hunts
 
 ## Novelist
 
@@ -145,6 +145,7 @@ System architecture and design documentation
 - [The market](./Architecture/MARKET.md) - Buying and selling for a character: the `shreck-market/1` document on the blueprint entity type (goods, extras, units, what is too small to count, what a sale brings), trades that happen once and completely, who may trade, and things that are let go and deleted later
 - [Procedures](./Architecture/PROCEDURES.md) - Guided steps that take a stored object through something, such as a knight's winter: the `shreck-procedure/1` document on the blueprint entity type (periods, checks and their rolls, groups with a maximum, linked objects), runs that can be paused, dice that stand, pages that only a Game Master opens again, and one batch at the end
 - [Contests](./Architecture/CONTESTS.md) - Bouts between two objects, such as a joust, and tournaments of up to 32 fighters: the `shreck-contest/1` document on the blueprint entity type (choices, the rules of a round, what a side carries, when it ends), hidden choices, dice on the server, losses and awards that wait until somebody takes them onto the sheet, the bracket, and NPC fighters
+- [Hunts](./Architecture/HUNTS.md) - A group follows a quarry hour by hour: the `shreck-hunt/1` document on the blueprint entity type (the track, what is rolled and what each result does, obstacles, quarries), parties and their leaders, tasks that hunters roll at the same time, losses that wait, and taking actions back
 - [Game Engine play](./Architecture/GAME_ENGINE_PLAY.md) - Roadmap Phase 4: rolling the world's published rules from a Ledger sheet: which rules a sheet offers (primary object input, semantic type), who may roll (owner, Game Masters, administrators), live runs on server dice against the active ruleset version, calls inside the version, "Rolls for this character" from the execution log, write-back of outcome effects such as experience checks and wounds (absolute values, written through the Knowledge Graph with the roller's token and revision, idempotency keys, per-effect status), and open review questions
 - [GraphRAG](./Architecture/GRAPHRAG.md) - Graph-based retrieval augmented generation
 - [Celery](./Architecture/CELERY.md) - Background job processing

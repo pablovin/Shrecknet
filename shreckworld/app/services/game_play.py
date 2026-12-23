@@ -38,6 +38,7 @@ from app.models.game_engine import GameExecution, GameRulesetVersion
 from app.models.ontology_studio import OntologyEntity
 from app.schemas.contest import ContestDocument
 from app.schemas.game_rules import LiveRunCreate
+from app.schemas.hunt import HuntDocument
 from app.services import game_rule_engine as engine
 from app.services import game_rules as rules
 from app.services import world_calendar as calendar
@@ -103,13 +104,16 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
 
 
 def _round_rules(session: Session, blueprint: engine.Blueprint, entity_id: str) -> set[str]:
-    """Rules that work out the rounds of this type's contests (CONTESTS.md, decision 10): no sheet offers them."""
-    owner = next((eid for eid in blueprint.lineage(entity_id) if (blueprint.entities.get(eid) or {}).get("has_contest")), None)
-    row = session.get(OntologyEntity, owner) if owner else None
-    try:
-        return ContestDocument.model_validate(row.contest).round_rules() if row is not None and row.contest else set()
-    except ValidationError:
-        return set()
+    """Rules that work out the rounds of this type's contests and hunts (CONTESTS.md, decision 10): no sheet offers them."""
+    found: set[str] = set()
+    for field, model in (("contest", ContestDocument), ("hunt", HuntDocument)):
+        owner = next((eid for eid in blueprint.lineage(entity_id) if (blueprint.entities.get(eid) or {}).get(f"has_{field}")), None)
+        row = session.get(OntologyEntity, owner) if owner else None
+        try:
+            found |= model.model_validate(getattr(row, field)).round_rules() if row is not None and getattr(row, field) else set()
+        except ValidationError:
+            continue
+    return found
 
 
 def _in_play(session: Session, world: WorldScope, definition_id: str,

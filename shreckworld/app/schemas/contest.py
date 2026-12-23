@@ -116,15 +116,19 @@ class State(Strict):
     next: Expression
 
 
-class Harm(Strict):
-    """How what a side suffered gets onto its sheet: a rule its owner or a Game Master runs."""
-    # What the bout counts against the property until the sheet has it.
-    loss: Expression
+class SheetLoss(Strict):
+    """How what somebody suffered gets onto the sheet: a rule its owner or a Game Master runs."""
+    # The property that it counts against until the sheet has it.
     property: Name
     rule: Name
     # The rule's input for the loss, and its other inputs.
     input: Name
     inputs: dict[Name, Constant] = Field(default_factory=dict, max_length=20)
+
+
+class Harm(SheetLoss):
+    # What a side lost in the round.
+    loss: Expression
 
 
 class Tally(Strict):
@@ -218,13 +222,13 @@ class ContestDocument(Strict):
         if self.awards is None and any(kind.tally for kind in self.kinds):
             raise ValueError("a 'tally' is written by the awards' rule, and there are no 'awards'")
         known = {setting.key for setting in self.settings}
-        for operand, name in _operands(self.awards.model_dump(exclude_none=True) if self.awards else {}):
+        for operand, name in operands(self.awards.model_dump(exclude_none=True) if self.awards else {}):
             if operand != "setting" or name not in known:
                 raise ValueError(f"awards: only settings can be read, and {name!r} is none")
         for kind in self.kinds:
             plain = {state.key for state in kind.state} | {
                 name for choice in kind.choices for option in choice.options for name in option.set}
-            for operand, name in _operands(kind.model_dump(exclude_none=True)):
+            for operand, name in operands(kind.model_dump(exclude_none=True)):
                 # A rule's variables are known only when it has run; everything else is named in the document.
                 if operand in ("own", "their") and name not in plain and not name.startswith(("roll.", "result.")):
                     raise ValueError(f"{kind.key}: no state or choice gives {name!r}")
@@ -235,13 +239,14 @@ class ContestDocument(Strict):
         return self
 
 
-def _operands(value: Any) -> Iterator[tuple[str, str]]:
+def operands(value: Any) -> Iterator[tuple[str, str]]:
+    """What the expressions of a dumped document read, as (source, name)."""
     if isinstance(value, dict):
         for key, inner in value.items():
             if key in OPERANDS and isinstance(inner, str):
                 yield key, inner
             else:
-                yield from _operands(inner)
+                yield from operands(inner)
     elif isinstance(value, list):
         for inner in value:
-            yield from _operands(inner)
+            yield from operands(inner)

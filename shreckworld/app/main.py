@@ -18,6 +18,7 @@ from app.api.routers.game_engine import router as game_engine_router
 from app.api.routers.game_creations import router as game_creations_router
 from app.api.routers.game_market import router as game_market_router
 from app.api.routers.game_contests import router as game_contests_router
+from app.api.routers.game_hunts import router as game_hunts_router
 from app.api.routers.game_procedures import router as game_procedures_router
 from app.api.routers.world_calendar import router as world_calendar_router
 from app.api.routers.game_play import router as game_play_router
@@ -142,6 +143,7 @@ app.include_router(game_creations_router)
 app.include_router(game_market_router)
 app.include_router(game_procedures_router)
 app.include_router(game_contests_router)
+app.include_router(game_hunts_router)
 app.include_router(world_calendar_router)
 app.include_router(shrecktables_router)
 app.include_router(shrecktables_google_router)

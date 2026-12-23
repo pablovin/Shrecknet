@@ -71,6 +71,25 @@ def _values(kind: Kind, side: Side) -> dict[str, Any]:
     return values
 
 
+def evaluate(expression: Any, known: Mapping[str, Mapping[str, Any]], where: str) -> Any:
+    """An expression's value, read from `known`: values by name, by their source ("own", "setting", ...)."""
+    def operand(item: Mapping[str, Any]) -> Any:
+        (source, name), = item.items()
+        if name not in known.get(source, {}):
+            raise ContestError(f"{where}: there is no value {name!r} at this point")
+        return known[source][name]
+
+    try:
+        return ex.evaluate(expression, operand)
+    except ex.ExpressionError as exc:
+        raise ContestError(f"{where}: {exc}") from None
+
+
+def throw(text: str, roll: Callable[[int], int]) -> int:
+    dice = parse_dice(text)
+    return sum(roll(dice.sides) for _ in range(dice.count)) + dice.bonus
+
+
 class Round:
     """The expressions of one round, for both sides."""
 
@@ -79,19 +98,8 @@ class Round:
         self.kind, self.sides, self.settings, self.number, self.shared = kind, sides, settings, number, shared or {}
 
     def value(self, expression: Any, side: int) -> Any:
-        known = {"own": _values(self.kind, self.sides[side]), "their": _values(self.kind, self.sides[1 - side]),
-                 "setting": self.settings, "shared": self.shared, "var": {"round": self.number}}
-
-        def operand(item: Mapping[str, Any]) -> Any:
-            (source, name), = item.items()
-            if name not in known[source]:
-                raise ContestError(f"{self.kind.label}: there is no value {name!r} at this point")
-            return known[source][name]
-
-        try:
-            return ex.evaluate(expression, operand)
-        except ex.ExpressionError as exc:
-            raise ContestError(f"{self.kind.label}: {exc}") from None
+        return evaluate(expression, {"own": _values(self.kind, self.sides[side]), "their": _values(self.kind, self.sides[1 - side]),
+                                     "setting": self.settings, "shared": self.shared, "var": {"round": self.number}}, self.kind.label)
 
     def inputs(self, given: Mapping[str, Any], side: int) -> dict[str, Any]:
         return {name: self.value(expression, side) for name, expression in given.items()}
@@ -128,11 +136,7 @@ def roll_side(now: Round, side: int, run: RunRule) -> Mapping[str, Any]:
 
 
 def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, int]:
-    thrown = {}
-    for key, text in kind.shared.items():
-        dice = parse_dice(text)
-        thrown[key] = sum(roll(dice.sides) for _ in range(dice.count)) + dice.bonus
-    return thrown
+    return {key: throw(text, roll) for key, text in kind.shared.items()}
 
 
 def work_out(now: Round, run: RunRule) -> list[Mapping[str, Any]]:

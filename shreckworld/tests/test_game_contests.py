@@ -524,14 +524,14 @@ def test_the_pictures_of_the_fighters_and_behind_the_page(lists):
     assert call("gm", "PUT", url, expected_revision=1, background=path)["background"] == path
     assert call("gm", "PUT", url, expected_revision=2, background=None)["background"] is None
     from app.schemas.contest import ContestDocument
-    from app.services.game_contests import _picture
+    from app.services.contest_common import picture_of
 
     class Named:
         def property_named(self, _entity, name):
             return ("p", None) if name == "Arms" else (None, None)
     document = ContestDocument.model_validate({**DOCUMENT, "picture": "Arms"})
-    assert _picture(Named(), document, {"entity_id": "e", "values": {"p": {"current_value": arms}}}) == arms
-    assert _picture(Named(), document, {"entity_id": "e", "values": {}}) is None
+    assert picture_of(Named(), document.picture, {"entity_id": "e", "values": {"p": {"current_value": arms}}}) == arms
+    assert picture_of(Named(), document.picture, {"entity_id": "e", "values": {}}) is None
 
 
 def test_the_score_of_the_bouts_goes_onto_the_sheet_with_the_award(lists):

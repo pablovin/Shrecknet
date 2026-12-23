@@ -274,6 +274,17 @@ Art is not generated: players make or bring their own pictures and upload them.
   `panel_ink`, `badge`, `badge_ink`. Omitted ones follow the application's theme. The author is
   responsible for readable contrast.
 - **`pages`** (1 to 6): `title` and 1 to 4 `columns`. Several pages are shown as tabs.
+- **`needs`** of a page (optional): what the page is for only once a linked object has it, for example a herd that needs a manor
+  with a built horse herd. Until then the page and its tab are greyed out, and `text` says what is missing.
+  `source` names the linked objects (see [Fields](#fields)), `property` one of their list properties, and `entry` 1 to 5 fields that
+  one entry of that list must hold together: texts (ignoring case), whole numbers or `true`/`false`. It is only a look: the
+  page still opens and works, its values are not hidden, and no rule, guided step or permission reads it. The page is not greyed while the
+  linked objects load or when one of them could not be loaded, and it prints as usual.
+
+  ```json
+  {"title": "Herd", "needs": {"source": {"relationship": "holds", "entity": "Manor"}, "property": "Investments",
+    "entry": {"what": "Horse Herd", "built": true}, "text": "Breeding needs a manor with a Horse Herd."}, "columns": ["…"]}
+  ```
 - **column**: `width` (1 to 12, relative, default 1) and `blocks`. Columns stack on narrow windows,
   the one with the `identity` block first.
 
@@ -404,6 +415,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - `then` on `stats`, `list` and `pairs` (slice 4b), and on `entries` (slice 5a), follows the same rule.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
 - `section` (slice 7) needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS lists the objects among the characters.
+- `needs` of a page needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS ignores it.
 - `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
 - Pictures need no migration. Deploy Shrecknet before ShreckOS: an older Shrecknet has no upload endpoint and refuses a portrait
   from a Game Master. Uploaded files are in the media folder, which backups include.

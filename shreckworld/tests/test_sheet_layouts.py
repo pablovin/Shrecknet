@@ -23,7 +23,9 @@ LAYOUT = {
     "format": "shreck-sheet-layout/1",
     "section": "Heroes",
     "theme": {"paper": "#f6e2c3", "heading": "#9B1C1F"},
-    "pages": [{"title": "Hero", "columns": [
+    "pages": [{"title": "Hero", "needs": {
+        "source": {"relationship": "holds", "entity": "Castle"}, "property": "Rooms",
+        "entry": {"what": "Hall", "built": True, "floor": 1}, "text": "Needs a castle with a hall."}, "columns": [
         {"width": 3, "blocks": [
             {"type": "portrait"}, {"type": "portrait", "property": "Arms"},
             {"type": "stats", "title": "Abilities", "group": "Ability", "roll": "Ability Roll",
@@ -147,6 +149,13 @@ def test_invalid_layouts_are_refused_with_the_place_and_reason(document, message
         studio.validate_sheet_layout(document)
     assert error.value.status_code == 422
     assert error.value.detail.startswith("Invalid sheet_layout: ") and message in error.value.detail
+
+
+@pytest.mark.parametrize("key, value", [("entry", {}), ("entry", {"what": None}), ("entry", {"What": "Hall"}), ("text", ""), ("source", {}), ("other", 1)])
+def test_a_page_need_that_can_not_be_read_is_refused(key, value):
+    with pytest.raises(HTTPException) as error:
+        studio.validate_sheet_layout(changed(["pages", 0, "needs", key], value))
+    assert error.value.status_code == 422 and "needs" in str(error.value.detail)
 
 
 def test_rows_nest_twice_at_most_and_documents_are_bounded():

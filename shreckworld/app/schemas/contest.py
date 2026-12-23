@@ -167,6 +167,11 @@ class ContestDocument(Strict):
     settings: list[Setting] = Field(default_factory=list, max_length=20)
     kinds: list[Kind] = Field(min_length=1, max_length=10)
 
+    def round_rules(self) -> set[str]:
+        """The rules that only a round runs. A `harm` rule isn't one of them: it belongs to the sheet too."""
+        used = {call.rule for kind in self.kinds for call in (kind.roll, *kind.results)}
+        return used - {kind.harm.rule for kind in self.kinds if kind.harm}
+
     @model_validator(mode="after")
     def _consistent(self):
         unique("setting", [setting.key for setting in self.settings])

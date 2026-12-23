@@ -253,6 +253,16 @@ def test_setting_a_contest_up(lists):
     assert call("8", "GET")["contests"] == []
 
 
+def test_a_sheet_offers_the_loss_rule_but_not_the_rules_of_a_round(lists, world):  # noqa: F811
+    _, _, _, ids, _ = lists
+    client, headers, _, _ = world
+    offered = lambda: {rule["name"] for rule in client.get(  # noqa: E731
+        f"{PLAY}/objects/{PERCIVAL}/playable-rules", headers=headers).json()["rules"]}
+    assert "Duel Roll" not in offered() and "Take It" in offered()
+    set_document(ids["character"], None)
+    assert {"Duel Roll", "Take It"} <= offered()
+
+
 @pytest.mark.parametrize("rule, message", [("Writes", "changes a sheet"), ("Nothing", "not in play")])
 def test_a_round_never_writes_and_needs_its_rules(lists, rule, message):
     call, rolls, _, ids, _ = lists

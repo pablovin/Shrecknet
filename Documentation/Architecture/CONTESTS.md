@@ -40,6 +40,8 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
 8. **A Game Master can always step in:** play a side, name the winner, or take the last round back. A round whose loss stands on a sheet
    can't be taken back.
 9. **Contests are never deleted**, only `abandoned`.
+10. **A round's rules stay off the sheets.** Rules named in `roll` or `results` of the type's document aren't offered by
+    `playable-rules`, because their results mean something only in a bout. A `harm` rule is offered as before.
 
 ## The document
 

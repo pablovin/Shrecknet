@@ -54,7 +54,7 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
 | `choices` | `[{key, label, options}]`. An option is `{key, label, text?, skill?, set?, when?}`: `skill` names the property that is rolled (exactly one of the chosen options has one), `set` gives values to the expressions, `when` closes the option. |
 | `roll` | `{rule, skill, inputs?}`: the rule for a side's own roll. `skill` is its property input for the chosen skill. |
 | `shared` | `{key: dice}`: thrown once for both sides after the second roll. |
-| `results` | `[{when?, rule, inputs?, opponent?}]`: the first whose `when` holds is run once for each side. Only the last one has no `when`. |
+| `results` | `[{when?, rule, inputs?}]`: the first whose `when` holds is run once for each side. Only the last one has no `when`. |
 | `state` | `[{key, label, start?, next}]`: what a side carries from round to round. |
 | `out` | True when this side is beaten. |
 | `over`, `points` | When `over` is true for either side, or both are beaten, the higher `points` win. Equal points: another round, or, when both are beaten, the Game Master decides. |

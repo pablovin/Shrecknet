@@ -39,7 +39,7 @@ DOCUMENT = {
         "choices": [{"key": "how", "label": "How", "options": [
             {"key": "plain", "label": "Plain", "skill": "Sword"}, {"key": "careful", "label": "Careful", "skill": "Sword", "set": {"bonus": 4}}]}],
         "roll": {"rule": "Duel Roll", "skill": "skill", "inputs": {"modifier": {"own": "bonus"}}},
-        "results": [{"rule": "Duel Blow", "opponent": "foe", "inputs": {"mine": {"own": "roll.score"}, "theirs": {"their": "roll.score"}}}],
+        "results": [{"rule": "Duel Blow", "inputs": {"mine": {"own": "roll.score"}, "theirs": {"their": "roll.score"}}}],
         "state": [{"key": "won", "label": "Won", "next": {"add": [{"own": "won"}, {"if": [{"gt": [{"their": "result.hit"}, 0]}, 1, 0]}]}}],
         "out": {"lt": [{"own": "result.left"}, 4]}, "points": {"own": "won"},
         "over": {"gte": [{"var": "round"}, {"setting": "rounds"}]},

@@ -105,8 +105,6 @@ class Roll(RuleCall):
 
 class Result(RuleCall):
     when: Expression | None = None
-    # The object input that is the other side, if the rule reads it.
-    opponent: Name | None = None
 
 
 class State(Strict):

@@ -4,9 +4,9 @@ Low-level async HTTP client for Shrecknet APIs.
 
 ## Methods
 
-### `user_summaries(self, ids)`
+### `aclose(self)`
 
-Read up to 100 public profiles; missing IDs are omitted by the service.
+No description.
 
 ### `set_token(self, token)`
 
@@ -19,6 +19,10 @@ Clear bearer token for subsequent requests.
 ### `raw_request(self, method, path, *, params=None, json=None, headers=None, files=None)`
 
 Execute a raw HTTP request and map Shrecknet errors to SDK exceptions.
+
+### `user_summaries(self, ids)`
+
+Read up to 100 public profiles; missing IDs are omitted by the service.
 
 ### `bootstrap_status(self)`
 

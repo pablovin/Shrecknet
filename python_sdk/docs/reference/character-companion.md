@@ -2,15 +2,6 @@
 
 Private canonical-character conversations; see the Character Companion workflow guide.
 
-Turn results remain raw dictionaries preserving tool depth/deadlines, source
-readiness/attention, complete evidence and owner-only diagnostics. New replies use
-Markdown, one `conversation` segment, `assessment:null` and
-`diagnostics.version="markdown_v3"`. Citation validation counts, truncation and
-optional media outcomes are additive. Historical assessment/segment payloads remain
-readable. The router selects parallel sources including Web; any query may use Web
-when allowed. There is no assessment, memory vote or claim-verifier model call.
-See the [workflow guide](../character_companion.md#markdown-generation-and-failures).
-
 ## Methods
 
 ### `capabilities(self)`
@@ -73,7 +64,7 @@ No description.
 
 No description.
 
-### `send(self, chat_id, text, selection_version, *, idempotency_key, attachment_ids=None, context=None, tools=None, retry_of_turn_id=None, foundry_context=None)`
+### `send(self, chat_id, text, selection_version, *, idempotency_key, attachment_ids=None, context=None, tools=None, retry_of_turn_id=None, foundry_context=None, general_knowledge_opt_in=False, use_page_scope=False, clarification_id=None)`
 
 Admit one turn with a stable UUID key; optional foundry_context is an immutable client snapshot.
 
@@ -97,13 +88,25 @@ Read owner-only attachment metadata; no public storage path is returned.
 
 Download authenticated normalized image bytes without JSON decoding.
 
+### `rich_asset_content(self, turn_id, asset_id)`
+
+Download saved Atlas media only; other services retain their own auth clients.
+
+### `presentation_config(self)`
+
+Read administrator presentation controls; old servers use disabled defaults.
+
+### `update_presentation_config(self, changes)`
+
+Set presentation controls using the existing administrator config boundary.
+
 ### `delete_attachment(self, attachment_id)`
 
 No description.
 
 ### `get_model_config(self)`
 
-Read the administrator-only Companion model assignments.
+Read administrator Companion model assignments (new roles may be absent on older servers).
 
 ### `update_model_config(self, changes)`
 
@@ -113,8 +116,18 @@ Update only supplied administrator model assignments.
 
 Stream versioned events; resume with after without submitting another turn.
 
+## Notes
 
-## Chat session limits and context
+Turn results remain raw dictionaries preserving tool depth/deadlines, source
+readiness/attention, complete evidence and owner-only diagnostics. New replies use
+Markdown, one `conversation` segment, `assessment:null` and
+`diagnostics.version="markdown_v3"`. Citation validation counts, truncation and
+optional media outcomes are additive. Historical assessment/segment payloads remain
+readable. The router selects parallel sources including Web; any query may use Web
+when allowed. There is no assessment, memory vote or claim-verifier model call.
+See the [workflow guide](../character_companion.md#markdown-generation-and-failures).
+
+### Chat session limits and context
 
 Each user can keep ten non-deleted Companion chats across all characters. Existing
 accounts above ten retain their history; only creation is blocked. Chat creation
@@ -175,7 +188,7 @@ Model configuration retains `model_companion_web_search` and
 metadata. Event names/payloads remain unmodified. See the
 [Companion guide](../character_companion.md#evidence-first-pipeline).
 
-### Rich presentation
+#### Rich presentation
 
 - `CompanionTurn.result`: nullable raw saved result, including complete text.
 - `CompanionTurn.rich_response`: nullable typed version-one `RichResponse`; absent,

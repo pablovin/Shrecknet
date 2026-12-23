@@ -12,7 +12,7 @@ Authenticate and store bearer token on the underlying async client.
 
 Return current authenticated user profile from `/users/me`.
 
-### `raw_request(self, method, path)`
+### `raw_request(self, method, path, *, params=None, json=None)`
 
 Raw escape hatch for uncovered endpoints.
 

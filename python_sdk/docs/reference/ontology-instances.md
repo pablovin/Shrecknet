@@ -8,7 +8,7 @@ Ontology instance CRUD, search, and summary endpoints.
 
 Create ontology instance.
 
-### `list(self)`
+### `list(self, *, skip=0, limit=50, search=None, ontology_id=None)`
 
 List ontology instances with optional filters.
 
@@ -24,19 +24,19 @@ Update ontology instance.
 
 Delete ontology instance.
 
-### `count(self)`
+### `count(self, *, ontology_id=None, entity_definition_id=None, search=None)`
 
 Count ontology instances for filters.
 
-### `search(self)`
+### `search(self, *, query, ontology_id, limit=20)`
 
 Search instances by query within ontology scope.
 
-### `basic(self)`
+### `basic(self, *, skip=0, limit=50, ontology_id=None, entity_definition_id=None, search=None)`
 
 Return summary page for instance listing UIs.
 
-### `resolve_entities(self)`
+### `resolve_entities(self, *, ontology_id, entity_instance_ids)`
 
 Resolve entity instance ids into scoped ontology entities.
 

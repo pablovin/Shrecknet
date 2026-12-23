@@ -47,8 +47,8 @@ nothing (at the `begin`: the last place), and who stands before an obstacle does
 tries to get away: the hunters roll their weapon against it with `strike`. When no attack of the round holds it, it is gone: everybody who was
 there stands at the last place, and the next hour of the pursuit begins. When one holds it, it turns to `fight`, unless a blow hurt it so badly that
 it only wants to flee (`flees`, for the rest of the hunt): then it is struck at again. In a fight the Game Master also names whom the quarry
-goes for. Only that hunter's roll is opposed, and only that one can be hurt by it; against the others its roll counts as `unopposed`. A quarry
-that `falls` ends the hunt at once. Going on without an attack means that it got away. In a document without a `bay` a Game Master plays all this at the table.
+goes for. Only that hunter's roll is opposed, and only that one can be hurt by it; against the others its roll counts as `unopposed`. A hunter
+who is struck `down` is out of the hunt; when nobody there can go on, the quarry gets away. A quarry that `falls` ends the hunt at once. Going on without an attack means that it got away. In a document without a `bay` a Game Master plays all this at the table.
 
 When the hunt is finished, the `worth` of a fallen quarry is shared equally by those who hurt it, halves rounded up. It waits as an award.
 
@@ -99,8 +99,8 @@ rolled, and expressions for its other inputs. `against` is the same for the quar
 | `hurt` | `[{who: "hunter" \| "mount", dice}]`. |
 | `set` | Values that this hunter carries on, for example a bonus for the next roll. They keep their value until a case sets them again. |
 
-`bay` is `{weapons, first?, attackers?, strike, fight, flees?, falls}`. A weapon is `{key, label, text?, skill, set?}`: the property that is rolled, and values
-for the expressions. `flees` and `falls` are read after every attack. `strike` and `fight` are attacks:
+`bay` is `{weapons, first?, attackers?, strike, fight, flees?, falls, down?}`. A weapon is `{key, label, text?, skill, set?}`: the property that is rolled, and values
+for the expressions. `flees` and `falls` are read after every attack, `down` after the quarry struck a hunter. `strike` and `fight` are attacks:
 
 | Field | Meaning |
 | --- | --- |
@@ -113,7 +113,7 @@ for the expressions. `flees` and `falls` are read after every attack. `strike` a
 | `cases` | `[{when?, label, holds?, hurt?, set?}]`: `holds` keeps the quarry there; `set` is carried on by everybody who was there when it gets away. |
 
 In `blow` and `back`, `own` is who suffers and `their` who strikes. The quarry has `lost` and its `roll.<variable>`, and after the rule `result.<variable>`; the
-hunter also has the values of the weapon and `attackers`, how many attack in this round. `flees` and `falls` read the quarry's.
+hunter also has the values of the weapon and `attackers`, how many attack in this round. `flees` and `falls` read the quarry's, `down` the hunter's.
 
 **Expressions** use the operators of [rules](GAME_ENGINE_RULES.md) with these operands:
 

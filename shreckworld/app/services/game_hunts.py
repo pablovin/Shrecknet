@@ -278,7 +278,7 @@ def read(row: GameHunt, principal: ShrecknetPrincipal) -> dict[str, Any]:
     def task(item: Mapping[str, Any]) -> dict[str, Any]:
         return {**item, "label": hunt.step(item).label}
 
-    hunters = [{**{name: hunter[name] for name in ("object_id", "name", "picture", "place", "follows", "out", "state")},
+    hunters = [{**{name: hunter[name] for name in ("object_id", "name", "picture", "place", "follows", "out", "down", "state")},
                 "tasks": [task(item) for item in hunter["tasks"]]} for hunter in hunt.hunters]
     running, quarry, bay = row.status == "running", row.state["quarry"], hunt.document.bay
 

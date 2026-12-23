@@ -27,7 +27,7 @@ def new_state(hunters: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     first = max(range(len(hunters)), key=lambda index: hunters[index]["skill"])
     return {"phase": "begin", "hour": 0, "log": [], "losses": [], "awards": [], "quarry": {
         "lost": 0, "stance": "flees", "cowed": False, "fallen": False, "hurt_by": [], "rounds": 0, "target": None, "attackers": 0, "held": False, "set": {}}, "hunters": [
-        {**hunter, "place": None, "follows": None if index == first else first, "out": False, "state": {}, "tasks": [],
+        {**hunter, "place": None, "follows": None if index == first else first, "out": False, "down": False, "state": {}, "tasks": [],
          "advance": 0, "reach": False} for index, hunter in enumerate(hunters)]}
 
 
@@ -257,8 +257,10 @@ class Hunt:
         # Both blows fall at once: what the first one did can't soften the second one.
         lost, after, entry["blow"] = suffer(attack.blow, QUARRY, quarrys, hunters)
         if attack.back and opposed:
-            suffered, _, entry["back"] = suffer(attack.back, HUNTER, hunters, quarrys)
+            suffered, struck, entry["back"] = suffer(attack.back, HUNTER, hunters, quarrys)
             self._lose(index, suffered)
+            if evaluate(self.document.bay.down, {**known, "own": struck}, "down") is True:
+                hunter.update(out=True, down=True)
         self._hurt(index, case, entry, die)
         quarry["held"] = quarry["held"] or case.holds
         quarry["set"].update(case.set)
@@ -273,8 +275,12 @@ class Hunt:
         quarry["stance"] = "flees" if quarry["cowed"] else "fights"
         if quarry["fallen"]:
             self.open("over")
-        elif not self.waiting and not quarry["held"]:
+        elif not self.waiting and (not quarry["held"] or not self._there()):
             self.next()
+
+    def _there(self) -> list[dict[str, Any]]:
+        """Who is at the quarry and can go on."""
+        return [hunter for hunter in self.hunters if hunter["place"] == 0 and not hunter["out"]]
 
     def awards(self) -> list[dict[str, Any]]:
         """What the quarry is worth, shared by those who hurt it."""
@@ -302,21 +308,19 @@ class Hunt:
         if phase == "abay" and left_out and self.state["quarry"]["held"]:
             return  # the others hold it, and the next round begins
         if phase == "abay" and not self.state["quarry"]["held"]:
-            for hunter in self.hunters:
-                if hunter["place"] == 0:
-                    hunter["state"].update(self.state["quarry"]["set"])
+            for hunter in self._there():
+                hunter["state"].update(self.state["quarry"]["set"])
         if phase == "begin":
             self.open("ride") if self.document.ride else self._next_hour()
         elif all(hunter["out"] for hunter in self.hunters):
             self.open("over")
-        elif phase == "pursuit" and any(hunter["place"] == 0 for hunter in self.hunters):
+        elif phase == "pursuit" and self._there():
             self.open("abay")
         elif phase != "ride" and evaluate(self.document.tired, self._time(), "tired") is True:
             self.open("over")
         else:
-            for hunter in self.hunters:
-                if hunter["place"] == 0:  # the quarry got away
-                    hunter["place"] = self.document.places
+            for hunter in self._there():  # the quarry got away
+                hunter["place"] = self.document.places
             self._next_hour()
 
     def _time(self) -> dict[str, Mapping[str, Any]]:

@@ -158,6 +158,8 @@ class Bay(Strict):
     # Read after a blow that hurt the quarry: it would rather get away than fight, and it is done for.
     flees: Expression = False
     falls: Expression
+    # Read after the quarry struck a hunter: he or she can't go on.
+    down: Expression = False
 
 
 class Quarry(Npc):
@@ -273,3 +275,4 @@ class HuntDocument(Strict):
                 check(where, attack.back.loss, (hunter, "result."))
         check("flees", self.bay.flees, (quarry, "result."))
         check("falls", self.bay.falls, (quarry, "result."))
+        check("down", self.bay.down, (hunter, "result."))

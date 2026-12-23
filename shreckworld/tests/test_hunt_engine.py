@@ -55,7 +55,7 @@ BAY = {
                                       {"label": "Away", "hurt": [{"who": "hunter", "dice": "1D6"}]}]},
     "fight": {"label": "Fight", "roll": {"rule": "Gauge"}, "against": roll("Rotor"), "unopposed": {"score": 0}, "blow": ZAP, "back": ZAP,
               "cases": [{"when": AHEAD, "label": "Hit", "holds": True}, {"label": "Miss", "holds": True}]},
-    "flees": {"gte": [OWN("lost"), 5]}, "falls": {"gte": [OWN("lost"), 9]}}
+    "flees": {"gte": [OWN("lost"), 5]}, "falls": {"gte": [OWN("lost"), 9]}, "down": {"gte": [OWN("result.dent"), 8]}}
 WITH_BAY = {**DOCUMENT, "bay": BAY, "awards": {"rule": "Earn", "input": "x"}, "quarries": [{**DOCUMENT["quarries"][0], "worth": 25}]}
 
 
@@ -350,6 +350,32 @@ def test_the_quarry_gets_away():
     assert (chase.hunt.state["phase"], chase.hunt.state["hour"], chase.places) == ("pursuit", 2, [4, 4, 2])
     # Everybody who was there has the clue, and nobody earned anything.
     assert [hunter["state"].get("clue") for hunter in chase.hunt.hunters] == [3, 3, None] and chase.hunt.awards() == []
+
+
+def test_who_is_struck_down_is_out():
+    chase = at_bay(0, 0)
+    chase.hunt.attack([0])
+    chase.do(0, 7, 4, 1, weapon="net")
+    chase.hunt.attack([0], 0)
+    chase.do(0, 2, 6, 0, 8, weapon="net")
+    first = chase.hunt.hunters[0]
+    assert (first["out"], first["down"], chase.hunt.state["phase"]) == (True, True, "abay")
+    with pytest.raises(ContestError, match="Only who is at the quarry"):
+        chase.hunt.attack([0], 0)
+    chase.hunt.attack([1], 1)
+    chase.do(1, 2, 6, 0, 8, weapon="net")
+    assert chase.hunt.state["phase"] == "over"  # nobody is left
+
+
+def test_the_quarry_leaves_when_nobody_there_can_go_on():
+    chase = at_bay(0, 2)
+    chase.hunt.attack([0])
+    chase.do(0, 7, 4, 1, weapon="net")
+    chase.hunt.attack([0], 0)
+    chase.do(0, 2, 6, 0, 8, weapon="net")
+    assert (chase.hunt.state["phase"], chase.hunt.waiting, chase.hunt.hunters[1]["follows"]) == ("pursuit", [1], None)
+    chase.hunt.next(skip=True)
+    assert chase.hunt.state["phase"] == "over"  # two hours, not at the quarry again
 
 
 def test_a_game_master_leaves_an_attack_out():

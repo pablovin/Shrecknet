@@ -44,10 +44,23 @@ DOCUMENT = {
         {"first": 6, "last": 6, "label": "It turns round", "reach": True}]},
     "tired": {"gte": [{"var": "round"}, {"setting": "hours"}]},
     "harm": {"property": "Oil", "rule": "Take a Dent", "input": "dent"}}
+ZAP = {"rule": "Zap", "inputs": {"mine": OWN("roll.score"), "theirs": THEIR("roll.score")}, "loss": OWN("result.dent")}
+AHEAD = {"gt": [OWN("roll.score"), THEIR("roll.score")]}
+# At the drone: a tie or worse and it is away; five dents and it only wants to flee, nine and it falls.
+BAY = {
+    "weapons": [{"key": "net", "label": "Net", "skill": "Throw"}, {"key": "hook", "label": "Hook", "skill": "Grab", "set": {"reach": 2}}],
+    "first": 1, "attackers": 2,
+    "strike": {"label": "Catch it", "roll": {"rule": "Gauge", "inputs": {"bonus": OWN("reach")}}, "against": roll("Dodge", bonus={"mul": [-1, OWN("attackers")]}),
+               "blow": ZAP, "cases": [{"when": AHEAD, "label": "Got it", "holds": True}, {"when": GOOD, "label": "Nearly", "set": {"clue": 3}},
+                                      {"label": "Away", "hurt": [{"who": "hunter", "dice": "1D6"}]}]},
+    "fight": {"label": "Fight", "roll": {"rule": "Gauge"}, "against": roll("Rotor"), "unopposed": {"score": 0}, "blow": ZAP, "back": ZAP,
+              "cases": [{"when": AHEAD, "label": "Hit", "holds": True}, {"label": "Miss", "holds": True}]},
+    "flees": {"gte": [OWN("lost"), 5]}, "falls": {"gte": [OWN("lost"), 9]}}
+WITH_BAY = {**DOCUMENT, "bay": BAY, "awards": {"rule": "Earn", "input": "x"}, "quarries": [{**DOCUMENT["quarries"][0], "worth": 25}]}
 
 
-def changed(path, value):
-    document = copy.deepcopy(DOCUMENT)
+def changed(path, value, base=DOCUMENT):
+    document = copy.deepcopy(base)
     target = document
     for key in path[:-1]:
         target = target[key]
@@ -76,6 +89,13 @@ def changed(path, value):
     (changed(["obstacles", "entries", 1, "first"], 4), "3 is missing"),
     (changed(["harm"], None), "document's 'harm'"),
     (changed(["quarries"], DOCUMENT["quarries"] * 2), "appears twice"),
+    (changed(["bay", "weapons", 1, "key"], "net", WITH_BAY), "appears twice"),
+    (changed(["bay", "weapons", 0, "set"], {"clue": 1}, WITH_BAY), "another meaning"),
+    (changed(["bay", "fight", "roll", "inputs"], {"bonus": OWN("roll.score")}, WITH_BAY), "no own value"),
+    (changed(["bay", "fight", "blow", "inputs"], {"mine": OWN("reach")}, WITH_BAY), "no own value 'reach'"),
+    (changed(["bay", "falls"], THEIR("roll.score"), WITH_BAY), "falls: there is no their"),
+    (changed(["bay", "strike", "cases", 0, "when"], None, WITH_BAY), "needs a 'when'"),
+    ({**changed(["obstacles"], None, WITH_BAY), "harm": None, "pursuit": DOCUMENT["ride"]}, "bay: what the blows"),
 ])
 def test_wrong_documents_are_refused(document, message):
     with pytest.raises(ValidationError, match=message):
@@ -84,24 +104,25 @@ def test_wrong_documents_are_refused(document, message):
 
 def test_the_rules_that_only_a_hunt_rolls():
     assert HuntDocument.model_validate(DOCUMENT).round_rules() == {"Gauge"}
+    assert HuntDocument.model_validate(WITH_BAY).round_rules() == {"Gauge", "Zap"}
 
 
 class Chase:
     """Robots with the given Scan; `do` rolls for one of them with the next gauges and dice."""
 
-    def __init__(self, *skills, **settings):
-        self.hunt = Hunt(HuntDocument.model_validate(DOCUMENT), {"hours": 2, "map": False, **settings},
-                         new_state([{"name": f"R{index}", "skill": skill} for index, skill in enumerate(skills)]))
+    def __init__(self, *skills, document=DOCUMENT, **settings):
+        self.hunt = Hunt(HuntDocument.model_validate(document), {"hours": 2, "map": False, **settings},
+                         new_state([{"name": f"R{index}", "skill": skill} for index, skill in enumerate(skills)]), "drone")
         self.asked = []
         self.hunt.open("begin")
 
-    def do(self, index, *gauges, dice=()):
+    def do(self, index, *gauges, dice=(), weapon=None):
         gauges, dice = list(gauges), list(dice)
 
         def run(name, inputs, side, skill):
             self.asked.append((name, inputs, side, skill))
-            return {"variables": {"score": gauges.pop(0)}, "dice": [], "outcome": None}
-        self.hunt.roll(index, run, lambda _sides: dice.pop(0))
+            return {"variables": {"dent" if name == "Zap" else "score": gauges.pop(0)}, "dice": [], "outcome": None}
+        self.hunt.roll(index, run, lambda _sides: dice.pop(0), "user-1", weapon)
         assert (gauges, dice) == ([], [])
 
     @property
@@ -172,9 +193,9 @@ def test_a_party_moves_when_each_has_the_obstacle_behind():
     assert chase.places == [2, 3]
     assert [(loss["hunter"], loss["amount"], loss["hour"]) for loss in chase.hunt.state["losses"]] == [(1, 4, 1)]
     last = chase.hunt.state["log"][-1]
-    assert last["hurt"] == [{"who": "hunter", "amount": 4}, {"who": "mount", "amount": 6}] and (last["from"], last["to"]) == (3, 3)
+    assert last["hurt"] == [{"who": "hunter", "amount": 4, "dice": "1D6", "faces": [4]}, {"who": "mount", "amount": 6, "dice": "1D6", "faces": [6]}] and (last["from"], last["to"]) == (3, 3)
     met = chase.hunt.state["log"][-3]
-    assert met["met"] == [{"dice": 1, "obstacle": 0}] and (met["roll"], met["their"]) == ({"score": 7}, {"score": 4})
+    assert met["met"] == [{"dice": "1D6", "faces": [1], "total": 1, "obstacle": 0}] and met["by"] == "user-1" and (met["roll"], met["their"]) == ({"score": 7}, {"score": 4})
 
 
 def test_the_quarry_rolls_its_own_skill_and_a_clue_counts_next_time():
@@ -248,3 +269,97 @@ def test_a_game_master_leaves_out_who_does_not_roll():
     assert chase.places == [2, 3]  # who isn't over the ditch doesn't get further
     chase.hunt.next(skip=True)
     assert chase.places == [2, 3]
+
+
+def at_bay(*places, **settings):
+    """The first hour is over, and who has place 0 is at the drone."""
+    chase = Chase(*range(12, 12 - len(places), -1), document=WITH_BAY, **settings).ready(*places)
+    chase.hunt.next(skip=True)
+    assert chase.hunt.state["phase"] == "abay"
+    return chase
+
+
+def quarry(chase):
+    found = chase.hunt.state["quarry"]
+    return found["lost"], found["stance"], found["fallen"]
+
+
+def test_a_game_master_names_who_attacks():
+    chase = at_bay(0, 0, 0, 2)
+    for wrong in ([], [0, 1], [3], [9]):
+        with pytest.raises(ContestError):
+            chase.hunt.attack(wrong)
+    chase.hunt.attack([1])
+    with pytest.raises(ContestError, match="isn't over"):
+        chase.hunt.attack([0])
+    with pytest.raises(ContestError, match="Choose a weapon"):
+        chase.do(1, weapon="spoon")
+
+
+def test_the_first_blow_makes_the_quarry_turn_and_fight():
+    chase = at_bay(0, 0, 0)
+    chase.hunt.attack([1])
+    chase.asked.clear()
+    chase.do(1, 7, 4, 3, weapon="hook")
+    assert chase.asked == [("Gauge", {"bonus": 2}, 0, "Grab"), ("Gauge", {"bonus": -1}, 1, "Dodge"), ("Zap", {"mine": 4, "theirs": 7}, 1, None)]
+    assert quarry(chase) == (3, "fights", False) and chase.hunt.state["phase"] == "abay"
+    # Now it goes for one of up to two; the other one meets no resistance.
+    for wrong in (None, 2):
+        with pytest.raises(ContestError, match="goes for"):
+            chase.hunt.attack([0, 1], wrong)
+    with pytest.raises(ContestError, match="1 to 2"):
+        chase.hunt.attack([0, 1, 2], 0)
+    chase.hunt.attack([0, 1], 0)
+    chase.asked.clear()
+    chase.do(1, 2, 1, weapon="net")
+    assert chase.asked[-1] == ("Zap", {"mine": 0, "theirs": 2}, 1, None) and len(chase.asked) == 2
+    chase.do(0, 2, 6, 0, 4, weapon="net")
+    last = chase.hunt.state["log"][-1]
+    assert (last["case"], last["blow"]["loss"], last["back"]["loss"], last["weapon"], last["opposed"]) == ("Miss", 0, 4, "net", True)
+    assert [(loss["hunter"], loss["amount"]) for loss in chase.hunt.state["losses"]] == [(0, 4)]
+    assert quarry(chase) == (4, "fights", False)
+
+
+def test_a_quarry_that_is_hurt_badly_flees_and_falls_and_its_worth_is_shared():
+    chase = at_bay(0, 0)
+    chase.hunt.attack([0])
+    chase.do(0, 7, 4, 6, weapon="net")
+    assert quarry(chase) == (6, "flees", False)
+    chase.hunt.attack([0, 1])
+    chase.do(1, 7, 4, 3, weapon="net")
+    # It is over before the other one rolls.
+    assert quarry(chase) == (9, "flees", True) and chase.hunt.state["phase"] == "over" and not chase.hunt.waiting
+    assert [(award["hunter"], award["amount"]) for award in chase.hunt.awards()] == [(0, 13), (1, 13)]
+
+
+def test_one_who_holds_it_is_enough():
+    chase = at_bay(0, 0)
+    chase.hunt.attack([0])
+    chase.do(0, 7, 4, 6, weapon="net")
+    chase.hunt.attack([0, 1])
+    chase.do(0, 3, 4, 0, dice=[2], weapon="net")
+    assert chase.hunt.state["phase"] == "abay"
+    chase.do(1, 7, 4, 0, weapon="net")
+    assert chase.hunt.state["phase"] == "abay" and chase.places == [0, 0]
+
+
+def test_the_quarry_gets_away():
+    chase = at_bay(0, 0, 2)
+    chase.hunt.attack([0])
+    chase.do(0, 5, 5, 0, weapon="net")
+    assert (chase.hunt.state["phase"], chase.hunt.state["hour"], chase.places) == ("pursuit", 2, [4, 4, 2])
+    # Everybody who was there has the clue, and nobody earned anything.
+    assert [hunter["state"].get("clue") for hunter in chase.hunt.hunters] == [3, 3, None] and chase.hunt.awards() == []
+
+
+def test_a_game_master_leaves_an_attack_out():
+    chase = at_bay(0, 0)
+    chase.hunt.attack([0])
+    chase.do(0, 7, 4, 1, weapon="net")
+    chase.hunt.attack([0, 1], 0)
+    chase.do(1, 7, 1, weapon="net")
+    chase.hunt.next(skip=True)
+    assert chase.hunt.state["phase"] == "abay" and quarry(chase) == (2, "fights", False)
+    chase.hunt.attack([0], 0)
+    chase.hunt.next(skip=True)
+    assert chase.hunt.state["phase"] == "pursuit"

@@ -16,7 +16,7 @@ from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
 from app.schemas.game_contests import Background, LossDecision, Versioned
-from app.schemas.game_hunts import HuntCreate, HuntList, HuntRead, Next, Parties, TaskRoll
+from app.schemas.game_hunts import AttackOrder, HuntCreate, HuntList, HuntRead, Next, Parties, TaskRoll
 from app.services import game_hunts as service
 from app.services.contest_common import Call
 
@@ -62,7 +62,13 @@ def set_parties(hunt_id: str, payload: Parties, call: _Call = Depends()):
 @router.post("/{hunt_id}/roll", response_model=HuntRead)
 def roll(hunt_id: str, payload: TaskRoll, call: _Call = Depends()):
     """Do a hunter's next task."""
-    return call.read(service.roll(call, hunt_id, payload.task))
+    return call.read(service.roll(call, hunt_id, payload.task, payload.weapon))
+
+
+@router.post("/{hunt_id}/attack", response_model=HuntRead)
+def attack(hunt_id: str, payload: AttackOrder, call: _Call = Depends()):
+    """Name who attacks the quarry in this round, and whom it goes for."""
+    return call.read(service.attack(call, call.get(hunt_id), payload.hunters, payload.target, payload.expected_revision))
 
 
 @router.post("/{hunt_id}/next", response_model=HuntRead)
@@ -91,7 +97,13 @@ def set_background(hunt_id: str, payload: Background, call: _Call = Depends()):
 @router.post("/{hunt_id}/losses/{loss_id}", response_model=HuntRead)
 def settle_loss(hunt_id: str, loss_id: str, payload: LossDecision, call: _Call = Depends()):
     """Take a loss onto the sheet, or waive it."""
-    return call.read(service.settle_loss(call, hunt_id, loss_id, payload.take, write_kg_values))
+    return call.read(service.settle(call, hunt_id, "losses", loss_id, payload.take, write_kg_values))
+
+
+@router.post("/{hunt_id}/awards/{award_id}", response_model=HuntRead)
+def settle_award(hunt_id: str, award_id: str, payload: LossDecision, call: _Call = Depends()):
+    """Take what a hunter earned onto the sheet, or waive it."""
+    return call.read(service.settle(call, hunt_id, "awards", award_id, payload.take, write_kg_values))
 
 
 @router.delete("/{hunt_id}", status_code=status.HTTP_204_NO_CONTENT)

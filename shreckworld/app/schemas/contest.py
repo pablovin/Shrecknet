@@ -185,12 +185,16 @@ class Npc(Strict):
     values: dict[Name, int | float | str] = Field(min_length=1, max_length=60)
 
 
-class Awards(Strict):
-    """What fighters earn at the end, and the rule that writes it: its number input, its text input, and others."""
+class AwardRule(Strict):
+    """The rule that writes what somebody earned: its number input, its text input, and others."""
     rule: Name
     input: Name
     text: Name | None = None
     inputs: dict[Name, Constant] = Field(default_factory=dict, max_length=20)
+
+
+class Awards(AwardRule):
+    """What fighters earn at the end."""
     # Both read only settings.
     taking_part: Expression = 0
     champion: Expression = 0

@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, inspect, text
 from app.integrations.knowledge_graph import ObjectWriteError
 from app.services import ontology_bundles as bundles
 from app.services import ontology_studio as studio
-from test_game_contests import GAWAIN, PERCIVAL, ROLL, TAKE, strength
+from test_game_contests import BLOW, EARN, GAWAIN, PERCIVAL, ROLL, TAKE, strength
 from test_game_rules import PLAY, _as, _create, _publish, kg_objects, kg_writes, seeded, world  # noqa: F401  (fixtures)
 from test_upload_metadata_api import api  # noqa: F401  (fixture)
 
@@ -33,13 +33,25 @@ DOCUMENT = {
     "tired": {"gte": [{"var": "round"}, {"setting": "hours"}]},
     "harm": {"property": "STR", "rule": "Take It", "input": "amount"}}
 
+BLOW_CALL = {"rule": "Duel Blow", "inputs": {"mine": SCORE, "theirs": {"their": "roll.score"}}, "loss": {"own": "result.hit"}}
+AHEAD = {"gt": [SCORE, {"their": "roll.score"}]}
+# "Duel Blow" costs the lower score 1D6 of STR. The fox has 8, and is done for below 3.
+WITH_BAY = {**DOCUMENT, "quarries": [{"key": "fox", "label": "Red fox", "values": {"Sword": 10, "STR": 8}, "worth": 15}],
+            "awards": {"rule": "Earn", "input": "amount"},
+            "bay": {"weapons": [{"key": "sword", "label": "Sword", "skill": "Sword"}],
+                    "strike": {"label": "Strike", "roll": {"rule": "Duel Roll"}, "against": DUEL, "blow": BLOW_CALL,
+                               "cases": [{"when": AHEAD, "label": "Struck", "holds": True}, {"label": "Away"}]},
+                    "fight": {"label": "Fight", "roll": {"rule": "Duel Roll"}, "against": DUEL, "unopposed": {"score": 0}, "blow": BLOW_CALL, "back": BLOW_CALL,
+                              "cases": [{"label": "Blows", "holds": True}]},
+                    "falls": {"lt": [{"own": "result.left"}, 3]}}}
+
 
 @pytest.fixture
 def woods(world, kg_objects, kg_writes):  # noqa: F811
     """`call(who, method, path, status, **json)`; player 3 owns Percival (Sword 15), player 4 Gawain (Sword 14)."""
     client, headers, ids, rolls = world
     _as("admin")
-    _publish(client, headers, _create(client, headers, "Duel Roll", ROLL), _create(client, headers, "Take It", TAKE))
+    _publish(client, headers, _create(client, headers, "Duel Roll", ROLL), *(_create(client, headers, name, document) for name, document in (("Take It", TAKE), ("Duel Blow", BLOW), ("Earn", EARN))))
     set_document(ids["character"], DOCUMENT)
 
     def call(who, verb, path="", status=200, **body):
@@ -50,11 +62,11 @@ def woods(world, kg_objects, kg_writes):  # noqa: F811
         assert response.status_code == status, response.text
         return response.json() if response.content else None
 
-    def roll(who, hunt, hunter, *dice, status=200):
+    def roll(who, hunt, hunter, *dice, status=200, **body):
         """The hunter's next task, as the hunt shows it now, with these dice."""
         task = call(who, "GET", f"/{hunt['id']}")["hunters"][hunter]["tasks"][0]["id"]
         rolls[:] = dice
-        found = call(who, "POST", f"/{hunt['id']}/roll", status, task=task)
+        found = call(who, "POST", f"/{hunt['id']}/roll", status, task=task, **body)
         assert status != 200 or rolls == []
         return found
 
@@ -104,7 +116,7 @@ def test_two_players_hunt_from_the_trail_to_the_quarry(woods):
     assert (hunt["phase"], hunt["hour"], places(hunt)) == ("pursuit", 1, [1, 2])
     # Percival 12 beats the fox's 4; the party comes to a ditch, and Gawain falls into it.
     hunt = roll("3", hunt, 0, 12, 4, 2)
-    assert hunt["log"][-1]["met"] == [{"dice": 2, "obstacle": 0}] and hunt["log"][-1]["their"]["score"] == 4
+    assert hunt["log"][-1]["met"] == [{"dice": "1D6", "faces": [2], "total": 2, "obstacle": 0}] and hunt["log"][-1]["by"] == "3" and hunt["log"][-1]["their"]["score"] == 4
     roll("3", hunt, 0, 5)
     hunt = roll("4", hunt, 1, 20, 4)
     assert places(hunt) == [0, 2]
@@ -119,6 +131,38 @@ def test_two_players_hunt_from_the_trail_to_the_quarry(woods):
     hunt = call("4", "POST", f"/{hunt['id']}/losses/{loss['id']}", take=True)
     assert hunt["losses"][0]["status"] == "taken" and strength(objects, ids, GAWAIN) == 11
     call("4", "POST", f"/{hunt['id']}/losses/{loss['id']}", 409, take=True)
+
+
+def test_the_quarry_is_struck_fights_and_falls(woods):
+    call, roll, act, objects, ids, _ = woods
+    set_document(ids["character"], WITH_BAY)
+    hunt = pursue(call, roll, act)
+    roll("3", hunt, 0, 12, 4, 6)
+    hunt = act("next", hunt)
+    assert (hunt["phase"], places(hunt), hunt["bay"]["stance"], hunt["bay"]["attackers"]) == ("abay", [0, 0], "flees", 1)
+    call("3", "POST", f"/{hunt['id']}/attack", 403, expected_revision=hunt["revision"], hunters=[0])
+    act("attack", hunt, 422, hunters=[0, 1])
+    hunt = act("attack", hunt, hunters=[1])
+    assert hunt["hunters"][1]["tasks"][0]["label"] == "Strike"
+    roll("4", hunt, 1, status=422)  # without a weapon
+    hunt = roll("4", hunt, 1, 12, 4, 2, weapon="sword")
+    assert (hunt["bay"]["lost"], hunt["bay"]["stance"], hunt["bay"]["attackers"]) == (2, "fights", 3)
+    # It goes for Percival, who loses 3; Gawain meets no resistance, and the fox's 6 - 5 is less than 3.
+    hunt = act("attack", hunt, hunters=[0, 1], target=0)
+    hunt = roll("3", hunt, 0, 4, 9, 3, weapon="sword")
+    assert [(loss["hunter"], loss["amount"]) for loss in hunt["losses"]] == [(0, 3)] and hunt["log"][-1]["back"]["result"]["left"] == 9
+    hunt = roll("4", hunt, 1, 12, 5, weapon="sword")
+    assert hunt["phase"] == "over" and hunt["bay"]["fallen"] and hunt["bay"]["hurt_by"] == [1] and hunt["awards"] == []
+    hunt = act("undo", hunt)
+    assert hunt["phase"] == "abay" and hunt["bay"]["lost"] == 2
+    roll("4", hunt, 1, 12, 5, weapon="sword")
+    hunt = act("finish", hunt)
+    award = hunt["awards"][0]
+    assert (award["hunter"], award["amount"], award["status"]) == (1, 15, "open")
+    call("3", "POST", f"/{hunt['id']}/awards/{award['id']}", 403, take=True)
+    hunt = call("4", "POST", f"/{hunt['id']}/awards/{award['id']}", take=True)
+    assert hunt["awards"][0]["status"] == "taken" and strength(objects, ids, GAWAIN) == 30
+    call("4", "POST", f"/{hunt['id']}/awards/nothing", 404, take=True)
 
 
 def test_who_may_do_what(woods):

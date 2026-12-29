@@ -16,6 +16,8 @@ from typing import Any
 GRACE_SECONDS = 8
 # A page that falls this far behind is cut off; it connects again and reads what it missed.
 MOST_WAITING = 500
+# They say only that something changed, and the reader looks how it is now: one that waits already is enough.
+CHANGES = {"room", "stage"}
 
 
 @dataclass(eq=False)
@@ -24,14 +26,25 @@ class Listener:
     loop: asyncio.AbstractEventLoop
     # (kind, value); None ends the stream.
     queue: asyncio.Queue[tuple[str, Any] | None] = field(default_factory=asyncio.Queue)
+    waiting: set[str] = field(default_factory=set)
 
     def put(self, event: tuple[str, Any] | None) -> None:
         def store() -> None:
+            if event and event[0] in CHANGES:
+                if event[0] in self.waiting:
+                    return
+                self.waiting.add(event[0])
             self.queue.put_nowait(None if self.queue.qsize() >= MOST_WAITING else event)
         try:
             self.loop.call_soon_threadsafe(store)
         except RuntimeError:  # the server is shutting down
             pass
+
+    async def next(self) -> tuple[str, Any] | None:
+        event = await self.queue.get()
+        if event:
+            self.waiting.discard(event[0])
+        return event
 
 
 class LiveTables:

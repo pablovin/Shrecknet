@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.schemas.play_stage import StageRead
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -60,6 +62,7 @@ class RoomRead(BaseModel):
 
 
 class PlayTableRead(RoomRead):
+    stage: StageRead
     messages: list[MessageRead] = Field(description="The latest, oldest first.")
     has_older: bool
 

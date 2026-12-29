@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -20,6 +20,10 @@ class PlayTable(Base):
     table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), primary_key=True)
     # Who runs the game now. It changes from session to session and needs no role on the site.
     gm_user_id: Mapped[str | None] = mapped_column(String(64))
+    # The scene on the table. No foreign key, because scenes point at the table; deleting the scene that lies there is refused.
+    scene_id: Mapped[int | None] = mapped_column(Integer)
+    # Goes up with every change of the stage, so that a page never puts an older state over a newer one.
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -43,3 +47,83 @@ class PlayMessage(Base):
     gm_user_id: Mapped[str | None] = mapped_column(String(64))
     idempotency_key: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PlayPicture(Base):
+    """A picture that was uploaded for a table. Its file is served only to those who may see it."""
+
+    __tablename__ = "play_pictures"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PlayScene(Base):
+    """A place where the group is: a battle map with tokens, or a picture that only sets the mood."""
+
+    __tablename__ = "play_scenes"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_map: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    picture_id: Mapped[str | None] = mapped_column(ForeignKey("play_pictures.id", ondelete="SET NULL"))
+    # Everything on the scene is measured in the pixels of its picture.
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    grid: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # Lengths of open and covered runs, see services/play_fog.py; null when nothing was ever covered.
+    fog: Mapped[list | None] = mapped_column(JSON)
+
+
+class PlayToken(Base):
+    """A piece on a battle map. One with a user belongs to that player, who may move it; the others are the Game Master's."""
+
+    __tablename__ = "play_tokens"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scene_id: Mapped[int] = mapped_column(ForeignKey("play_scenes.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str | None] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    colour: Mapped[str | None] = mapped_column(String(7))
+    size: Mapped[float] = mapped_column(Float, default=1, nullable=False)  # in squares
+    x: Mapped[float] = mapped_column(Float, nullable=False)  # of its middle
+    y: Mapped[float] = mapped_column(Float, nullable=False)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The way of the last move, for the movement of a turn. It is sent to nobody: it could show what lies under the fog.
+    path: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+
+
+class PlayShape(Base):
+    """Something drawn on a battle map, such as the area of a spell."""
+
+    __tablename__ = "play_shapes"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scene_id: Mapped[int] = mapped_column(ForeignKey("play_scenes.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # circle, cone, line
+    x: Mapped[float] = mapped_column(Float, nullable=False)
+    y: Mapped[float] = mapped_column(Float, nullable=False)
+    to_x: Mapped[float] = mapped_column(Float, nullable=False)
+    to_y: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class PlayUndo(Base):
+    """One step that can be taken back: the rows as they were before it."""
+
+    __tablename__ = "play_undos"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    # [{"kind", "id", "before"}] in the order of the changes; before is null for a row that was new.
+    changes: Mapped[list] = mapped_column(JSON, nullable=False)

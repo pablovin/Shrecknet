@@ -108,6 +108,31 @@ When the oldest steps of a scene are dropped, the layings before them go too: ot
 
 Pointing and a token that is being dragged are **signals**: passed on at once, never stored, and only to those who may see the place.
 
+## Statuses
+
+A token says how somebody fares in words that **everybody who sees the token may read**. It is what players learn of an enemy, whose values they don't get:
+
+- `state`: one word, from well to worst ("Hurt"). The Game Master sets it by hand; nothing works it out from the hit points, because the values of an NPC are free text.
+- `statuses`: any number up to 12 ("Prone", "Poisoned").
+
+The Game Master sets them for every token, a player for their own. They are part of the stage, so undo takes them back and they stay with a token that comes along to a new scene.
+They change no value and no roll.
+
+**The words come from the rules system**, in a `play_table` document on an entity type of the world's blueprint (`schemas/play_document.py`):
+
+```json
+{
+  "format": "shreck-play-table/1",
+  "states": [{"name": "Unhurt", "colour": "#4caf6a"}, {"name": "Dying", "colour": "#c0392b"}],
+  "statuses": [{"name": "Prone", "colour": "#d9a03a"}, {"name": "Blinded"}]
+}
+```
+
+At most 8 states and 60 statuses, each name at most 40 characters and once in its list whatever the case; `colour` (`#rrggbb`) is optional; the document has at most 20,000 characters.
+The table offers the documents of all types of its world together, because a status can be put on anybody. The document is only an offer: a token stores the plain
+word, so any other word is allowed and a token keeps its words when the document changes. How a document is stored, removed, exported and imported:
+[Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#play-table-document). In a world without one, ShreckOS offers four general states and no statuses.
+
 ## Preparation
 
 A Game Master prepares scenes, NPCs and pictures ahead, also while another scene lies on the table or somebody else runs the game. `play_library.read` makes the lists for one viewer.
@@ -151,13 +176,14 @@ rolled against). Its author must be able to open the table, and the table must p
 - The id of the execution record is the key of the line. When the answer was lost and the request is repeated, nothing is rolled again, and the line is added if it was missing.
 - A `gm_only` roll is a secret line, for who rolled and who is Game Master at this table at that moment. The world's log of rolls keeps its own rule (Game Masters by their role on the site).
   ShreckOS also makes every roll secret from the sheet of a token that players don't see, because the line names the character.
+- `target` is only told when a member plays that character at this table. An enemy's line has its dice and its outcome, not the value it was rolled against.
 - `total` is null when a rule rolled several times, because the rolls don't add up.
 - Rolls without `table_id`, for example from the Character Sheets window, don't appear at any table.
 
 ## Operation
 
 - The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
-  what it doesn't know stays unused (`play_messages.run`, `play_characters`; it shows rolls from sheets without the character). The media root of ShreckWorld belongs in the backup, because the maps are there.
+  what it doesn't know stays unused (`play_messages.run`, `play_characters`, the statuses of tokens; it shows rolls from sheets without the character). It refuses blueprint bundles of version 8. The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The

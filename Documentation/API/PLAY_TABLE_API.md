@@ -22,6 +22,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `POST /play/tokens` | Add tokens | `201` stage |
 | `PATCH`, `DELETE /play/tokens/{token_id}` | Change or remove a token | `200` stage |
 | `PUT /play/tokens/{token_id}/place` | Move a token | `200` stage |
+| `PUT /play/tokens/{token_id}/statuses` | Say how it fares | `200` stage |
 | `POST /play/shapes`, `DELETE /play/shapes/{shape_id}` | Draw or remove a shape | `201`, `200` stage |
 | `POST /play/fog` | Paint fog or wipe it away | `200` stage |
 | `POST /play/undo` | Take back the last step | `200` stage |
@@ -76,7 +77,7 @@ A roll from a character sheet has the name of what was rolled in `text` (or of t
 "run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15}
 ```
 
-`id` is the execution record's, `target` is null when the rule has no step of that name. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none.
+`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none.
 Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
 
 ## Choosing a character
@@ -110,14 +111,14 @@ is then a sentence for the user.
     "fog": {"columns": 240, "rows": 150, "runs": [35990, 10]}
   },
   "tokens": [{"id": 8, "user_id": "42", "name": "Ben", "colour": null, "picture_id": null, "size": 1, "x": 412.5, "y": 637.5,
-              "hidden": false, "covered": false, "can_move": true, "card": null}],
+              "hidden": false, "covered": false, "can_move": true, "card": null, "state": "Hurt", "statuses": ["Prone"]}],
   "shapes": [{"id": 5, "user_id": "42", "kind": "circle", "x": 600, "y": 600, "to_x": 750, "to_y": 600, "can_delete": true}],
   "can_undo": false
 }
 ```
 
 It is made for who asks; what this user may not know is missing ([rules](../Architecture/PLAY_TABLE.md#what-players-are-not-told)). `scene` is null on an empty
-table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `card` is what the Game Master has at hand for the token ([Library](#library)), and null for everybody else. `x` and `y` of a token are its middle. Every change answers
+table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `card` is what the Game Master has at hand for the token ([Library](#library)), and null for everybody else. `state` (null when nothing is said) and `statuses` are plain [words that everybody reads](../Architecture/PLAY_TABLE.md#statuses). `x` and `y` of a token are its middle. Every change answers
 with the stage after it; ignore one with a lower `revision` than the one you have.
 
 | Request | Body |
@@ -128,6 +129,7 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 | `POST /tokens` | `name` or `npc_id` (a prepared NPC, whose name, picture, colour, size and card are copied); optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
 | `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden`, `card` (the whole card) |
 | `PUT /tokens/{id}/place` | `x`, `y`, optional `path` (at most 200 points `[x, y]`, without the end) |
+| `PUT /tokens/{id}/statuses` | `state` (null for none) and `statuses` (at most 12), both required; each word at most 40 characters. Only the Game Master and the player whose token it is |
 | `POST /shapes` | `kind` (`circle`, `cone`, `line`), `x`, `y`, `to_x`, `to_y` |
 | `POST /fog` | `cover` (false wipes away), `points` (at most 400; null for the whole map), `radius` |
 | `POST /signals` | `kind` (`point`, `drag`), `x`, `y`, and `token_id` for a drag |

@@ -153,6 +153,8 @@ class ContestSummary(Strict):
     fighters: list[FighterRead]
     prize: str
     champion: int | None
+    # The Play Table that it belongs to.
+    table_id: int | None
     created_by: str
     created_at: datetime
     updated_at: datetime

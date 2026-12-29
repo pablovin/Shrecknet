@@ -5,6 +5,7 @@ Nothing here knows brackets, bouts or tracks (Documentation/Architecture/CONTEST
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
@@ -46,6 +47,16 @@ class refusals:
 def only_game_masters(principal: ShrecknetPrincipal) -> None:
     if not is_game_master(principal):
         raise HTTPException(403, "Only a Game Master or an administrator can do this")
+
+
+def leading(principal: ShrecknetPrincipal, led: Mapping[str, int], table_id: int | None) -> ShrecknetPrincipal:
+    """Who leads the Play Table that a contest or hunt belongs to (`play_table.led_by`) is its Game Master.
+
+    Only for the services of contests and hunts: a sheet still changes with the caller's own token.
+    """
+    if table_id is None or led.get("table_id") != table_id or is_game_master(principal):
+        return principal
+    return replace(principal, role="gm")
 
 
 def found(items: list[dict[str, Any]], item_id: str, missing: str) -> dict[str, Any]:

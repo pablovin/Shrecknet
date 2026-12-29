@@ -30,6 +30,8 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `PUT /play/tokens/{token_id}/statuses` | Say how it fares | `200` stage |
 | `POST /play/shapes`, `DELETE /play/shapes/{shape_id}` | Draw or remove a shape | `201`, `200` stage |
 | `POST /play/fog` | Paint fog or wipe it away | `200` stage |
+| `PUT /play/activity` | Bring a tournament or a hunt to the table | `200` room |
+| `DELETE /play/activity` | Take it off the table | `200` room |
 | `PUT /play/turns` | Make the turn order, or change it | `200` stage |
 | `POST /play/turns/next` | End a turn | `200` stage |
 | `DELETE /play/turns` | End taking turns | `200` stage |
@@ -53,6 +55,7 @@ Without it, or with the id of the scene on the table, they are about the table. 
   "gm_user_id": "41",
   "is_game_master": false,
   "can_choose_game_master": true,
+  "activity": {"kind": "contest", "id": "8c02...", "world_id": "w-3", "name": "Spring tournament", "status": "running"},
   "seats": [{"user_id": "41", "role": "gm", "online": true, "colour": "#a33a3a", "object_id": null}]
 }
 ```
@@ -60,6 +63,7 @@ Without it, or with the id of the scene on the table, they are about the table. 
 `gm_user_id` is null until somebody is chosen. `is_game_master` and `can_choose_game_master` are about who asks. `seats` holds the members and
 then the guests who are here now; `role` is `gm`, `player` or `guest` and is the role on the table, not who runs the game tonight. `colour` is the
 colour of the user's dice, or null. `object_id` is the character whom the user plays here, an object of the world's Knowledge Graph, or null; reading it may still be refused.
+`activity` is the tournament (`contest`) or `hunt` on the table, or null; its `status` is the one of that moment, and later changes of it send no event.
 
 `GET /play` returns the room with `messages`, `has_older`, `stage`, `library` and `requests`; a page of older messages has only `messages` and `has_older`. Messages come oldest first.
 
@@ -78,6 +82,7 @@ colour of the user's dice, or null. `object_id` is the character whom the user p
 | `chat` | What was said | null |
 | `roll` | What was written after `/r` | What fell. A flat number has `sides` 0 and is the only entry of `rolls`. |
 | `gm` | Empty; `user_id` is the new Game Master | null |
+| `activity` | The name of the tournament or hunt that `user_id` brought to the table | null |
 
 A roll from a character sheet has the name of what was rolled in `text` (or of the rule), and
 
@@ -121,6 +126,15 @@ may not know of, `422` when the user is no member of the table.
 ```
 
 `sheets` are the characters of the members and the `object_id` of the tokens on the scene that lies on the table. Shrecknet lends only those whose owner is one of `members`. Both lists are empty for everybody but the Game Master now, administrators included.
+
+## Tournaments and hunts
+
+What they are at a table and who runs them: [Tournaments and hunts](../Architecture/PLAY_TABLE.md#tournaments-and-hunts).
+
+`PUT /play/activity` with `{"kind": "contest" | "hunt", "id"}` replaces the one that is there and adds a line to the log; the same one again changes nothing. `DELETE /play/activity` takes it away and is harmless when there is none.
+`403` for everybody but the Game Master now, and for a Game Master who brings one that isn't the table's, who didn't make it and has no Game Master's role on the site; `404` for an unknown one, `409` for one that was abandoned, `422` for one of another world.
+
+It is played through the endpoints of [contests](SHRECKWORLD_GAME_ENGINE_API.md#contests) and [hunts](SHRECKWORLD_GAME_ENGINE_API.md#hunts) with `?table_id=`.
 
 ## Choosing the Game Master
 

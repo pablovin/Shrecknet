@@ -202,6 +202,9 @@ Bouts and tournaments, under `/api/v1/game-engine/worlds/{world_id}/contests`. T
 [Contests](../Architecture/CONTESTS.md). Every member of the world can read. "Side" is `0` or `1`; whoever may change that object's values
 (its owner, a Game Master or an administrator) acts for it, else `403`. Only Game Masters and administrators act for an NPC.
 
+Every endpoint takes an optional `?table_id=`, a [Play Table](../Architecture/PLAY_TABLE.md#tournaments-and-hunts). For who leads that table now, a contest with this `table_id` answers as for a Game Master, and the sheets that the table lends can be used.
+`POST` with it makes a contest that belongs to the table. When the caller doesn't lead the table, or it plays in another world, the request goes on with the caller's usual rights; `403` or `404` when they may not see the table.
+
 A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least one of them has an `object_id`.
 
 | Method and path | Body | Result |
@@ -227,7 +230,7 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 isn't open and a rule that is missing or fails.
 
 A `ContestSummary` has `id`, `name`, `kind`, `status` (`draft`, `running`, `finished`, `abandoned`), `revision`, `fighters` (`object_id`,
-`name`, `npc`, `healed`, `picture`), `prize`, `champion` (a fighter's number or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
+`name`, `npc`, `healed`, `picture`), `prize`, `champion` (a fighter's number or `null`), `table_id` (the Play Table that it belongs to, or `null`), `created_by`, `created_at` and `updated_at`. `ContestRead` adds
 `document`, `settings`, `bouts`, `background`, `awards` (`id`, `fighter`, `parts`, `amount`, `won`, `lost`, `status`, `execution_id`), `game_master` and `dice_colours` (the colours of those who threw dice here, by user id). `won` and `lost` are `null` when the kind has no `tally`. A part of an award
 is `{kind: "taking_part" | "bout" | "champion", amount, bout}`.
 
@@ -243,7 +246,7 @@ while the other side hasn't chosen, except for the user who locked it. `roll_dic
 
 A group follows a quarry, under `/api/v1/game-engine/worlds/{world_id}/hunts`. The design and the document are in
 [Hunts](../Architecture/HUNTS.md). Every member of the world can read. Whoever may change a hunter's object values rolls for it and takes its
-losses; everything else is for Game Masters and administrators (`403`).
+losses; everything else is for Game Masters and administrators (`403`). `?table_id=` means the same as for [contests](#contests).
 
 | Request | Body | Answer |
 | --- | --- | --- |
@@ -264,7 +267,7 @@ losses; everything else is for Game Masters and administrators (`403`).
 `409` also answers an old `expected_revision` and an action in a hunt that isn't running; `422` a rule that is missing or fails.
 
 A `HuntSummary` has `id`, `name`, `status` (`running`, `finished`, `abandoned`), `revision`, `quarry` (its key), `quarry_name`, `phase` (`begin`, `ride`,
-`pursuit`, `abay`, `over`), `hour`, `created_by`, `created_at` and `updated_at`. `HuntRead` adds `document`, `settings`, `hunters`, `log`, `losses` (`id`,
+`pursuit`, `abay`, `over`), `hour`, `table_id`, `created_by`, `created_at` and `updated_at`. `HuntRead` adds `document`, `settings`, `hunters`, `log`, `losses` (`id`,
 `hunter`, `hour`, `amount`, `status`, `execution_id`), `awards` (the same without `hour`), `bay`, `background`, `parties_open`, `can_undo`, `game_master` and `dice_colours`, as in a contest.
 
 `bay` is the quarry: `lost`, `stance` (`flees`, `fights`), `fallen`, `hurt_by` (hunters' numbers), `rounds` since it was reached and `attackers`, how many may attack next.

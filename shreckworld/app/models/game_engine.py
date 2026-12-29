@@ -340,6 +340,8 @@ class GameContest(Base):
     prize: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     # An uploaded picture behind the contest's page: its path on Shrecknet.
     background: Mapped[str | None] = mapped_column(String(500))
+    # The Play Table that it belongs to: who leads that table is its Game Master, services/play_activities.py.
+    table_id: Mapped[int | None] = mapped_column(Integer)
     # Worked out when the contest is finished: {"id", "fighter", "parts", "amount", "status", ...}.
     awards: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False, index=True)
@@ -371,6 +373,8 @@ class GameHunt(Base):
     # What the last actions changed: the state before each, with only the lengths of its log and losses.
     undo: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     background: Mapped[str | None] = mapped_column(String(500))
+    # The Play Table that it belongs to: who leads that table is its Game Master, services/play_activities.py.
+    table_id: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(24), default="running", nullable=False, index=True)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)

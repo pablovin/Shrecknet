@@ -5,13 +5,14 @@ Contract: Documentation/Architecture/CONTESTS.md.
 """
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
-from app.api.routers.game_play import member_world, write_kg_values
+from app.api.routers.game_play import led_table, member_world, write_kg_values
 from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
@@ -20,6 +21,8 @@ from app.schemas.game_contests import (
     UndoRound, Versioned,
 )
 from app.services import game_contests as service
+from app.services import play_activities
+from app.services.contest_common import leading
 
 router = APIRouter(prefix="/api/v1/game-engine/worlds/{world_id}/contests", tags=["ShreckWorld contests"])
 
@@ -28,17 +31,22 @@ class _Call:
     """What every route needs."""
 
     def __init__(self, world: WorldScope = Depends(member_world), token: str = Depends(oauth2_scheme),
-                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-        self.world, self.token, self.principal, self.session = world, token, principal, session
+                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db),
+                 led: dict[str, int] = Depends(led_table)):
+        self.world, self.token, self.principal, self.session, self.led = world, token, principal, session, led
+        self.read_object, self.write_object = partial(read_kg_object, **led), partial(write_kg_values, **led)
 
     def get(self, contest_id: str):
-        return service.get(self.session, self.world, contest_id)
+        row = service.get(self.session, self.world, contest_id)
+        self.principal = leading(self.principal, self.led, row.table_id)
+        return row
 
     def read(self, row) -> dict[str, Any]:
         return service.read(self.session, row, self.principal)
 
     def bout(self, contest_id: str, key: str):
-        return service.BoutCall(self.session, self.world, contest_id, key, self.principal, self.token, read_kg_object)
+        self.get(contest_id)  # who leads its table is its Game Master
+        return service.BoutCall(self.session, self.world, contest_id, key, self.principal, self.token, self.read_object)
 
 
 @router.get("", response_model=ContestList)
@@ -48,7 +56,9 @@ def overview(call: _Call = Depends()):
 
 @router.post("", response_model=ContestRead, status_code=status.HTTP_201_CREATED)
 def create(payload: ContestCreate, call: _Call = Depends()):
-    return call.read(service.create(call.session, call.world, payload, call.principal, call.token, read_kg_object))
+    table_id = play_activities.made_at(call.session, call.world, call.led)
+    call.principal = leading(call.principal, call.led, table_id)
+    return call.read(service.create(call.session, call.world, payload, call.principal, call.token, call.read_object, table_id))
 
 
 @router.get("/{contest_id}", response_model=ContestRead)
@@ -59,14 +69,14 @@ def read(contest_id: str, call: _Call = Depends()):
 @router.put("/{contest_id}", response_model=ContestRead)
 def update(contest_id: str, payload: ContestUpdate, call: _Call = Depends()):
     """Set a draft up anew."""
-    return call.read(service.update(call.session, call.world, call.get(contest_id), payload, call.principal, call.token, read_kg_object))
+    return call.read(service.update(call.session, call.world, call.get(contest_id), payload, call.principal, call.token, call.read_object))
 
 
 @router.post("/{contest_id}/start", response_model=ContestRead)
 def start(contest_id: str, payload: ContestStart, call: _Call = Depends()):
     """Draw the first stage."""
     return call.read(service.start(call.session, call.world, call.get(contest_id), payload.expected_revision, payload.order,
-                                   call.principal, call.token, read_kg_object))
+                                   call.principal, call.token, call.read_object))
 
 
 @router.put("/{contest_id}/background", response_model=ContestRead)
@@ -90,7 +100,7 @@ def finish(contest_id: str, payload: Versioned, call: _Call = Depends()):
 @router.post("/{contest_id}/awards/{award_id}", response_model=ContestRead)
 def settle_award(contest_id: str, award_id: str, payload: LossDecision, call: _Call = Depends()):
     """Take what a fighter earned onto the sheet, or waive it."""
-    return call.read(service.settle_award(call.bout(contest_id, ""), award_id, payload.take, write_kg_values))
+    return call.read(service.settle_award(call.bout(contest_id, ""), award_id, payload.take, call.write_object))
 
 
 @router.delete("/{contest_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -131,4 +141,4 @@ def undo(contest_id: str, key: str, payload: UndoRound, call: _Call = Depends())
 @router.post("/{contest_id}/bouts/{key}/losses/{loss_id}", response_model=ContestRead)
 def settle_loss(contest_id: str, key: str, loss_id: str, payload: LossDecision, call: _Call = Depends()):
     """Take a loss onto the sheet, or waive it."""
-    return call.read(service.settle_loss(call.bout(contest_id, key), loss_id, payload.take, write_kg_values))
+    return call.read(service.settle_loss(call.bout(contest_id, key), loss_id, payload.take, call.write_object))

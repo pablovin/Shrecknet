@@ -19,8 +19,8 @@ from app.api.deps import ShrecknetPrincipal
 from app.models.game_engine import GameExecution
 from app.models.play_table import PlayCharacter, PlayMessage, PlayTable, PlayToken
 from app.models.shrecktables import Table
-from app.schemas.play_table import MessageRead, MessageWrite, RoomRead
-from app.services import dice_colours
+from app.schemas.play_table import ActivityWrite, MessageRead, MessageWrite, RoomRead
+from app.services import dice_colours, play_activities
 from app.services.game_rules import ObjectReader, roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
@@ -64,7 +64,7 @@ def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
     characters = dict(session.execute(select(PlayCharacter.user_id, PlayCharacter.object_id).where(PlayCharacter.table_id == table.id)).all())
     return {
         "table_id": table.id, "gm_user_id": gm_user_id, "is_game_master": principal.user_id == gm_user_id,
-        "can_choose_game_master": may_prepare(table, gm_user_id, principal),
+        "can_choose_game_master": may_prepare(table, gm_user_id, principal), "activity": play_activities.on_table(session, table.id),
         "seats": [{"user_id": user_id, "role": members.get(user_id, "guest"), "online": user_id in online,
                    "colour": colours.get(user_id), "object_id": characters.get(user_id)} for user_id in [*members, *guests]],
     }
@@ -113,6 +113,25 @@ def choose_character(session: Session, table: Table, user_id: str, object_id: st
         session.merge(PlayCharacter(table_id=table.id, user_id=user_id, object_id=object_id))
     session.commit()
     live_tables.tell(table.id, "room")
+
+
+def bring_activity(session: Session, table: Table, payload: ActivityWrite | None, principal: ShrecknetPrincipal) -> None:
+    """Bring a tournament or a hunt to the table, or take away what is there. Everybody's page opens it."""
+    state = session.get(PlayTable, table.id)
+    if state is None or state.gm_user_id != principal.user_id:
+        raise HTTPException(403, "Only the Game Master can do this")
+    chosen, message = payload.model_dump() if payload else None, None
+    if chosen == state.activity:
+        return
+    if payload:
+        name = play_activities.take_in(session, table, payload.kind, payload.id, principal)
+        message = PlayMessage(table_id=table.id, user_id=principal.user_id, kind="activity", text=name)
+        session.add(message)
+    state.activity = chosen
+    session.commit()
+    live_tables.tell(table.id, "room")
+    if message:
+        _tell_message(message)
 
 
 def _visible(user_id: str):

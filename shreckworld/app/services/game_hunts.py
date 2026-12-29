@@ -77,7 +77,7 @@ def overview(session: Session, world: WorldScope) -> dict[str, Any]:
 
 def summary(row: GameHunt) -> dict[str, Any]:
     name = next((quarry["label"] for quarry in row.document["quarries"] if quarry["key"] == row.quarry), row.quarry)
-    return {field: getattr(row, field) for field in ("id", "name", "status", "revision", "quarry", "created_by", "created_at", "updated_at")} | {
+    return {field: getattr(row, field) for field in ("id", "name", "status", "revision", "quarry", "table_id", "created_by", "created_at", "updated_at")} | {
         "quarry_name": name, "phase": row.state["phase"], "hour": row.state["hour"]}
 
 
@@ -88,7 +88,7 @@ def get(session: Session, world: WorldScope, hunt_id: str) -> GameHunt:
     return row
 
 
-def create(call: common.Call, payload: HuntCreate) -> GameHunt:
+def create(call: common.Call, payload: HuntCreate, table_id: int | None = None) -> GameHunt:
     """Set a hunt up. It has begun then; the parties can change until somebody rolls."""
     common.only_game_masters(call.principal)
     session, ontology_id = call.session, call.world.active_ontology_id
@@ -114,7 +114,7 @@ def create(call: common.Call, payload: HuntCreate) -> GameHunt:
                             "skill": _number(blueprint, obj, document.begin.roll.skill)})
         state = new_state(hunters)
         Hunt(document, settings, state, payload.quarry).open("begin")
-    row = GameHunt(world_id=call.world.id, ontology_id=ontology_id, entity_id=owner, name=payload.name.strip() or document.title,
+    row = GameHunt(table_id=table_id, world_id=call.world.id, ontology_id=ontology_id, entity_id=owner, name=payload.name.strip() or document.title,
                    document=content, settings=settings, quarry=payload.quarry, state=state, created_by=call.principal.user_id, created_at=now())
     session.add(row)
     session.commit()

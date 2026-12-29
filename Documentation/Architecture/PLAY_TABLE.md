@@ -1,10 +1,10 @@
 # Play Table
 
 Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
-tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, character sheets that roll at the table, statuses, opposed rolls and the turn order. Tournaments and hunts inside the table are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, character sheets that roll at the table, statuses, opposed rolls, the turn order, and tournaments and hunts. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
-themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
+themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours), [Contests](CONTESTS.md) and [Hunts](HUNTS.md).
 
 ## What it does
 
@@ -14,7 +14,7 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | Part | Owner | What it is |
 | --- | --- | --- |
 | **Members** | `shrecktables_members`, through the ShreckTables API | Who may come to the table, and their role on it. |
-| **Table state** | `play_tables` in ShreckWorld | The Game Master now, the scene on the table and the revision of the stage. The row is made when a Game Master is chosen for the first time. |
+| **Table state** | `play_tables` in ShreckWorld | The Game Master now, the scene on the table, the tournament or hunt that is on it (`activity`) and the revision of the stage. The row is made when a Game Master is chosen for the first time. |
 | **Characters** | `play_characters` | Whom each member plays here: the id of an object in the world's Knowledge Graph, see [Sheets at the table](#sheets-at-the-table). |
 | **Stage** | `play_scenes`, `play_tokens`, `play_shapes`, `play_undos` | What lies on the table, see [The stage](#the-stage). |
 | **NPCs** | `play_npcs` | What a Game Master prepared to put on maps. |
@@ -25,7 +25,7 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 
 Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the stream), `services/play_live.py` (who is here, passing events on),
 `services/play_dice.py` (dice by hand), `services/play_stage.py` (the stage), `services/play_fog.py` (its raster), `services/play_pictures.py`
-(storing pictures), `services/play_library.py` (what is prepared), `services/play_rights.py` (who prepares and sees it), `services/play_requests.py` (opposed rolls), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`, `schemas/play_library.py`, `schemas/play_document.py`. The page is
+(storing pictures), `services/play_library.py` (what is prepared), `services/play_rights.py` (who prepares and sees it), `services/play_requests.py` (opposed rolls), `services/play_activities.py` (tournaments and hunts), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`, `schemas/play_library.py`, `schemas/play_document.py`. The page is
 `shreckos/src/features/play-table` in ShreckRPG.
 
 ## Who may do what
@@ -45,6 +45,8 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Ask for an opposed roll | Who may roll for that character, see [Opposed rolls](#opposed-rolls) |
 | Read, change and roll the sheets that are on the table | The Game Master now, see [Sheets at the table](#sheets-at-the-table); everybody else as in the rest of the world |
 | Accept or refuse one | The Game Master now, or the member whom the asker named |
+| Bring a tournament or a hunt to the table, take it away | The Game Master now, see [Tournaments and hunts](#tournaments-and-hunts) |
+| Run one that belongs to the table | The Game Master now; everybody else as in the rest of the world |
 | See a secret line | Who wrote it and who was Game Master **at that moment** |
 
 The Game Master changes from session to session. That is why a secret belongs to a person and not to the role: whoever runs the next session
@@ -197,7 +199,7 @@ Everybody at the table gets the id with the seat. **It gives no right to the she
 **The Game Master of the table** needs no role on the site. The table lends them the sheets that are on it: the members' characters and those of the tokens on the scene that lies there. They can read them although they are
 `gm_only`, change values and pictures, and roll for them; their rolls wait for nobody's approval. Requests say so with `table_id`, and Shrecknet asks ShreckWorld whether it is true (`play_table.lent_sheets`).
 The exact rights stand in [Sheets on a Play Table](../API/KNOWLEDGE_GRAPH_API.md#sheets-on-a-play-table). The right goes to the next Game Master with the role at the table. A sheet is only lent when a member of the table owns it.
-Not covered, on purpose: guided steps (creation, winter), the market, contests, hunts, and deciding about rolls that wait for approval still ask for the role on the site.
+Tournaments and hunts have [a rule of their own](#tournaments-and-hunts). Not covered, on purpose: guided steps (creation, winter), the market, and deciding about rolls that wait for approval still ask for the role on the site.
 
 **Rolling.** A live roll with `table_id` is an ordinary one that is also told at the table: `play_table.log_run` adds a line of kind `roll` with `run` (the character, the rule, the outcome and the number it was
 rolled against). Its author must be able to open the table, and the table must play in the world's ontology.
@@ -235,10 +237,25 @@ The record of the roll belongs to the asker, who could read it. For everybody wi
 
 **In memory only.** A request holds the asker's access token, so it is never stored. It is gone after 15 minutes, after a restart of ShreckWorld, and when that token is no longer valid at the answer (`409`: ask again). ShreckOS asks with a fresh token. Everybody can have 10 requests waiting.
 
+## Tournaments and hunts
+
+A [contest](CONTESTS.md) or a [hunt](HUNTS.md) is played at the table as it is everywhere else: same data, same rules, same pages. The table adds two things: everybody has the same one before them, and whoever leads the table runs it.
+
+- **On the table** is at most one (`play_tables.activity`, its `kind` and `id`). The Game Master brings it and takes it away; ShreckOS opens it for everybody over the stage, and each can put it aside. The log says who brought what. One that
+  is abandoned is on no table. The stage, its undo and the turn order know nothing of it.
+- **It belongs to a table** (`table_id` of the contest or hunt): the one where it was made, or the last one it was brought to. It stays that table's when it is taken off again.
+- **Who leads that table is its Game Master**, without a role on the site, in every request with `?table_id=` (`contest_common.leading`). The right goes to the next Game Master with the role at the table. Naming another table, or one that
+  the caller doesn't lead, gives nothing and is no error.
+- **Nobody gains one by bringing it.** Only Game Masters of the site, administrators, and who made it can bring one that belongs to no table or to another one (`403`). It must be of the world in which the table plays (`422`).
+- **Sheets** are read and written with the caller's own token and what the table [lends](#sheets-at-the-table). For a fighter whose sheet isn't on the table, the Game Master without a role on the site can't choose, roll or take a loss; its player can.
+- Everybody in the world can still read every contest and hunt, so no hidden sheet can take part.
+- **Its rolls stand in its own log**, not in the table's: the dice fall for everybody who has it open.
+- A picture behind its page is stored by Shrecknet, which asks for the role on the site.
+
 ## Operation
 
-- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
-  what it doesn't know stays unused (`play_messages.run`, `play_characters`, `play_scenes.turns`, the statuses of tokens; it shows rolls from sheets without the character). It refuses blueprint bundles of version 8, and one from before turn orders a table document with `order`. The media root of ShreckWorld belongs in the backup, because the maps are there.
+- The tables are created at the start (`create_schema`), which also adds the newer columns to older `game_engine_contests`, `game_engine_hunts`, `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
+  what it doesn't know stays unused (`play_messages.run`, `play_characters`, `play_scenes.turns`, `play_tables.activity`, the `table_id` of contests and hunts, the statuses of tokens; it shows rolls from sheets without the character). It can't read a log that has a line of kind `activity`. It refuses blueprint bundles of version 8, and one from before turn orders a table document with `order`. The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here, the opposed rolls that wait (with the access tokens of who asked) and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The

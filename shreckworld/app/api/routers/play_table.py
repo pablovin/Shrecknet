@@ -17,9 +17,9 @@ from app.integrations.worlds import resolve_world
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, NpcGroup, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenStatuses, TokenUpdate, TurnEnd, TurnsWrite)
-from app.schemas.play_table import (CharacterWrite, GameMasterWrite, LentSheets, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
+from app.schemas.play_table import (ActivityWrite, CharacterWrite, GameMasterWrite, LentSheets, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
                                     RollRequestCreate, RollRequestsRead, RoomRead)
-from app.services import play_library, play_pictures, play_requests, play_stage
+from app.services import play_activities, play_library, play_pictures, play_requests, play_stage
 from app.services import play_table as service
 
 router = APIRouter(prefix="/api/v1/shrecktables/tables/{table_id}/play", tags=["Play Table"])
@@ -53,6 +53,21 @@ def choose_character(table_id: int, user_id: str, payload: CharacterWrite, token
                      principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     table = member_table(session, table_id, principal)
     service.choose_character(session, table, user_id, payload.object_id, principal, token, read_kg_object)
+    return service.room(session, table, principal)
+
+
+@router.put("/activity", response_model=RoomRead)
+def bring_activity(table_id: int, payload: ActivityWrite, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    """Bring a tournament or a hunt of the world to the table."""
+    table = member_table(session, table_id, principal)
+    service.bring_activity(session, table, payload, principal)
+    return service.room(session, table, principal)
+
+
+@router.delete("/activity", response_model=RoomRead)
+def take_activity_away(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    service.bring_activity(session, table, None, principal)
     return service.room(session, table, principal)
 
 

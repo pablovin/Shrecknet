@@ -24,7 +24,7 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -160,8 +160,11 @@ def _replayed(session: Session, world: WorldScope, definition_id: str, principal
 def live_run(session: Session, world: WorldScope, definition_id: str, payload: LiveRunCreate,
              principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
              roll: Callable[[int], int] = rules.roll_die,
-             write_object: ObjectWriter = write_values) -> tuple[GameExecution, bool]:
-    """Roll a rule in play and write its effects. Returns the record and whether it is new."""
+             write_object: ObjectWriter = write_values, unknown: Set[str] = frozenset()) -> tuple[GameExecution, bool]:
+    """Roll a rule in play and write its effects. Returns the record and whether it is new.
+
+    `unknown`: objects that players may not know of, see `rules.run_and_log`. It is read after the objects.
+    """
     existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
     if existing is not None:
         return existing, False
@@ -185,7 +188,7 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
             rule_id=data["id"], rule_name=data["name"], rule_revision=data["revision"], rule_digest=data["digest"],
             actor_id=principal.user_id, mode="live", world_id=world.id, version_id=version.id,
             definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key, gm_only=payload.gm_only,
-            table_id=str(payload.table_id) if payload.table_id else None)
+            table_id=str(payload.table_id) if payload.table_id else None, unknown=unknown)
     except IntegrityError:  # the same key arrived twice at once: the first one rolled
         session.rollback()
         existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)

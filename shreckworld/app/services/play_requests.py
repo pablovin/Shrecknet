@@ -17,11 +17,13 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal
 from app.integrations.knowledge_graph import ObjectWriter
 from app.integrations.worlds import WorldScope
+from app.models.play_table import PlayScene, PlayTable, PlayToken
 from app.models.shrecktables import Table
 from app.schemas.game_rules import LiveRunCreate
 from app.schemas.play_document import PlayTableDocument
@@ -30,6 +32,7 @@ from app.services import game_play, play_table
 from app.services import game_rule_engine as engine
 from app.services import game_rules as rules
 from app.services.game_rules import ObjectReader, roll_die
+from app.services.play_fog import fog_of, open_to_players
 from app.services.play_live import live_tables
 
 MOST_WAITING = 10
@@ -132,6 +135,22 @@ def ask(session: Session, table: Table, world: WorldScope, payload: RollRequestC
     live_tables.tell(table.id, "requests")
 
 
+def _unseen(session: Session, table_id: int) -> tuple[set[str], dict[str, str]]:
+    """Of the sheets of the Game Master's tokens on the table: those that no player sees, and what players call the others."""
+    state = session.get(PlayTable, table_id)
+    scene = session.get(PlayScene, state.scene_id) if state and state.scene_id else None
+    if scene is None or not scene.is_map:
+        return set(), {}
+    fog, unseen, shown_as = fog_of(scene), set(), {}
+    for token in session.scalars(select(PlayToken).where(PlayToken.scene_id == scene.id, PlayToken.user_id.is_(None)).order_by(PlayToken.id)):
+        if object_id := (token.card or {}).get("object_id"):
+            if open_to_players(token, fog):
+                shown_as.setdefault(object_id, token.name)
+            else:
+                unseen.add(object_id)
+    return unseen - shown_as.keys(), shown_as
+
+
 def _find(table: Table, request_id: str) -> _Request:
     """Call it with the lock."""
     found = next((one for one in _waiting(table.id) if one.id == request_id), None)
@@ -165,14 +184,24 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
         def side(object_id: str) -> str:
             return request.token if object_id in request.objects else token
 
+        unknown, shown_as = _unseen(session, table_id)
+
+        def read_side(ontology_id: int, object_id: str, _: str):
+            found = read_object(ontology_id, object_id, side(object_id))
+            # Of what the other side brings, the asker may only learn what everybody may.
+            if found.gm_only and object_id not in request.objects:
+                unknown.add(object_id)
+            return found
+
         theirs = {str(value) for key, value in payload.inputs.items() if allowed[key] in engine.OBJECT_KINDS}
         execution, _ = game_play.live_run(
             session, request.world, request.definition_id,
             LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=request.gm_only, table_id=table_id),
-            request.principal, request.token, lambda ontology_id, object_id, _: read_object(ontology_id, object_id, side(object_id)), roll,
-            lambda ontology_id, object_id, _, revision, values: write_object(ontology_id, object_id, side(object_id), revision, values))
+            request.principal, request.token, read_side, roll,
+            lambda ontology_id, object_id, _, revision, values: write_object(ontology_id, object_id, side(object_id), revision, values), unknown=unknown)
         done = True
-        against = next((given.get("alias") for given in execution.inputs.values() if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)
+        against = next((shown_as.get(given["object_id"]) or ("" if given["object_id"] in unknown else given["alias"]) for given in execution.inputs.values()
+                        if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)
         play_table.log_run(session, table, execution, against=against)
     finally:
         with _lock:

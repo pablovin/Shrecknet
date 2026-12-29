@@ -197,13 +197,16 @@ The document decides only how the page asks: an ordinary [live run](GAME_ENGINE_
 
 1. *Ask.* The asker sends their own inputs. They are checked as for a live run: the version in play, the right to roll for that character, every input. The request then stands at the table.
 2. *Who answers:* the Game Master at the moment of the answer, or the member whom the asker named. Only the two sides are told that a request waits.
-3. *Accept.* The inputs of `other`, and no others, come from who answers. The rule runs **once** with both parts. It is the asker's roll: the record has their id and the table shows their dice colour. The id of the request is the key of the run, so it can't fall twice. The line of the log names the other side in `run.against`.
+3. *Accept.* The inputs of `other`, and no others, come from who answers. The rule runs **once** with both parts. It is the asker's roll: the record has their id and the table shows their dice colour. The id of the request is the key of the run, so it can't fall twice. The line of the log names the other side in `run.against`, see below.
    When the run is refused, for example because a value is missing, the request keeps waiting.
 4. *Refuse.* The asker sees that it was refused and puts it away. The asker can also take a waiting request back.
 
 **Rights.** Each side's sheets are read and written with that side's own access token. The Game Master can put a [`gm_only`](../API/KNOWLEDGE_GRAPH_API.md#access) enemy against a player who may not read it, and nobody gains a right by asking or by answering.
 A roll with a hidden sheet on either side is secret as always. A request that is secret already when it is asked can only go to the Game Master.
 A rule may change the sheets of both sides, when each side may change the one that it brought. Otherwise the answer is refused with `403`, and the request keeps waiting.
+
+**What players learn of the other side.** The dice and the outcome. An enemy with a token on the table is called by the name of that token, not of its sheet. When no player sees the token, or it has none and its sheet is `gm_only`, the line leaves the name empty.
+The record of the roll belongs to the asker, who could read it. For everybody without the role `gm` or `admin`, a record against a hidden sheet or an unseen token therefore holds the asker's side only: no name, value, variable or trace of the other one (`game_rules.record_for`).
 
 **In memory only.** A request holds the asker's access token, so it is never stored. It is gone after 15 minutes, after a restart of ShreckWorld, and when that token is no longer valid at the answer (`409`: ask again). ShreckOS asks with a fresh token. Everybody can have 10 requests waiting.
 

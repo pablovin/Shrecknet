@@ -80,7 +80,7 @@ A roll from a character sheet has the name of what was rolled in `text` (or of t
 "run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "against": null}
 ```
 
-`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the name of the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null.
+`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null: the name of its token or its sheet, and empty when players may [not know who it is](../Architecture/PLAY_TABLE.md#opposed-rolls).
 Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
 
 ## Opposed rolls

@@ -20,6 +20,7 @@ from app.schemas.game_rules import ExecutionDecision, ExecutionPage, ExecutionRe
     PlayableRulesRead, TableDice
 from app.services import dice_colours, play_table
 from app.services import game_play as service
+from app.services import game_rules as rules
 
 def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
                     values: dict[str, dict]) -> knowledge_graph.KnowledgeGraphObject:
@@ -61,7 +62,7 @@ def live_run(definition_id: str, payload: LiveRunCreate, response: Response, wor
         response.status_code = status.HTTP_200_OK
     if table is not None and execution.table_id == str(table.id):
         play_table.log_run(session, table, execution)
-    return execution
+    return rules.record_for(execution, principal)
 
 
 @router.get("/executions", response_model=ExecutionPage)
@@ -92,4 +93,4 @@ def object_rolls(object_id: str, world: WorldScope = Depends(member_world), toke
                  limit: int = Query(default=25, ge=1, le=100), cursor: str | None = Query(default=None, max_length=200),
                  principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     rows, next_cursor = service.object_rolls(session, world, object_id, principal, token, read_kg_object, limit, cursor)
-    return {"items": rows, "next_cursor": next_cursor}
+    return {"items": [rules.record_for(row, principal) for row in rows], "next_cursor": next_cursor}

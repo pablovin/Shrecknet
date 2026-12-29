@@ -153,7 +153,7 @@ def _live(table):
     from app.api.routers.shrecktables import _table
     from app.db.session import session_factory
     from app.schemas.play_table import MessageRead
-    from app.services import play_stage
+    from app.services import play_library, play_stage
     from app.services import play_table as service
 
     def room(user_id):
@@ -163,7 +163,13 @@ def _live(table):
 
     def stage(user_id):
         with session_factory()() as session:
-            return play_stage.read(session, table.id, user_id).model_dump_json()
+            who = ShrecknetPrincipal(user_id=user_id, role="player")
+            return play_stage.read(session, _table(session, table.id, who), who).model_dump_json()
+
+    def library(user_id):
+        with session_factory()() as session:
+            who = ShrecknetPrincipal(user_id=user_id, role="player")
+            return play_library.read(session, _table(session, table.id, who), who).model_dump_json()
 
     def missed(user_id, after):
         with session_factory()() as session:
@@ -176,7 +182,8 @@ def _live(table):
             return service.send(session, _table(session, table.id, who), MessageWrite(text=text, **more), who)[0].id
 
     def stream(user_id, after=None, allowed=lambda: None):
-        return service.stream(table.id, user_id, after, {"room": lambda: room(user_id), "stage": lambda: stage(user_id)},
+        return service.stream(table.id, user_id, after, {"room": lambda: room(user_id), "stage": lambda: stage(user_id),
+                                                          "library": lambda: library(user_id)},
                               lambda since: missed(user_id, since), allowed)
     return stream, send
 
@@ -232,7 +239,7 @@ def test_the_stream_ends_when_its_user_is_signed_out(table, monkeypatch):
 
     async def read():
         return [_event(frame)[0] async for frame in stream("2", allowed=signed_out)]
-    assert asyncio.run(asyncio.wait_for(read(), 5)) == ["room", "stage"]
+    assert asyncio.run(asyncio.wait_for(read(), 5)) == ["room", "stage", "library"]
 
 
 def test_a_short_break_does_not_empty_the_seat(table, monkeypatch):

@@ -23,9 +23,9 @@ from app.services import dice_colours
 from app.services.game_rules import roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
+from app.services.play_rights import may_prepare
 
 LATEST = 100
-SITE_MANAGERS = {"admin", "world_builder"}
 HEARTBEAT_SECONDS = 15
 CHECK_SECONDS = 60
 
@@ -33,11 +33,6 @@ CHECK_SECONDS = 60
 def game_master_of(session: Session, table_id: int) -> str | None:
     row = session.get(PlayTable, table_id)
     return row.gm_user_id if row else None
-
-
-def _may_choose(table: Table, gm_user_id: str | None, principal: ShrecknetPrincipal) -> bool:
-    return principal.role in SITE_MANAGERS or principal.user_id == gm_user_id \
-        or any(member.user_id == principal.user_id and member.role == "gm" for member in table.memberships)
 
 
 def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
@@ -48,7 +43,7 @@ def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
     colours = dice_colours.of(session, [*members, *guests])
     return {
         "table_id": table.id, "gm_user_id": gm_user_id, "is_game_master": principal.user_id == gm_user_id,
-        "can_choose_game_master": _may_choose(table, gm_user_id, principal),
+        "can_choose_game_master": may_prepare(table, gm_user_id, principal),
         "seats": [{"user_id": user_id, "role": members.get(user_id, "guest"), "online": user_id in online,
                    "colour": colours.get(user_id)} for user_id in [*members, *guests]],
     }
@@ -56,7 +51,7 @@ def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
 
 def choose_game_master(session: Session, table: Table, user_id: str, principal: ShrecknetPrincipal) -> None:
     now = game_master_of(session, table.id)
-    if not _may_choose(table, now, principal):
+    if not may_prepare(table, now, principal):
         raise HTTPException(403, "Only a Game Master of this table can choose who runs the game")
     if all(member.user_id != user_id for member in table.memberships):
         raise HTTPException(422, "The Game Master must be a member of the table")
@@ -76,6 +71,7 @@ def choose_game_master(session: Session, table: Table, user_id: str, principal: 
         raise HTTPException(409, "Somebody else chose the Game Master at the same moment") from exc
     live_tables.tell(table.id, "room")
     live_tables.tell(table.id, "stage")  # the new one sees what is hidden, the old one no longer
+    live_tables.tell(table.id, "library")
     _tell_message(message)
 
 
@@ -148,7 +144,7 @@ async def stream(table_id: int, user_id: str, after: int | None, views: dict[str
                  read_missed: Callable[[int], list[MessageRead] | None], still_allowed: Callable[[], object]) -> AsyncIterator[str]:
     """What happens at the table, for one user, until the page closes or its user may not see the table any more.
 
-    `views` are the parts that are sent whole, as JSON for this user, whenever they change: `room` and `stage`. `message` is one line
+    `views` are the parts that are sent whole, as JSON for this user, whenever they change: `room`, `stage` and `library`. `message` is one line
     of the log, `signal` something that is only seen for a moment, and `reload` asks the page to read the table again.
     The functions read the database with a session of their own; they run in a thread.
     """

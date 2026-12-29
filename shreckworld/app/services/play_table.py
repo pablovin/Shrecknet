@@ -159,8 +159,8 @@ def log_run(session: Session, table: Table, execution: GameExecution) -> None:
     target = execution.variables.get("target")
     message = PlayMessage(
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
-        run={"id": execution.id, "character": execution.object_alias or "", "rule": execution.rule_name, "outcome": execution.outcome,
-             "target": target if type(target) is int else None},
+        run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
+             "outcome": execution.outcome, "target": target if type(target) is int else None},
         gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
         idempotency_key=execution.id)
     session.add(message)

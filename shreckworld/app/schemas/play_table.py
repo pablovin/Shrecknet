@@ -41,6 +41,7 @@ class RunOutcome(BaseModel):
 
 class SheetRun(BaseModel):
     id: str = Field(description="Of the execution record of the roll.")
+    object_id: str | None
     character: str
     rule: str
     outcome: RunOutcome

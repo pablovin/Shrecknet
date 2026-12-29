@@ -24,11 +24,15 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `PUT /play/scene` | Lay a prepared or an older scene on the table | `200` stage |
 | `PATCH /play/scene` | Change the scene | `200` stage |
 | `POST /play/tokens` | Add tokens | `201` stage |
+| `POST /play/tokens/group` | Add several prepared NPCs in one step | `201` stage |
 | `PATCH`, `DELETE /play/tokens/{token_id}` | Change or remove a token | `200` stage |
 | `PUT /play/tokens/{token_id}/place` | Move a token | `200` stage |
 | `PUT /play/tokens/{token_id}/statuses` | Say how it fares | `200` stage |
 | `POST /play/shapes`, `DELETE /play/shapes/{shape_id}` | Draw or remove a shape | `201`, `200` stage |
 | `POST /play/fog` | Paint fog or wipe it away | `200` stage |
+| `PUT /play/turns` | Make the turn order, or change it | `200` stage |
+| `POST /play/turns/next` | End a turn | `200` stage |
+| `DELETE /play/turns` | End taking turns | `200` stage |
 | `POST /play/undo` | Take back the last step | `200` stage |
 | `POST /play/signals` | Point, or show a token while it is dragged | `204` |
 | `GET /play/library` | What is prepared, and the pictures that were revealed | `200` library |
@@ -38,7 +42,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `PATCH`, `DELETE /play/pictures/{picture_id}` | Rename, share or delete a picture | `200` library |
 | `PUT /play/pictures/{picture_id}/revealed` | Show a picture to everybody, or take it back | `200` library |
 
-`GET /play/stage`, `PATCH /play/scene`, `/play/tokens`, `/play/shapes`, `/play/fog` and `/play/undo` take an optional `?scene_id=`: they are then about that prepared scene and answer with it.
+`GET /play/stage`, `PATCH /play/scene`, `/play/tokens`, `/play/shapes`, `/play/fog` and `/play/undo` (not `/play/turns`) take an optional `?scene_id=`: they are then about that prepared scene and answer with it.
 Without it, or with the id of the scene on the table, they are about the table. `404` for a scene that this user may not know of.
 
 ## Room
@@ -144,14 +148,16 @@ is then a sentence for the user.
     "fog": {"columns": 240, "rows": 150, "runs": [35990, 10]}
   },
   "tokens": [{"id": 8, "user_id": "42", "name": "Ben", "colour": null, "picture_id": null, "size": 1, "x": 412.5, "y": 637.5,
-              "hidden": false, "covered": false, "can_move": true, "card": null, "state": "Hurt", "statuses": ["Prone"]}],
+              "hidden": false, "covered": false, "can_move": true, "card": null, "state": "Hurt", "statuses": ["Prone"], "way": [[337.5, 637.5]]}],
   "shapes": [{"id": 5, "user_id": "42", "kind": "circle", "x": 600, "y": 600, "to_x": 750, "to_y": 600, "can_delete": true}],
+  "turns": {"round": 2, "token_id": 8, "entries": [{"token_id": 9, "score": null}, {"token_id": 8, "score": 14}]},
   "can_undo": false
 }
 ```
 
 It is made for who asks; what this user may not know is missing ([rules](../Architecture/PLAY_TABLE.md#what-players-are-not-told)). `scene` is null on an empty
-table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `card` is what the Game Master has at hand for the token ([Library](#library)), and null for everybody else. `state` (null when nothing is said) and `statuses` are plain [words that everybody reads](../Architecture/PLAY_TABLE.md#statuses). `x` and `y` of a token are its middle. Every change answers
+table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `card` is what the Game Master has at hand for the token ([Library](#library)), and null for everybody else. `state` (null when nothing is said) and `statuses` are plain [words that everybody reads](../Architecture/PLAY_TABLE.md#statuses). `x` and `y` of a token are its middle.
+`turns` is null while nobody takes turns; its `token_id` is null when it is the turn of somebody whom this user doesn't see, and the `score` of an enemy is null for players. `way` holds the places where the token stood before in this turn, oldest first ([rules](../Architecture/PLAY_TABLE.md#turn-order)). Every change answers
 with the stage after it; ignore one with a lower `revision` than the one you have.
 
 | Request | Body |
@@ -161,14 +167,17 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 | `PATCH /scene` | Any of `name`, `is_map`, `grid` (the whole grid) |
 | `POST /tokens` | `name` or `npc_id` (a prepared NPC, whose name, picture, colour, size and card are copied); optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
 | `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden`, `card` (the whole card) |
-| `PUT /tokens/{id}/place` | `x`, `y`, optional `path` (at most 200 points `[x, y]`, without the end) |
+| `POST /tokens/group` | `npcs`: 1 to 40 times `npc_id` and `count` (1 to 20); optional `hidden`. All of them or none |
+| `PUT /tokens/{id}/place` | `x`, `y`. An older `path` is accepted and not used |
 | `PUT /tokens/{id}/statuses` | `state` (null for none) and `statuses` (at most 12), both required; each word at most 40 characters. Only the Game Master and the player whose token it is |
+| `PUT /turns` | `entries`: 1 to 200 times `token_id` with either `score` (whole number, its place) or `bonus` (added to the roll, default 0); `dice` (as after `/r`, null for none), `lowest_first`. The whole order each time |
+| `POST /turns/next` | `token_id`: whose turn ends. Nothing changes when it is somebody else's turn already |
 | `POST /shapes` | `kind` (`circle`, `cone`, `line`), `x`, `y`, `to_x`, `to_y` |
 | `POST /fog` | `cover` (false wipes away), `points` (at most 400; null for the whole map), `radius` |
 | `POST /signals` | `kind` (`point`, `drag`), `x`, `y`, and `token_id` for a drag |
 
 Places outside the map are moved to its edge. Errors: `403` for who may not do it, `404` for a token, shape or picture that doesn't exist or that this user may not know of,
-`409` when there is no Game Master, no map, nothing to undo or the map is full, `413` for a picture that is too large, `422` for a file that is no picture and for a user who is no member.
+`409` when there is no Game Master, no map, nothing to undo, nobody takes turns (for the next turn) or the map is full, `413` for a picture that is too large, `422` for a file that is no picture, for a user who is no member and for a turn order with a token that isn't on the map.
 
 ## Library
 

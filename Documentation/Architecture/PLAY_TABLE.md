@@ -1,7 +1,7 @@
 # Play Table
 
 Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
-tokens, fog, shapes, undo) and the preparation of scenes and pictures. Prepared characters of the Game Master, sheets at the table and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+tokens, fog, shapes, undo) and the preparation of scenes, NPCs and pictures. Sheets at the table and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
 themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
@@ -16,6 +16,7 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | **Members** | `shrecktables_members`, through the ShreckTables API | Who may come to the table, and their role on it. |
 | **Table state** | `play_tables` in ShreckWorld | The Game Master now, the scene on the table and the revision of the stage. The row is made when a Game Master is chosen for the first time. |
 | **Stage** | `play_scenes`, `play_tokens`, `play_shapes`, `play_undos` | What lies on the table, see [The stage](#the-stage). |
+| **NPCs** | `play_npcs` | What a Game Master prepared to put on maps. |
 | **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps and pictures to show. They aren't public media: ShreckWorld checks who asks. |
 | **Log** | `play_messages` in ShreckWorld | Append-only: something said (`chat`), dice (`roll`), a new Game Master (`gm`). Nothing changes or deletes a line; they go only with the table. |
 | **Who is here** | The memory of the API process | Never stored. |
@@ -32,7 +33,7 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Open the table, read the log, say something, roll | Members of the table; administrators and world builders, who appear as `guest` when they are no members |
 | Choose the Game Master | Members with the role `gm` on the table, the Game Master now, administrators and world builders |
 | Be the Game Master | Any member of the table. No role on the site is needed. |
-| Prepare scenes and pictures | Who may choose the Game Master |
+| Prepare scenes, NPCs and pictures | Who may choose the Game Master |
 | Show a picture to everybody and take it back | The Game Master now |
 | Lay a scene on the table, change it, add, change and remove tokens, paint fog, undo | The Game Master now, and nobody else: administrators play too |
 | Move a token | The Game Master, and the player it belongs to |
@@ -73,7 +74,7 @@ the rest is kept but not shown. Everything is measured in the pixels of the scen
 - **Shapes.** Circle, cone and line, each from one point to another, removed one by one.
 - **A new scene** takes the players' tokens along and the measure of a square. The last scene stays stored and can be laid again, see [Preparation](#preparation).
 
-Limits: 200 tokens and 100 shapes on a scene, 50 steps to undo for each scene, pictures of 30 MB and 80 million pixels, stored as WebP with at most 4096 pixels a side.
+Limits: 200 tokens and 100 shapes on a scene, 500 NPCs at a table, 50 steps to undo for each scene, pictures of 30 MB and 80 million pixels, stored as WebP with at most 4096 pixels a side.
 
 ### What players are not told
 
@@ -81,10 +82,12 @@ Limits: 200 tokens and 100 shapes on a scene, 50 steps to undo for each scene, p
 
 - tokens of the Game Master that are `hidden` or whose middle lies in the fog. A player's own token is always seen by all;
 - shapes that begin in the fog, except one's own;
+- the `card` of every token: its values, rolls, notes and sheet;
 - that there is something to undo.
 
 Asking for such a token or shape answers `404`, like an id that doesn't exist. A picture can be fetched by who uploaded it, by
-everybody while it lies on the table or is revealed, and by who prepares when it is in their lists. **The map under the fog itself is not cut out:** the page gets the whole picture and draws the fog over it,
+everybody while it lies on the table or is revealed, by who prepares when it is in their lists,
+and a token's picture by whoever sees that token. **The map under the fog itself is not cut out:** the page gets the whole picture and draws the fog over it,
 so a player who opens the browser's tools can see the ground, but no token.
 
 ### Fog
@@ -105,7 +108,7 @@ Pointing and a token that is being dragged are **signals**: passed on at once, n
 
 ## Preparation
 
-A Game Master prepares scenes and pictures ahead, also while another scene lies on the table or somebody else runs the game. `play_library.read` makes the lists for one viewer.
+A Game Master prepares scenes, NPCs and pictures ahead, also while another scene lies on the table or somebody else runs the game. `play_library.read` makes the lists for one viewer.
 
 - **Who prepares** is who may choose the Game Master: members with the role `gm`, the Game Master now, administrators and world builders.
 - **Private until shared.** A prepared thing belongs to who made it (`user_id`). `shared` opens it to the others who prepare; they may change it and lay it, but only its owner and administrators share or delete it.
@@ -114,8 +117,13 @@ A Game Master prepares scenes and pictures ahead, also while another scene lies 
 - **A prepared scene** is changed with the same requests as the one on the table, with `?scene_id=`. Who may see it leads there, and it has steps to undo of its own. When it lies on the table, the rights of the table count again.
 - **Laying a scene** needs the Game Master now. It comes as it was left. Players who have a token there already stand where they stood; the tokens of the others come along.
 - **Deleting a scene** can't be undone and is refused while it lies on the table. Its map goes too, unless another scene uses it or it was revealed. Undo no longer goes back past the point where it was laid.
+- **An NPC** has a name, a picture, a colour, a size and a `card`: values (a name and a number or a few words), rolls (a name and dice as after `/r`), notes and `object_id`, a character sheet in the world's Knowledge Graph.
+  There is no game system in it: the values are only text for the Game Master. A quick NPC uses a few values, a full one its sheet.
+  Putting one on a map **copies** all of it to each token, so that each of five wolves has its own hit points, whoever runs the game next has them at hand, and later changes of the NPC leave the map alone.
+  ShreckWorld doesn't check `object_id`. **The sheet itself can be read by every member of the world** in the Knowledge Graph, although nothing at the table tells them which one it is.
 - **Revealing a picture** shows it to everybody and keeps it in everybody's list, until the Game Master of that moment takes it back. `revealed` is the time in milliseconds: a page opens a picture by itself when it is
-  higher than all that it has seen, so showing it once more works too. A picture that is a scene's map stands in the list of scenes, not of pictures.
+  higher than all that it has seen, so showing it once more works too. A scene's map and an NPC's picture stand in those lists, not among the
+  pictures. They are deleted with the last thing that uses them, unless they were revealed.
 
 ## Dice by hand
 
@@ -130,7 +138,7 @@ Rolls from character sheets don't appear in this log yet.
 
 ## Operation
 
-- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_pictures` and `play_undos`. To roll back, deploy the older version:
+- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures` and `play_undos`. To roll back, deploy the older version:
   what it doesn't know stays unused. The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.

@@ -14,7 +14,7 @@ from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
-                                    TokenMove, TokenUpdate)
+                                    TokenMove, TokenStatuses, TokenUpdate)
 from app.schemas.play_table import CharacterWrite, GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
 from app.services import play_library, play_pictures, play_stage
 from app.services import play_table as service
@@ -145,6 +145,14 @@ def move_token(table_id: int, token_id: int, payload: TokenMove, scene_id: int |
                session: Session = Depends(get_db)):
     table = member_table(session, table_id, principal)
     play_stage.move_token(session, table, token_id, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.put("/tokens/{token_id}/statuses", response_model=StageRead)
+def set_statuses(table_id: int, token_id: int, payload: TokenStatuses, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+               session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.set_statuses(session, table, token_id, payload, principal, scene_id)
     return play_stage.read(session, table, principal, scene_id)
 
 

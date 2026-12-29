@@ -168,7 +168,7 @@ def test_export_then_import_into_an_empty_world_is_lossless_in_one_revision(db):
     assert result["revision"] == 1 and result["base_revision"] == 0
     assert portable(result["graph"]) == portable(source)
     assert result["created"]["entities"] == ["Item", "Player Knight", "Weapon"]
-    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": [], "contests": [], "hunts": []}
+    assert result["unchanged"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": [], "contests": [], "hunts": [], "play_tables": []}
     snapshots = db.scalars(select(OntologyRevision).where(OntologyRevision.author_id == "admin",
                                                           OntologyRevision.root_id == studio.root(db, 8).id)).all()
     assert len(snapshots) == 1
@@ -215,7 +215,7 @@ def test_reimporting_the_same_bundle_changes_nothing(db):
     first = bundles.import_bundle(db, 8, bundles.read_bundle(data), 0, "admin")
     again = bundles.import_bundle(db, 8, bundles.read_bundle(data), first["revision"], "admin")
     assert again["revision"] == first["revision"]
-    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": [], "contests": [], "hunts": []}
+    assert again["created"] == {"entities": [], "properties": [], "relationships": [], "layouts": [], "creations": [], "markets": [], "procedures": [], "contests": [], "hunts": [], "play_tables": []}
     assert len(again["unchanged"]["properties"]) == 3 and not again["conflicts"]
 
 
@@ -265,7 +265,7 @@ def base_bundle(**changes) -> dict:
 
 
 @pytest.mark.parametrize("document,message", [
-    (base_bundle(format_version=8), "newer than this server supports"),
+    (base_bundle(format_version=9), "newer than this server supports"),
     (base_bundle(format="other"), "format"),
     (base_bundle(blueprints=[{"name": "Knight"}, {"name": "knight"}]), "appears twice"),
     (base_bundle(blueprints=[{"name": "Knight", "parent": "Squire"}, {"name": "Horse"}]), "not in the bundle"),
@@ -381,3 +381,19 @@ def test_route_create_and_patch_accept_the_flag(client):
         "expected_revision": patched["revision"], "name": "Horse Type", "data_type": "text",
         "ai_generation_allowed": False}).json()
     assert next(p for p in prop["properties"] if p["name"] == "Horse Type")["ai_generation_allowed"] is False
+
+
+def test_table_statuses_are_checked_shown_to_members_and_travel_in_a_version_8_bundle(db):
+    document = {"format": "shreck-play-table/1", "states": [{"name": "Unhurt", "colour": "#3b8050"}, {"name": "Dying"}], "statuses": [{"name": "Prone"}]}
+    def change(value):
+        return studio.update_entity(db, 7, entity, {"play_table": value}, studio.graph(db, 7)["revision"], "1")
+    entity = studio.create_entity(db, 7, {"name": "Being"}, studio.graph(db, 7)["revision"], "1")["entities"][0]["id"]
+    for wrong in ({**document, "format": "other"}, {**document, "statuses": [{"name": "Prone"}, {"name": "prone"}]}, {**document, "states": [{"name": "Hurt", "colour": "red"}]}):
+        with pytest.raises(HTTPException, match="Invalid play_table"):
+            change(wrong)
+    change(document)
+    assert studio.blueprint(db, 7)["entities"][0]["play_table"] == document
+    bundle = bundles.build_bundle(studio.graph(db, 7), "World")
+    assert bundle["format_version"] == 8
+    result = bundles.import_bundle(db, 8, bundles.read_bundle(bundles.write_zip(bundle)), 0, "admin")
+    assert result["created"]["play_tables"] == ["Being"] and result["graph"]["entities"][0]["play_table"] == document

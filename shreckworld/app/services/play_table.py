@@ -157,10 +157,12 @@ def log_run(session: Session, table: Table, execution: GameExecution) -> None:
     if total is not None and (bonus := execution.dice[0].get("bonus")):
         terms.append({"sides": 0, "sign": 1 if bonus > 0 else -1, "rolls": [abs(bonus)]})
     target = execution.variables.get("target")
+    # A number of an enemy is nobody's business; those of the members' characters are known to all.
+    ours = session.scalar(select(PlayCharacter.user_id).where(PlayCharacter.table_id == table_id, PlayCharacter.object_id == execution.object_id).limit(1))
     message = PlayMessage(
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
-             "outcome": execution.outcome, "target": target if type(target) is int else None},
+             "outcome": execution.outcome, "target": target if ours and type(target) is int else None},
         gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
         idempotency_key=execution.id)
     session.add(message)

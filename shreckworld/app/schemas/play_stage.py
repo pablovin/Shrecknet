@@ -102,6 +102,11 @@ class TokenUpdate(_Strict):
     card: TokenCard | None = None
 
 
+class TokenStatuses(_Strict):
+    state: Annotated[str, Field(min_length=1, max_length=40)] | None = Field(description="How it fares; null for nothing said.")
+    statuses: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(max_length=12)
+
+
 class TokenMove(_Strict):
     x: Place
     y: Place
@@ -170,6 +175,8 @@ class TokenRead(BaseModel):
     hidden: bool
     covered: bool = Field(description="Under the fog. Only the Game Master is told of such tokens.")
     can_move: bool
+    state: str | None = Field(description="How it fares, in a word that everybody may read.")
+    statuses: list[str]
     card: TokenCard | None = Field(description="Only for the Game Master.")
 
 

@@ -31,7 +31,7 @@ from typing import Any, Callable
 PACKAGE_FORMAT = "shreck-game-system/1"
 STUDIO, ENGINE = "/api/v1/ontology-studio/worlds", "/api/v1/game-engine"
 DOCUMENTS = {"sheet_layout": "sheet layout", "creation": "character creation", "market": "market", "procedure": "guided steps",
-             "contest": "contests", "hunt": "hunts"}
+             "contest": "contests", "hunt": "hunts", "play_table": "table statuses"}
 DEFINITION_FIELDS = ("data_type", "cardinality", "semantic_type", "value_schema", "definition")
 
 # (method, path, body=None, query=None, upload=None) -> the answer's JSON; upload is (file, form fields)

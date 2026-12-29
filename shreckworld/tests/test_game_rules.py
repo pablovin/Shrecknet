@@ -1559,6 +1559,7 @@ def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
     _as("player", "2")
     assert client.put(f"{play}/game-master", headers=headers, json={"user_id": "4"}).status_code == 200
     _as("player", "3")
+    assert client.put(f"{play}/characters/3", headers=headers, json={"object_id": "obj-percival"}).status_code == 200
     first = roll(12, idempotency_key="one-click-one-roll")
     assert first.status_code == 201 and first.json()["table_id"] == str(table)
     again = client.post(url, headers=headers, json={"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}, "version_id": version_id,
@@ -1571,12 +1572,18 @@ def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
                            "outcome": {"key": "critical", "label": "Critical"}, "target": 12}
     assert len([one for one in log("2") if one["kind"] == "roll"]) == 1
 
+    # Nobody here plays Gawain, so the players don't learn what it was rolled against.
+    _as("gm", "2")
+    assert roll(3, "obj-gawain").status_code == 201
+    line = log("3")[-1]
+    assert (line["run"]["character"], line["run"]["target"]) == ("Sir Gawain", None)
+
     # A secret one is for who rolled and the Game Master of this moment; a hidden character makes every roll secret.
     _as("player", "3")
     secret = roll(4, gm_only=True).json()["id"]
     kg_objects["obj-percival"]["gm_only"] = True
     hidden = roll(5).json()["id"]
-    shown = {user: [one["run"]["id"] for one in log(user) if one["run"]] for user in ("2", "3", "4")}
+    shown = {user: [one["run"]["id"] for one in log(user) if one["run"] and one["run"]["object_id"] == "obj-percival"] for user in ("2", "3", "4")}
     assert shown == {"2": [first.json()["id"]], "3": [first.json()["id"], secret, hidden], "4": [first.json()["id"], secret, hidden]}
 
     # Nothing is rolled for a table of another world, or by somebody who doesn't sit there.

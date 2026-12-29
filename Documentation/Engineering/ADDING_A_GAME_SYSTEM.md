@@ -24,6 +24,7 @@ from a rulebook in Python or TypeScript is a mistake. When something can't be sa
 | **Procedure document** | A guided sequence for a stored object: a rest, a level, a year | [Procedures](../Architecture/PROCEDURES.md) | no |
 | **Contest document** | Bouts of two fighters and tournaments | [Contests](../Architecture/CONTESTS.md) | no |
 | **Hunt document** | A group follows a quarry along a track | [Hunts](../Architecture/HUNTS.md) | no |
+| **Play Table document** | The states and statuses that tokens at the table can have | [Play Table](../Architecture/PLAY_TABLE.md#statuses) | no |
 
 The blueprint and all documents belong to a **world**. The characters are [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) ("Ledger" in ShreckOS)
 that follow the blueprint. The rules belong to the world too, but only a **published ruleset version that the world has selected** can be rolled
@@ -31,7 +32,7 @@ that follow the blueprint. The rules belong to the world too, but only a **publi
 
 Two consequences to remember:
 
-- Creation, market, procedure, contest and hunt documents are stored on an entity type, **one of each per type**.
+- Creation, market, procedure, contest, hunt and Play Table documents are stored on an entity type, **one of each per type**. The Play Table offers the statuses of all types of the world together, so one document on the player characters' type is enough.
 - Everything refers to everything by **name**. Choose names early and keep them: a renamed property breaks the formulas, rules and layouts that
   name it, and nothing updates them.
 
@@ -91,7 +92,8 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | A rule that sets a text (a class, a state) on a property | engine. Rules set numbers and yes/no values, and write texts only into list entries. Procedures and creation set texts |
 | Rules that create objects or change links | engine. The market, creation and procedures can do it |
 | A fight of one against one, in rounds | data, a contest |
-| A fight of groups, initiative, positions, a map | engine or by hand |
+| A fight of groups, positions, a map | by hand at the [Play Table](../Architecture/PLAY_TABLE.md); initiative too |
+| Conditions with a name (prone, poisoned), how badly somebody is hurt | data, the Play Table document. They are words on a token and change no number |
 | A chase or hunt | data only if it looks like the hunt's track with places; the phases are fixed |
 | Rolls inside a procedure that aren't roll-under | data with `roll` and `outcomes`. **The `tests` step is fixed**: equal is a critical, less a success, the highest number a fumble |
 | Something that involves several characters at once | engine or by hand, except in contests and hunts |

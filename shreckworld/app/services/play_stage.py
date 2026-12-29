@@ -20,7 +20,7 @@ from app.api.deps import ShrecknetPrincipal
 from app.models.play_table import PlayPicture, PlayScene, PlayShape, PlayTable, PlayToken, PlayUndo
 from app.models.shrecktables import Table
 from app.schemas.play_stage import (FogRead, FogStroke, Grid, SceneCreate, SceneLay, SceneRead, SceneUpdate, ShapeCreate, ShapeRead,
-                                    Signal, StageRead, TokenCreate, TokenMove, TokenRead, TokenUpdate)
+                                    Signal, StageRead, TokenCreate, TokenMove, TokenRead, TokenStatuses, TokenUpdate)
 from app.services import play_pictures
 from app.services.play_fog import fog_of, open_to_players
 from app.services.play_library import may_use_picture, prepared_npc, prepared_scene, remove_unused
@@ -62,7 +62,8 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
                         height=scene.height, grid=Grid.model_validate(scene.grid),
                         fog=FogRead(columns=fog.columns, rows=fog.rows, runs=scene.fog) if scene.fog and scene.is_map else None),
         tokens=[TokenRead(id=token.id, user_id=token.user_id, name=token.name, colour=token.colour, picture_id=token.picture_id, size=token.size,
-                          x=token.x, y=token.y, card=token.card if leads else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id)
+                          x=token.x, y=token.y, card=token.card if leads else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id,
+                          state=token.state, statuses=token.statuses or [])
                 for token in tokens if leads or open_to_players(token, fog)],
         # What the Game Master draws in the fog would show that something is there.
         shapes=[ShapeRead(id=shape.id, user_id=shape.user_id, kind=shape.kind, x=shape.x, y=shape.y, to_x=shape.to_x, to_y=shape.to_y,
@@ -212,7 +213,7 @@ def _bring_players(session: Session, step: _Step, scene: PlayScene) -> None:
         PlayToken.scene_id == step.scene.id, PlayToken.user_id.is_not(None)).order_by(PlayToken.id)) if token.user_id not in there]
     for token, (x, y) in zip(players, _free_places(session, scene, len(players))):
         step.add("token", PlayToken(scene_id=scene.id, user_id=token.user_id, name=token.name, colour=token.colour, size=token.size,
-                                    picture_id=token.picture_id, card=token.card, x=x, y=y, hidden=token.hidden, path=[]))
+                                    picture_id=token.picture_id, card=token.card, x=x, y=y, hidden=token.hidden, path=[], state=token.state, statuses=token.statuses))
 
 
 def delete_scene(session: Session, table: Table, scene_id: int, principal: ShrecknetPrincipal) -> None:
@@ -307,7 +308,7 @@ def _token(session: Session, scene: PlayScene, token_id: int, user_id: str, *, l
     if token is None or token.scene_id != scene.id or not (leads or open_to_players(token, fog_of(scene))):
         raise HTTPException(404, "Token not found")
     if not leads and token.user_id != user_id:
-        raise HTTPException(403, "You can only move your own token")
+        raise HTTPException(403, "This is not your token")
     return token
 
 
@@ -321,6 +322,15 @@ def update_token(session: Session, table: Table, token_id: int, payload: TokenUp
         for name, value in changes.items():
             if value is not None or name in ("user_id", "colour"):
                 setattr(token, name, value)
+
+
+def set_statuses(session: Session, table: Table, token_id: int, payload: TokenStatuses, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:
+    """Any words: those of the rules system are only offered."""
+    with _change(session, table, principal, scene_id) as step:
+        token = _token(session, step.map(), token_id, principal.user_id, leads=step.leads)
+        step.will_change("token", token)
+        token.state = (payload.state or "").strip() or None
+        token.statuses = list(dict.fromkeys(name.strip() for name in payload.statuses if name.strip()))
 
 
 def move_token(session: Session, table: Table, token_id: int, payload: TokenMove, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:

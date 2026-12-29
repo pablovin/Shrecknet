@@ -1,17 +1,31 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from functools import lru_cache
 
-from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
 
-def _engine():
-    settings = get_settings()
-    connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-    engine = create_engine(settings.database_url, connect_args=connect_args)
+# SQLite lets one writer in at a time. Whoever comes meanwhile waits this long before the change is refused.
+SQLITE_WAIT_SECONDS = 15
+
+
+def _engine() -> Engine:
+    return _engine_of(get_settings().database_url)
+
+
+@lru_cache(maxsize=8)
+def _engine_of(url: str) -> Engine:
+    """One engine for the whole process, because it remembers every statement that it has compiled.
+
+    Every session opens a connection of its own (`NullPool`), so that a forked worker shares none with its parent.
+    """
+    connect_args = {"check_same_thread": False, "timeout": SQLITE_WAIT_SECONDS} if url.startswith("sqlite") else {}
+    engine = create_engine(url, connect_args=connect_args, poolclass=NullPool)
     if engine.dialect.name == "sqlite":
         @event.listens_for(engine, "connect")
         def enable_foreign_keys(connection, _record):

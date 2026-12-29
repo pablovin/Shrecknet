@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.schemas.play_table import MessageWrite
+from app.services import play_live
 from app.services.play_dice import NotDice, roll_command
 from test_shrecktables import make_table, mock_contracts
 from test_upload_metadata_api import api  # noqa: F401
@@ -32,6 +33,7 @@ def signed_in(user_id, role="player"):
 def table(api, monkeypatch):  # noqa: F811
     """User 1 is an administrator and the table's Game Master, 2 and 3 play."""
     mock_contracts(monkeypatch)
+    play_live.live_tables._left.clear()  # who left the table of an earlier test, which had the same id
     client, headers, _ = api
     table_id = make_table(client, headers)
     for user_id in ("2", "3"):
@@ -243,8 +245,6 @@ def test_the_stream_ends_when_its_user_is_signed_out(table, monkeypatch):
 
 
 def test_a_short_break_does_not_empty_the_seat(table, monkeypatch):
-    from app.services import play_live
-
     async def blink():
         live = play_live.LiveTables()
         live.leave(1, live.join(1, "2"))

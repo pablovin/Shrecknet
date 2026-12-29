@@ -1,4 +1,4 @@
-"""A request that is cancelled gives its connection, and SQLite's write lock, back."""
+"""A request that is cancelled, or whose commit fails, gives its connection and SQLite's write lock back."""
 from __future__ import annotations
 
 import asyncio
@@ -8,9 +8,11 @@ import time
 import anyio
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app.db.session import AsyncSessionCompat
+from app.db import session as session_module
+from app.db.session import AsyncSessionCompat, make_engine
 
 
 @pytest.fixture
@@ -87,3 +89,32 @@ def test_leaving_the_block_after_an_error_rolls_back_and_closes(database):
         assert _write_lock_is_free(path)
 
     asyncio.run(scenario())
+
+
+def test_a_commit_that_finds_the_file_busy_gives_the_write_lock_back(database, monkeypatch):
+    path, _ = database
+    monkeypatch.setattr(session_module, "SQLITE_WAIT_SECONDS", 0.1)
+    engine = make_engine(f"sqlite:///{path}")
+    with sqlite3.connect(path) as connection:
+        connection.executemany("INSERT INTO notes VALUES (?)", [(str(n),) for n in range(5000)])
+
+    reader = sqlite3.connect(path)
+    reading = reader.execute("SELECT text FROM notes")
+    reading.fetchone()  # in the middle of it, so nobody can commit
+
+    session = sessionmaker(engine)()
+    session.execute(text("INSERT INTO notes VALUES ('late')"))
+    with pytest.raises(OperationalError, match="locked"):
+        session.commit()
+    session.close()
+    reading.close()
+    reader.close()
+    assert _write_lock_is_free(path)
+
+
+def test_a_database_in_memory_keeps_its_connection():
+    engine = make_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE notes (text TEXT)"))
+    with engine.begin() as connection:
+        assert connection.execute(text("SELECT count(*) FROM notes")).scalar_one() == 0

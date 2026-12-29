@@ -9,6 +9,7 @@ from urllib.parse import unquote
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config_store import get_settings
 
@@ -143,6 +144,21 @@ def _reset_cached_engine() -> None:
     _sqlite_fingerprint = None
 
 
+# SQLite lets one writer in at a time. Whoever comes meanwhile waits this long before the request fails.
+SQLITE_WAIT_SECONDS = 15
+
+
+def make_engine(url: str, *, echo: bool = False) -> Engine:
+    """An engine whose connections to a SQLite file are closed after use, never pooled.
+
+    A `COMMIT` that fails because the file is busy leaves its transaction open. SQLAlchemy gives such a connection back to the
+    pool without a rollback, and then it keeps the write lock until the process ends. Closing it gives the lock back.
+    """
+    if _sqlite_path_from_url(url) is None:
+        return create_engine(url, echo=echo)
+    return create_engine(url, echo=echo, poolclass=NullPool, connect_args={"check_same_thread": False, "timeout": SQLITE_WAIT_SECONDS})
+
+
 def get_engine() -> Engine:
     global _engine, _sessionmaker, _engine_key, _sqlite_fingerprint
     settings = get_settings()
@@ -156,7 +172,7 @@ def get_engine() -> Engine:
             _sqlite_fingerprint = sqlite_fingerprint
 
     if _engine is None or _engine_key != engine_key:
-        _engine = create_engine(settings.database_url, echo=settings.debug)
+        _engine = make_engine(settings.database_url, echo=settings.debug)
         _sessionmaker = sessionmaker(_engine, autocommit=False, autoflush=False)
         _engine_key = engine_key
         _sqlite_fingerprint = sqlite_fingerprint

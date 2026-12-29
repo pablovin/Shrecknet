@@ -102,6 +102,8 @@ class HuntSummary(Strict):
     quarry_name: str
     phase: Phase
     hour: int
+    # The Play Table that it belongs to.
+    table_id: int | None
     created_by: str
     created_at: datetime
     updated_at: datetime

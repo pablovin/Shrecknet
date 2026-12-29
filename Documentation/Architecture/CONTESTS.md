@@ -56,6 +56,9 @@ Code: `shreckworld/app/schemas/contest.py` (the document), `services/contest_eng
 15. **A bout gives no experience checks by itself.** Whether it merits one is the Game Master's decision, and the sheet has *Experience check* for
     any skill already. A second way to approve them would only repeat it.
 
+16. **At a Play Table its Game Master runs it.** A contest can belong to a table (`table_id`); who leads that table now is a Game Master for it, without the role on the site: see
+    [Tournaments and hunts](PLAY_TABLE.md#tournaments-and-hunts). Wherever this page says Game Master, that person is meant too.
+
 ## The bracket
 
 Starting a contest draws the first stage by lot, or takes the Game Master's order. It is filled up to the next power of two with byes: a
@@ -119,6 +122,6 @@ rules (`roll.`, `result.`) are known only when they run.
 
 ## Operations
 
-The table is created, and the columns `contest` (blueprint), `prize`, `awards` and `background` (contests) are added at start-up; no migration is
+The table is created, and the columns `contest` (blueprint), `prize`, `awards`, `background` and `table_id` (contests) are added at start-up; no migration is
 needed. Rolling back leaves them unused. A blueprint
 bundle with a contest has format version 6, which older servers refuse with a message.

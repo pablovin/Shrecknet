@@ -67,6 +67,7 @@ When the hunt is finished, the `worth` of a fallen quarry is shared equally by t
 7. **A Game Master can take back the last 20 actions**, one by one, except one whose loss stands on a sheet. Older losses stay as they were settled.
 8. **The log is enough to show every die.** An entry has who rolled (`by`) and the face of each die, also of obstacles and falls.
 9. **A hunt keeps its document**, copied when it is made. Hunts are never deleted, only `abandoned`.
+10. **At a Play Table its Game Master runs it**, without the role on the site, when the hunt belongs to that table (`table_id`): see [Tournaments and hunts](PLAY_TABLE.md#tournaments-and-hunts).
 
 ## The document
 

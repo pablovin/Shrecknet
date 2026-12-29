@@ -72,7 +72,7 @@ def overview(session: Session, world: WorldScope) -> dict[str, Any]:
 
 
 def summary(row: GameContest) -> dict[str, Any]:
-    return {name: getattr(row, name) for name in ("id", "name", "kind", "status", "revision", "fighters", "prize",
+    return {name: getattr(row, name) for name in ("id", "name", "kind", "status", "revision", "fighters", "prize", "table_id",
                                                   "created_by", "created_at", "updated_at")} | {"champion": _champion(row)}
 
 
@@ -116,9 +116,9 @@ def _setup(session: Session, world: WorldScope, payload: ContestCreate, token: s
 
 
 def create(session: Session, world: WorldScope, payload: ContestCreate, principal: ShrecknetPrincipal, token: str,
-           read_object: ObjectReader) -> GameContest:
+           read_object: ObjectReader, table_id: int | None = None) -> GameContest:
     common.only_game_masters(principal)
-    row = GameContest(world_id=world.id, ontology_id=world.active_ontology_id, created_by=principal.user_id, created_at=now(),
+    row = GameContest(table_id=table_id, world_id=world.id, ontology_id=world.active_ontology_id, created_by=principal.user_id, created_at=now(),
                       **_setup(session, world, payload, token, read_object))
     session.add(row)
     session.commit()

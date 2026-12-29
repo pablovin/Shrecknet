@@ -19,6 +19,11 @@ class GameMasterWrite(_Strict):
     user_id: str = Field(min_length=1, max_length=64, description="A member of the table.")
 
 
+class ActivityWrite(_Strict):
+    kind: Literal["contest", "hunt"]
+    id: str = Field(min_length=1, max_length=36)
+
+
 class LentSheets(_Strict):
     ontology_id: int
     sheets: list[str] = Field(description="Ids of the Knowledge Graph objects that are on the table.")
@@ -93,7 +98,7 @@ class MessageRead(BaseModel):
 
     id: int
     user_id: str
-    kind: Literal["chat", "roll", "gm"]
+    kind: Literal["chat", "roll", "gm", "activity"] = Field(description="`activity`: a tournament or hunt came to the table; `text` is its name.")
     text: str
     dice: list[RolledTerm] | None
     total: int | None
@@ -114,11 +119,20 @@ class SeatRead(BaseModel):
     object_id: str | None = Field(description="Whom the user plays here: an object of the world's Knowledge Graph.")
 
 
+class ActivityRead(BaseModel):
+    kind: Literal["contest", "hunt"]
+    id: str
+    world_id: str
+    name: str
+    status: str
+
+
 class RoomRead(BaseModel):
     table_id: int
     gm_user_id: str | None
     is_game_master: bool
     can_choose_game_master: bool
+    activity: ActivityRead | None = Field(description="The tournament or hunt on the table.")
     seats: list[SeatRead]
 
 

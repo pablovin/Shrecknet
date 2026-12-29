@@ -107,7 +107,7 @@ def build_file(blueprint: rules.BlueprintView, root_id: str, objects: Mapping[st
             _add(left_out, obj["alias"], "object", obj["alias"], "Its entity type was removed from the blueprint")
     refs = {object_id: f"o{number}" for number, object_id in enumerate(kept, start=1)}
     items = [KGTransferObject(ref=refs[object_id], entity=blueprint.entities[obj["entity_id"]]["name"],
-                              alias=obj["alias"], text=obj["text"], node_avatar_url=obj.get("node_avatar_url"),
+                              alias=obj["alias"], text=obj["text"], node_avatar_url=obj.get("node_avatar_url"), gm_only=obj["gm_only"],
                               values=export_values(blueprint, obj, left_out)) for object_id, obj in kept.items()]
     written = []
     for link in links:

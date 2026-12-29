@@ -48,6 +48,7 @@ Neo4j 5 Community has a single user database, so this graph is isolated by label
 | `revision` | Object revision; starts at 1 and increases by one on every edit. |
 | `blueprint_revision` | `WorldOntology.revision` the object was last saved against. |
 | `created_at`, `updated_at`, `created_by`, `updated_by` | Audit fields. |
+| `gm_only` | Only Game Masters, admins and the owner may see the object ([Access](#access)). Missing on older objects, which counts as `false`. |
 | `let_go_at` | Only on something that was sold or lost: when ([Let-go objects](#let-go-objects)). |
 
 Design decisions (open to review):
@@ -168,18 +169,27 @@ converters or rename-by-mapping, are out of scope.
 
 ## Access
 
-- Every signed-in user can list and read all objects of an existing world. A
+- Every signed-in user can list and read all objects of an existing world, except the hidden ones below. A
   sheet is visible to everyone in the world.
+- **`gm_only`** hides an object from everybody but Game Masters (`gm` role), admins and its owner. For all others it doesn't
+  exist: it is missing from lists and their `total`, from searches, from the `links` of visible objects, from exports and from
+  the matches of an import, and its id answers 404 like an unknown one, for reading, writing, linking and as part of a batch.
+  Whoever may change the values may set and remove the mark. Four things to know:
+  - It covers one object. What a hidden character owns or rides needs a mark of its own.
+  - Formulas count only what the reader may see, so a value that follows a link to a hidden object can differ between readers.
+  - A relationship with the cardinality `one` stays taken by a link to a hidden object: a second link returns 409.
+  - Its [pictures](#pictures) are files without a login, as all are. Their addresses can't be guessed, but whoever learned one can open it.
+- The `gm` role of the site counts here. Shrecknet doesn't know who leads a [Play Table](../Architecture/PLAY_TABLE.md) for one evening.
 - Any signed-in user can create an object and becomes its `owner_id`.
   Game Masters and admins can also create objects **for** another user, with the batch and import routes.
 - Only the owner or an admin can edit or delete an object, or add and remove
   its outgoing links. `can_edit` in the response reports this for the caller.
 - A Game Master (`gm` role) may also change the **values** and the **pictures** of any object, in any world:
-  a `PATCH` that holds only `expected_revision`, `values` and `node_avatar_url`, or an
+  a `PATCH` that holds only `expected_revision`, `values`, `node_avatar_url` and `gm_only`, or an
   [uploaded picture](#pictures). With any other field
   (`alias`, `text`, `remove_property_ids`, `drop_retired_values`)
   it returns 403 for someone else's object, even if the field repeats the stored
-  value. `can_change_values` reports this: true for the owner, admins and Game Masters.
+  value. `can_change_values` reports this, for `gm_only` too: true for the owner, admins and Game Masters.
 - In a [batch](#several-objects-at-once) a Game Master may also give any object something **new** (a link from a stored
   object to an object of the same batch) and let its things go (`release`). Links between two stored objects stay with the owner
   and admins. This is what lets them [buy and sell](../Architecture/MARKET.md) for a player's character.
@@ -213,7 +223,7 @@ POST /knowledge-graph/ontologies/3/objects
   "entity_id": "<Player Knight entity id>",
   "alias": "Sir Percival",
   "text": "A young knight of Salisbury.",
-  "node_avatar_url": null,
+  "node_avatar_url": null, "gm_only": false,
   "values": {"<Sword property id>": {"current_value": 15, "improvement_mark": false}}
 }
 ```
@@ -236,7 +246,7 @@ They appear as `missing_required` drift.
   "links": [{"id": "<link uuid>", "relationship_id": "<uuid>", "name": "rides",
              "direction": "outgoing", "object_id": "<horse uuid>", "object_alias": "Bucephalus",
              "object_entity_id": "<Horse entity uuid>", "created_at": "..."}],
-  "created_at": "...", "updated_at": "...", "let_go_at": null, "deleted_after": null
+  "created_at": "...", "updated_at": "...", "let_go_at": null, "deleted_after": null, "gm_only": false
 }
 ```
 
@@ -246,7 +256,7 @@ relationship's current blueprint name, or its stored name once the
 relationship is deleted. The list response returns `{items, total,
 blueprint_revision}`; each item carries `id`, `ontology_id`, `entity_id`,
 `alias`, `node_avatar_url`, `owner_id`, `revision`, `blueprint_revision`,
-`drift_count`, `updated_at` and `let_go_at`.
+`drift_count`, `updated_at`, `let_go_at` and `gm_only`.
 
 ### Edit
 
@@ -260,7 +270,7 @@ PATCH /knowledge-graph/ontologies/3/objects/<id>
 - `values` entries replace the stored entry for that property **wholesale**.
   Send every slot you want to keep. Entries you don't send stay unchanged.
   A slot that is calculated now is ignored and keeps its typed value.
-- Omitted `alias`, `text` and `node_avatar_url` stay unchanged. Send
+- Omitted `alias`, `text`, `node_avatar_url` and `gm_only` stay unchanged. Send
   `node_avatar_url: null` to clear the portrait.
 - A property listed in both `values` and `remove_property_ids` returns 422.
 - A stale `expected_revision` returns 409. The store compares revisions
@@ -384,7 +394,7 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
 | --- | --- |
 | 401 | Missing or invalid token |
 | 403 | Caller isn't the owner or an admin (or a Game Master doing what [Access](#access) allows); or ShreckWorld refused blueprint access |
-| 404 | Unknown world, object, target object or link |
+| 404 | Unknown world, object, target object or link, or one that is hidden from the caller (`gm_only`) |
 | 409 | Stale `expected_revision`, duplicate link, link cardinality exceeded, an idempotency key used for another request, or an import whose preview is missing or no longer holds |
 | 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |
 | 503 | ShreckWorld is unreachable or returned an invalid blueprint |
@@ -395,6 +405,8 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
   and existing `:EntityInstance` data is untouched.
 - Shrecknet must reach ShreckWorld at `shreckworld_base_url`
   (`SHRECKNET_SHRECKWORLD_BASE_URL`; Compose default `http://shreckworld_api:8120`).
+- `gm_only` needs no migration. **Rolling back to a version without it shows every hidden object to everybody**, because nothing reads
+  the mark any more. Look at them first: `MATCH (o:KGObject {gm_only: true}) RETURN o.alias, o.ontology_id`.
 - `release` needs no migration: `let_go_at` is set when it is first used. Rolling back to a version without it stops the sweep and
   keeps every let-go object, with a mark that nothing reads. Before going forward again, such marks can be removed with
   `MATCH (o:KGObject) WHERE o.let_go_at IS NOT NULL REMOVE o.let_go_at`: the older version doesn't end them when a thing is linked again, though a

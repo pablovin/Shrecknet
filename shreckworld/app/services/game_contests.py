@@ -91,6 +91,8 @@ def _setup(session: Session, world: WorldScope, payload: ContestCreate, token: s
     if len(set(ids)) != len(ids):
         raise HTTPException(422, "Nobody fights against themselves")
     objects = {object_id: read_object(ontology_id, object_id, token) for object_id in ids}
+    for obj in objects.values():
+        common.require_public(obj.model_dump())
     owners = {_owner(blueprint, obj.entity_id) for obj in objects.values()}
     if len(owners) != 1 or None in owners:
         raise HTTPException(422, "The fighters need one type that has contests, and one of them a sheet")

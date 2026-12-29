@@ -64,7 +64,8 @@ fighter without an opponent is through. Byes exist only in the first stage and a
 both that feed it are over.
 
 Before the draw every fighter is checked for the properties in the kind's `requires`, for example the horse's damage in a joust. One
-without a value stops the start (`422`).
+without a value stops the start (`422`). An object that only Game Masters may see (`gm_only`) can't take part, because every member reads a
+contest; the same is so in a [hunt](HUNTS.md). One that is hidden while a contest runs stays in it, but then only who may see it can play its side or against it.
 
 ## The document
 

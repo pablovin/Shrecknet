@@ -207,7 +207,7 @@ A fighter is `{object_id}` or an NPC of the document, `{npc, name}`; at least on
 | Method and path | Body | Result |
 | --- | --- | --- |
 | `GET /contests` | - | `{types: [{entity_id, entity_name, document}], contests: [ContestSummary]}`, the newest 50 that aren't abandoned. |
-| `POST /contests` | `{name, kind, settings?, prize?, fighters}`, 2 to 32 fighters | `201 ContestRead`, a `draft`. Game Masters only. `422` for an unknown kind, setting or NPC, the same object twice, or fighters who don't share one type with a contest. |
+| `POST /contests` | `{name, kind, settings?, prize?, fighters}`, 2 to 32 fighters | `201 ContestRead`, a `draft`. Game Masters only. `422` for an unknown kind, setting or NPC, the same object twice, a fighter that is hidden (`gm_only`), or fighters who don't share one type with a contest. |
 | `PUT /contests/{id}` | as `POST`, with `expected_revision` | `ContestRead`. Replaces everything of a draft. Game Masters only. |
 | `GET /contests/{id}` | - | `ContestRead`. |
 | `POST /contests/{id}/start` | `{expected_revision, order?}` | `ContestRead`, `running`, with the bouts of the first stage. `order` names the fighters' numbers, from 0, two by two; without it they are drawn by lot. Game Masters only. `422` when a fighter has no value for a property that the kind requires. |
@@ -248,7 +248,7 @@ losses; everything else is for Game Masters and administrators (`403`).
 | Request | Body | Answer |
 | --- | --- | --- |
 | `GET /hunts` | - | `{types: [{entity_id, entity_name, document}], hunts: [HuntSummary]}`, the newest 50 that aren't abandoned. |
-| `POST /hunts` | `{name, quarry, settings?, hunters}`, 1 to 20 object ids | `201 HuntRead`, which has begun. `422` for an unknown quarry or setting, the same object twice, hunters who don't share one type with a hunt, or a hunter without a required value. |
+| `POST /hunts` | `{name, quarry, settings?, hunters}`, 1 to 20 object ids | `201 HuntRead`, which has begun. `422` for an unknown quarry or setting, the same object twice, a hidden hunter (`gm_only`), hunters who don't share one type with a hunt, or a hunter without a required value. |
 | `GET /hunts/{id}` | - | `HuntRead`. |
 | `PUT /hunts/{id}/parties` | `{expected_revision, follows}` | `HuntRead`. `follows` has for every hunter the number of the leader, or `null` for who leads. `422` after the first roll of a phase, or when somebody follows a follower. |
 | `POST /hunts/{id}/roll` | `{task, weapon?}` | `HuntRead`. Does the first task of a hunter, by its id. An attack needs the key of a `weapon`. `409` when it isn't wanted any more. |

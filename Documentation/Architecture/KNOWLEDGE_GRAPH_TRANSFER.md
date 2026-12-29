@@ -28,6 +28,8 @@ Ontology Studio, starts as `false`, and travels in blueprint bundles (format ver
 A file holds at most 200 objects and 1000 links, the limits of a
 [batch](../API/KNOWLEDGE_GRAPH_API.md#several-objects-at-once). An object with more is refused with `422`.
 
+A hidden object (`gm_only`) that the caller may not see is left out without a word, with all that is reached only through it.
+
 ## The file
 
 ```json
@@ -57,6 +59,8 @@ A file holds at most 200 objects and 1000 links, the limits of a
   `property` becomes `{"property": "<name>"}`, or stays text when it names a semantic type ("Skill").
 - `node_avatar_url` is only the address. The picture itself is not in the file, so an address on a server that the
   reader can't reach shows nothing.
+- `gm_only: true` stands with an object that only Game Masters may see, and an import keeps it hidden. It is written only when true:
+  a server from before the mark reads files without it and refuses those with it, instead of showing the object to everybody.
 - `left_out` tells the reader what is missing: values of properties that the blueprint no longer has, links of removed
   relationships, and links to objects that are not in the file. An import ignores it.
 

@@ -120,7 +120,8 @@ A Game Master prepares scenes, NPCs and pictures ahead, also while another scene
 - **An NPC** has a name, a picture, a colour, a size and a `card`: values (a name and a number or a few words), rolls (a name and dice as after `/r`), notes and `object_id`, a character sheet in the world's Knowledge Graph.
   There is no game system in it: the values are only text for the Game Master. A quick NPC uses a few values, a full one its sheet.
   Putting one on a map **copies** all of it to each token, so that each of five wolves has its own hit points, whoever runs the game next has them at hand, and later changes of the NPC leave the map alone.
-  ShreckWorld doesn't check `object_id`. **The sheet itself can be read by every member of the world** in the Knowledge Graph, although nothing at the table tells them which one it is.
+  ShreckWorld doesn't check `object_id`. The sheet stays an object of the Knowledge Graph with its own [access](../API/KNOWLEDGE_GRAPH_API.md#access): **every member of the world can read it unless it is marked `gm_only`**, and nothing here sets that mark by itself.
+  A marked sheet is read by the site role `gm`, administrators and its owner. Somebody who leads the table for one evening without that role gets a 404 for it.
 - **Revealing a picture** shows it to everybody and keeps it in everybody's list, until the Game Master of that moment takes it back. `revealed` is the time in milliseconds: a page opens a picture by itself when it is
   higher than all that it has seen, so showing it once more works too. A scene's map and an NPC's picture stand in those lists, not among the
   pictures. They are deleted with the last thing that uses them, unless they were revealed.

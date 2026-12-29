@@ -25,12 +25,14 @@ async def test_update_sends_only_what_is_given():
     values = {"wounds": {"current_value": []}}
     saved = await api.update(3, "knight", expected_revision=4, values=values)
     await api.update(3, "knight", expected_revision=5, remove_property_ids=["glory"], drop_retired_values=True)
+    await api.update(3, "knight", expected_revision=6, gm_only=False)
 
     path = "/knowledge-graph/ontologies/3/objects/knight"
     assert sent == [
         ("PATCH", path, {"expected_revision": 4, "values": values}),
         ("PATCH", path, {"expected_revision": 5, "values": {}, "remove_property_ids": ["glory"],
                          "drop_retired_values": True}),
+        ("PATCH", path, {"expected_revision": 6, "values": {}, "gm_only": False}),
     ]
     assert (saved.can_edit, saved.can_change_values) == (False, True)
 

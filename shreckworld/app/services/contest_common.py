@@ -94,6 +94,13 @@ def _rule(name: str, entries: Iterable[dict[str, Any]], loader: rule_engine.Rule
 
 # --- Who takes part -------------------------------------------------------------------------
 
+def require_public(obj: Mapping[str, Any]) -> None:
+    """Contests and hunts are read by the whole world, so nobody takes part whom only Game Masters may see."""
+    if obj.get("gm_only"):
+        raise HTTPException(422, f"Only Game Masters can see {obj['alias']}, but everybody sees who takes part here. "
+                                 "Show the sheet to everybody first")
+
+
 def picture_of(blueprint: rule_engine.Blueprint, name: str | None, obj: Mapping[str, Any]) -> str | None:
     """The address in the image property `name`. A type without it has no pictures, and that stops nothing."""
     prop = blueprint.property_named(str(obj["entity_id"]), name)[0] if name else None

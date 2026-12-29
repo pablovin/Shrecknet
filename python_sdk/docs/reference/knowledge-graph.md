@@ -8,19 +8,21 @@ Blueprint-built objects (`/knowledge-graph/ontologies/{ontology_id}`); values ar
 
 List object summaries of a world, optionally by blueprint entity type or name.
 
-### `create(self, ontology_id, *, entity_id, alias, text='', node_avatar_url=None, values=None)`
+### `create(self, ontology_id, *, entity_id, alias, text='', node_avatar_url=None, values=None, gm_only=False)`
 
 Create an object of a blueprint entity type; values are `{property_id: {slot: value}}`.
+
+With `gm_only` nobody but Game Masters, admins and its owner can see it.
 
 ### `get(self, ontology_id, object_id)`
 
 Fetch one object with values, links and blueprint drift warnings.
 
-### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False)`
+### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False, gm_only=None)`
 
 Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
-Only what is given is sent: a Game Master may send `values` and `node_avatar_url` and nothing else for
+Only what is given is sent: a Game Master may send `values`, `node_avatar_url` and `gm_only` and nothing else for
 someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
 
 ### `set_picture(self, ontology_id, object_id, content, *, expected_revision, filename='picture', property_id=None)`

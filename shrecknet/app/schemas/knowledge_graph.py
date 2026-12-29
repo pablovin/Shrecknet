@@ -23,6 +23,7 @@ class KGObjectCreate(_Strict):
     text: str = Field(default="", max_length=20000, description="Description or background.")
     node_avatar_url: str | None = Field(default=None, max_length=2000)
     values: ObjectValues = Field(default_factory=dict)
+    gm_only: bool = Field(default=False, description="Only Game Masters, admins and the owner can see the object; for everybody else it doesn't exist.")
 
 
 class KGObjectUpdate(_Strict):
@@ -34,6 +35,7 @@ class KGObjectUpdate(_Strict):
                                  description="Entries replace the stored entry for that property wholesale.")
     remove_property_ids: list[str] = Field(default_factory=list, max_length=1000,
                                            description="Stored entries to delete, current or retired.")
+    gm_only: bool | None = Field(default=None, description="Only Game Masters, admins and the owner can see the object. Unchanged when omitted.")
     drop_retired_values: bool = Field(default=False,
                                       description="Delete every stored entry the blueprint no longer defines.")
 
@@ -87,6 +89,7 @@ class KGObjectSummary(BaseModel):
     drift_count: int
     updated_at: str | None = None
     let_go_at: str | None = Field(default=None, description="When it was sold or lost (`release` of a batch).")
+    gm_only: bool = Field(default=False, description="Only Game Masters, admins and the owner can see the object.")
 
 
 class KGObjectPage(BaseModel):
@@ -113,7 +116,9 @@ class KGObjectRead(BaseModel):
                                                 description="Every value slot that has a formula.")
     owner_id: int | None = None
     can_edit: bool = Field(description="The caller may change everything: the object's owner or an admin.")
-    can_change_values: bool = Field(description="The caller may change `values` and the pictures: also any Game Master.")
+    can_change_values: bool = Field(description="The caller may change `values`, the pictures and `gm_only`: also any Game "
+                                               "Master.")
+    gm_only: bool = Field(default=False, description="Only Game Masters, admins and the owner can see the object.")
     revision: int
     blueprint_revision: int = Field(description="Blueprint revision the object was last saved against.")
     current_blueprint_revision: int

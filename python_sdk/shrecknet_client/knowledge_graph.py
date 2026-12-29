@@ -54,6 +54,7 @@ class KnowledgeGraphObjectSummary(BaseModel):
     updated_at: str | None = None
     # When it was sold or lost (`release` of a batch).
     let_go_at: str | None = None
+    gm_only: bool = False
 
 
 class KnowledgeGraphObjectPage(BaseModel):
@@ -74,8 +75,10 @@ class KnowledgeGraphObject(BaseModel):
     calculated: list[KnowledgeGraphCalculatedValue] = Field(default_factory=list)
     owner_id: int | None = None
     can_edit: bool
-    # Also true for Game Masters, who may change the values and the pictures (and nothing else) of any object.
+    # Also true for Game Masters, who may change the values, the pictures and `gm_only` (and nothing else) of any object.
     can_change_values: bool = False
+    # Only Game Masters, admins and the owner can see it; for everybody else it doesn't exist.
+    gm_only: bool = False
     revision: int
     blueprint_revision: int
     current_blueprint_revision: int
@@ -156,11 +159,17 @@ class KnowledgeGraphAPI:
         return KnowledgeGraphObjectPage.model_validate(data)
 
     async def create(self, ontology_id: int, *, entity_id: str, alias: str, text: str = "",
-                     node_avatar_url: str | None = None, values: ObjectValues | None = None) -> KnowledgeGraphObject:
-        """Create an object of a blueprint entity type; values are `{property_id: {slot: value}}`."""
-        data = await self._client.raw_request("POST", self._path(ontology_id), json={
-            "entity_id": entity_id, "alias": alias, "text": text,
-            "node_avatar_url": node_avatar_url, "values": values or {}})
+                     node_avatar_url: str | None = None, values: ObjectValues | None = None,
+                     gm_only: bool = False) -> KnowledgeGraphObject:
+        """Create an object of a blueprint entity type; values are `{property_id: {slot: value}}`.
+
+        With `gm_only` nobody but Game Masters, admins and its owner can see it.
+        """
+        payload: dict[str, Any] = {"entity_id": entity_id, "alias": alias, "text": text,
+                                   "node_avatar_url": node_avatar_url, "values": values or {}}
+        if gm_only:
+            payload["gm_only"] = True
+        data = await self._client.raw_request("POST", self._path(ontology_id), json=payload)
         return KnowledgeGraphObject.model_validate(data)
 
     async def get(self, ontology_id: int, object_id: str) -> KnowledgeGraphObject:
@@ -172,10 +181,10 @@ class KnowledgeGraphAPI:
                      alias: str | None = None, text: str | None = None, node_avatar_url: str | None = None,
                      values: ObjectValues | None = None,
                      remove_property_ids: list[str] | None = None,
-                     drop_retired_values: bool = False) -> KnowledgeGraphObject:
+                     drop_retired_values: bool = False, gm_only: bool | None = None) -> KnowledgeGraphObject:
         """Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
-        Only what is given is sent: a Game Master may send `values` and `node_avatar_url` and nothing else for
+        Only what is given is sent: a Game Master may send `values`, `node_avatar_url` and `gm_only` and nothing else for
         someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
         """
         payload: dict[str, Any] = {"expected_revision": expected_revision, "values": values or {}}
@@ -189,6 +198,8 @@ class KnowledgeGraphAPI:
             payload["text"] = text
         if node_avatar_url is not None:
             payload["node_avatar_url"] = node_avatar_url or None
+        if gm_only is not None:
+            payload["gm_only"] = gm_only
         data = await self._client.raw_request("PATCH", self._path(ontology_id, f"/{object_id}"), json=payload)
         return KnowledgeGraphObject.model_validate(data)
 

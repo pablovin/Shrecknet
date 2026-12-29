@@ -49,10 +49,10 @@ async def list_objects(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     token: str = Depends(oauth2_scheme),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGObjectPage:
-    return await _call(service.list_objects(ontology_id, token=token, entity_id=entity_id,
+    return await _call(service.list_objects(ontology_id, actor=user, token=token, entity_id=entity_id,
                                             search=search, skip=skip, limit=limit))
 
 
@@ -104,10 +104,10 @@ async def export_object(
     ontology_id: int,
     object_id: str,
     token: str = Depends(oauth2_scheme),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGTransferFile:
-    return await _call(service.export_object(ontology_id, object_id, token=token))
+    return await _call(service.export_object(ontology_id, object_id, actor=user, token=token))
 
 
 @router.get("/objects/{object_id}", response_model=KGObjectRead)

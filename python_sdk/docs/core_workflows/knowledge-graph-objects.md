@@ -82,6 +82,13 @@ A Game Master can also store a wide picture that belongs to no object, such as t
 address = await sdk.knowledge_graph.store_backdrop(3, Path("field.jpg").read_bytes(), filename="field.jpg")
 ```
 
+Hide an object, such as a prepared NPC, from everybody but Game Masters, admins and its owner, and show it later:
+
+```python
+bandit = await sdk.knowledge_graph.create(3, entity_id=knight_id, alias="Black Annis", gm_only=True)
+await sdk.knowledge_graph.update(3, bandit.id, expected_revision=bandit.revision, gm_only=False)
+```
+
 Take a character with everything that belongs to it to another world. An import always starts with a preview:
 
 ```python
@@ -94,7 +101,7 @@ made = await sdk.knowledge_graph.import_file(7, file, idempotency_key="enid-1", 
 ```
 
 Only the owner or an admin may edit or delete an object (`can_edit`). A Game Master may also
-update the `values` and the pictures of any object (`can_change_values`) and, in a batch, link it to the new objects and let go
+update the `values`, the pictures and `gm_only` of any object (`can_change_values`) and, in a batch, link it to the new objects and let go
 what it has. Stored values are kept when
 the blueprint changes; pass `drop_retired_values=True` to `update()` to remove values the
 blueprint no longer defines. Full contract: `Documentation/API/KNOWLEDGE_GRAPH_API.md`.

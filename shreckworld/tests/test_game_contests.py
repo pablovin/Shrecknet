@@ -266,7 +266,7 @@ def test_two_actions_at_once_both_count(lists, monkeypatch):
 
 
 def test_setting_a_contest_up(lists):
-    call, _, _, ids, _ = lists
+    call, _, objects, ids, _ = lists
     found = call("8", "GET")
     assert [(kind["entity_name"], kind["document"]["title"]) for kind in found["types"]] == [("Character", "Match")] and found["contests"] == []
     base = {"name": "Spring", "kind": "duel", "fighters": BOTH}
@@ -274,6 +274,9 @@ def test_setting_a_contest_up(lists):
                    {"fighters": [BOTH[0], {"object_id": "obj-horse"}]}, {"fighters": [BOTH[0]]}, {"fighters": [BOTH[0], {"npc": "giant", "name": "X"}]},
                    {"fighters": [BOTH[0], {"npc": "squire"}]}, {"fighters": [{"npc": "squire", "name": n} for n in "AB"]}):
         call("gm", "POST", status=422, **{**base, **change})
+    objects[GAWAIN]["gm_only"] = True
+    assert "Only Game Masters can see" in call("gm", "POST", status=422, **base)["detail"]
+    objects[GAWAIN]["gm_only"] = False
     contest = begin(call, rounds=2)
     assert contest["settings"] == {"rounds": 2}
     call("gm", "POST", f"/{contest['id']}/start", 409, expected_revision=contest["revision"])

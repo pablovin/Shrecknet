@@ -1,8 +1,8 @@
-"""Portable Ontology Studio blueprint bundle contract (format versions 1 to 7).
+"""Portable Ontology Studio blueprint bundle contract (format versions 1 to 8).
 
 Version 2 adds `sheet_layout` to a blueprint; version 3 adds `creation` to a blueprint and `shared` to a
-relationship; version 4 adds `market`, version 5 `procedure`, version 6 `contest` and version 7 `hunt` to a
-blueprint. A bundle is written as the lowest version that has its fields, so older servers keep importing
+relationship; version 4 adds `market`, version 5 `procedure`, version 6 `contest`, version 7 `hunt` and
+version 8 `play_table` to a blueprint. A bundle is written as the lowest version that has its fields, so older servers keep importing
 what they can read.
 
 A bundle is self-contained: parents and relationship ends refer to blueprints in the
@@ -16,7 +16,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 BUNDLE_FORMAT = "shreckworld.ontology-blueprints"
-BUNDLE_FORMAT_VERSION = 7
+BUNDLE_FORMAT_VERSION = 8
 
 
 class _Strict(BaseModel):
@@ -57,6 +57,7 @@ class BundleBlueprint(_Strict):
     procedure: dict | None = None
     contest: dict | None = None
     hunt: dict | None = None
+    play_table: dict | None = None
     properties: list[BundleProperty] = Field(default_factory=list)
 
     _name = field_validator("name")(_clean_name)

@@ -42,6 +42,8 @@ class OntologyEntity(Base):
     contest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # How instances hunt a quarry together (app/schemas/hunt.py); null = none.
     hunt: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # The statuses that a Play Table offers (app/schemas/play_document.py); null = none.
+    play_table: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     __table_args__ = (UniqueConstraint("root_id", "name", name="uq_world_ontology_entity_name"),)
 
 class OntologyProperty(Base):

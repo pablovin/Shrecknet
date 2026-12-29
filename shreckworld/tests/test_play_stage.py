@@ -262,6 +262,29 @@ def test_everybody_sees_changes_and_signals_at_once_but_nothing_from_the_fog(sta
     asyncio.run(play())
 
 
+def test_a_state_and_statuses_are_read_by_everybody(stage):
+    ana, raider, scout = stage.token("Ana", "2"), stage.token("Raider"), stage.token("Scout", hidden=True)
+
+    def put(token, user, state, *statuses, **more):
+        return stage.call("PUT", f"/tokens/{token}/statuses", user, json={"state": state, "statuses": list(statuses)}, **more)
+
+    def seen(user):
+        return {token["name"]: (token["state"], token["statuses"]) for token in stage.read(user)["tokens"]}
+    assert seen("2") == {"Ana": (None, []), "Raider": (None, [])}
+    put(raider, "1", "Badly hurt", "Prone", " Burning ", "Prone", " ")
+    put(ana, "2", None, "Mounted")  # their own token
+    assert seen("3") == {"Ana": (None, ["Mounted"]), "Raider": ("Badly hurt", ["Prone", "Burning"])}
+    put(raider, "2", "Dead", expect=403)
+    put(scout, "2", "Dead", expect=404)  # it isn't told that it is there
+    put(raider, "1", "x" * 41, expect=422)
+    stage.call("PUT", f"/tokens/{raider}/statuses", json={"state": None}, expect=422)
+    stage.call("POST", "/undo")
+    assert seen("3")["Ana"] == (None, []) and seen("3")["Raider"][0] == "Badly hurt"
+    put(ana, "2", "Hurt", "Mounted")
+    stage.call("POST", "/scenes", json={"name": "The cave"})  # the players come along as they are
+    assert seen("3") == {"Ana": ("Hurt", ["Mounted"])}
+
+
 def test_an_older_table_gets_its_new_columns(monkeypatch, tmp_path):
     from sqlalchemy import create_engine, inspect, text
 

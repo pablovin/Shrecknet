@@ -15,6 +15,7 @@ from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
 from app.schemas.market import MAX_MARKET_CHARS, MarketDocument
 from app.schemas.contest import MAX_CONTEST_CHARS, ContestDocument
 from app.schemas.hunt import MAX_HUNT_CHARS, HuntDocument
+from app.schemas.play_document import MAX_PLAY_TABLE_CHARS, PlayTableDocument
 from app.schemas.procedure import MAX_PROCEDURE_CHARS, ProcedureDocument
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 
@@ -117,6 +118,11 @@ def validate_contest(contest: dict | None) -> None:
 def validate_hunt(hunt: dict | None) -> None:
     """Check a hunt document's shape (422). Names the world lacks are reported by the hunt."""
     _validate_entity_document("hunt", hunt, HuntDocument, MAX_HUNT_CHARS)
+
+
+def validate_play_table(document: dict | None) -> None:
+    """Check the shape of what a rules system brings to the Play Table (422)."""
+    _validate_entity_document("play_table", document, PlayTableDocument, MAX_PLAY_TABLE_CHARS)
 
 
 def _validate_entity_document(field: str, document: dict | None, model: type[BaseModel], max_chars: int) -> None:
@@ -269,6 +275,7 @@ def restore_review(db: Session, run: OntologyLearnRun, author: str) -> OntologyL
             ai_generation_allowed=entity.get("ai_generation_allowed", True),
             sheet_layout=entity.get("sheet_layout"), creation=entity.get("creation"), market=entity.get("market"),
             procedure=entity.get("procedure"), contest=entity.get("contest"), hunt=entity.get("hunt"),
+            play_table=entity.get("play_table"),
         ))
     db.flush()
     for entity in previous.get("entities", []):
@@ -367,7 +374,7 @@ def graph(session: Session, ontology_id: int) -> dict:
                       "parent_id": e.parent_id, "evidence": e.evidence, "review_status": e.review_status,
                       "ai_generation_allowed": e.ai_generation_allowed, "sheet_layout": e.sheet_layout,
                       "creation": e.creation, "market": e.market, "procedure": e.procedure,
-                      "contest": e.contest, "hunt": e.hunt} for e in entities],
+                      "contest": e.contest, "hunt": e.hunt, "play_table": e.play_table} for e in entities],
         "properties": [{"id": p.id, "entity_id": p.entity_id, "name": p.name, "data_type": p.data_type,
                         "required": p.required, "cardinality": p.cardinality, "description": p.description,
                         "constraints": p.constraints, "semantic_type": p.semantic_type,
@@ -482,6 +489,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     validate_procedure(data.get("procedure"))
     validate_contest(data.get("contest"))
     validate_hunt(data.get("hunt"))
+    validate_play_table(data.get("play_table"))
     name = data["name"].strip()
     if not name:
         raise HTTPException(422, "Entity name is required")
@@ -493,7 +501,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
                          ai_generation_allowed=data.get("ai_generation_allowed", True),
                          sheet_layout=data.get("sheet_layout"), creation=data.get("creation"), market=data.get("market"),
                          procedure=data.get("procedure"), contest=data.get("contest"),
-                         hunt=data.get("hunt"))
+                         hunt=data.get("hunt"), play_table=data.get("play_table"))
     session.add(row)
     snapshot(session, owner, author)
     session.commit()
@@ -512,8 +520,9 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
     validate_procedure(data.get("procedure"))
     validate_contest(data.get("contest"))
     validate_hunt(data.get("hunt"))
+    validate_play_table(data.get("play_table"))
     for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout",
-                  "creation", "market", "procedure", "contest", "hunt"):
+                  "creation", "market", "procedure", "contest", "hunt", "play_table"):
         if field in data:
             setattr(row, field, data[field])
     if not isinstance(row.name, str) or not row.name.strip():

@@ -138,6 +138,9 @@ class PlayToken(Base):
     picture_id: Mapped[str | None] = mapped_column(String(36))
     # A copy of its NPC's, so that each one of many has its own values. Only the Game Master sees it.
     card: Mapped[dict | None] = mapped_column(JSON)
+    # How it fares and what it suffers, by the names that everybody reads.
+    state: Mapped[str | None] = mapped_column(String(40))
+    statuses: Mapped[list | None] = mapped_column(JSON)
     # The way of the last move, for the movement of a turn. It is sent to nobody: it could show what lies under the fog.
     path: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 

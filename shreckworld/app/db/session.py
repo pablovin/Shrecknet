@@ -62,7 +62,7 @@ def create_schema() -> None:
             "play_pictures": {"shared": "BOOLEAN NOT NULL DEFAULT 0", "revealed": "BIGINT"},
             "play_undos": {"scene_id": "INTEGER"},
             "play_messages": {"run": "JSON"},
-            "play_tokens": {"picture_id": "VARCHAR(36)", "card": "JSON"},
+            "play_tokens": {"picture_id": "VARCHAR(36)", "card": "JSON", "state": "VARCHAR(40)", "statuses": "JSON"},
         }.items():
             if table in inspector.get_table_names():
                 columns = {column["name"] for column in inspector.get_columns(table)}
@@ -114,7 +114,7 @@ def create_schema() -> None:
                         f"ALTER TABLE {table} ADD COLUMN ai_generation_allowed BOOLEAN NOT NULL DEFAULT 1"
                     ))
                 # Entity types without these documents keep the generated form and have no market, procedure, contest or hunt.
-                for name in ("sheet_layout", "creation", "market", "procedure", "contest", "hunt"):
+                for name in ("sheet_layout", "creation", "market", "procedure", "contest", "hunt", "play_table"):
                     if table == "shreckworld_ontology_entities" and name not in columns:
                         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} JSON"))
                 # Until someone says otherwise, what a relationship points at belongs to its source.

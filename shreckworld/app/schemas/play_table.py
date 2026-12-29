@@ -45,7 +45,7 @@ class SheetRun(BaseModel):
     character: str
     rule: str
     outcome: RunOutcome
-    target: int | None = Field(description="What it was rolled against, when the rule has a step `target`.")
+    target: int | None = Field(description="What it was rolled against, when the rule has a step `target`; null for whom no member plays here.")
 
 
 class MessageRead(BaseModel):

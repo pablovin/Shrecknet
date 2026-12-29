@@ -140,7 +140,6 @@ class TurnsWrite(_Strict):
     entries: list[TurnWrite] = Field(min_length=1, max_length=200)
     dice: Dice | None = Field(default=None, description="Null when only the numbers count.")
     lowest_first: bool = False
-    sort: bool = Field(default=True, description="false keeps the order in which they are listed.")
 
     @model_validator(mode="after")
     def _each_once(self) -> "TurnsWrite":

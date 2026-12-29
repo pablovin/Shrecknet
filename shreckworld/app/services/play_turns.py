@@ -12,16 +12,15 @@ from app.services.play_dice import roll_command
 
 
 def arrange(before: dict | None, wanted: TurnsWrite, roll: Callable[[int], int]) -> dict:
-    """The order from what the Game Master sent. Who comes without a score is rolled for; `sort` puts the best first."""
+    """The order from what the Game Master sent. Who comes without a score is rolled for."""
     entries = []
     for one in wanted.entries:
         score = one.score
         if score is None:
             score = one.bonus + (roll_command(f"/r {wanted.dice}", roll).total if wanted.dice else 0)
         entries.append({"token_id": one.token_id, "score": score, "bonus": one.bonus})
-    if wanted.sort:
-        # On a tie the higher bonus goes first, then as they were listed.
-        entries.sort(key=lambda one: (one["score"] if wanted.lowest_first else -one["score"], -one["bonus"]))
+    # On a tie the higher bonus goes first, then as they were listed.
+    entries.sort(key=lambda one: (one["score"] if wanted.lowest_first else -one["score"], -one["bonus"]))
     if before is None or all(one.score is None for one in wanted.entries):
         return {"round": 1, "token_id": entries[0]["token_id"], "entries": entries}
     return _follow(before, entries)

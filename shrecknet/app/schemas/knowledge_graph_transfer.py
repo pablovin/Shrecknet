@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from app.schemas.knowledge_graph import MAX_BATCH_LINKS, MAX_BATCH_OBJECTS, KGObjectRead
 
@@ -36,6 +36,15 @@ class KGTransferObject(_Strict):
     values: dict[str, dict[str, Any]] = Field(
         default_factory=dict, description="Typed values by property name, then by value slot. A list entry's field "
                                           "that names a property holds `{\"property\": \"<name>\"}`.")
+    gm_only: bool = Field(default=False, description="Only Game Masters, admins and the owner may see it. In a file only when true.")
+
+    @model_serializer(mode="wrap")
+    def _mark_only_when_set(self, handler):
+        """A file without marks stays readable for servers that don't know them; one with marks they refuse."""
+        data = handler(self)
+        if not self.gm_only:
+            data.pop("gm_only", None)
+        return data
 
 
 class KGTransferLink(_Strict):

@@ -200,6 +200,9 @@ def test_setting_a_hunt_up(woods):
     strong = objects[GAWAIN]["values"].pop(ids["STR"])
     assert "has no STR" in call("gm", "POST", status=422, **base)["detail"]
     objects[GAWAIN]["values"][ids["STR"]] = strong
+    objects[GAWAIN]["gm_only"] = True
+    assert "Only Game Masters can see" in call("gm", "POST", status=422, **base)["detail"]
+    objects[GAWAIN]["gm_only"] = False
     hunt = call("gm", "POST", status=201, **base)
     assert [(one["id"], one["quarry_name"], one["phase"]) for one in call("8", "GET")["hunts"]] == [(hunt["id"], "Red fox", "begin")]
     call("gm", "DELETE", f"/{hunt['id']}?expected_revision=1", 204)

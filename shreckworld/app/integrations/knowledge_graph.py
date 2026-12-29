@@ -41,6 +41,8 @@ class KnowledgeGraphObject(BaseModel):
     # Master; who may roll a rule that writes to the object.
     can_edit: bool = False
     can_change_values: bool = False
+    # Only Game Masters, administrators and the owner can read it; everybody else gets a 404.
+    gm_only: bool = False
     # `KGLinkRead` items: id, relationship_id, direction, object_id, object_alias, object_entity_id
     links: list[dict] = []
 

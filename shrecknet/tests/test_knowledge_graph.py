@@ -26,7 +26,7 @@ from app.services.knowledge_graph_service import (
     KGNotFound,
     KnowledgeGraphService,
 )
-from app.services.knowledge_graph_store import LinkRejected, RevisionConflict
+from app.services.knowledge_graph_store import KnowledgeGraphStore, LinkRejected, RevisionConflict, Viewer
 
 KNIGHT, HORSE, ITEM, WEAPON = "e-knight", "e-horse", "e-item", "e-weapon"
 GLORY, SWORD, CHASTE, NAME_P, TAGS, WEIGHT = "p-glory", "p-sword", "p-chaste", "p-name", "p-tags", "p-weight"
@@ -191,27 +191,32 @@ class FakeStore:
                 "entity_id": node["entity_definition_id"], "alias": node["alias"], "text": node.get("text") or "",
                 "node_avatar_url": node.get("node_avatar_url"), "values": values, "owner_id": node["owner_id"],
                 "revision": node["revision"], "blueprint_revision": node["blueprint_revision"],
-                "created_at": node["created_at"], "updated_at": node["updated_at"], "let_go_at": node.get("let_go_at")}
+                "created_at": node["created_at"], "updated_at": node["updated_at"], "let_go_at": node.get("let_go_at"),
+                "gm_only": node.get("gm_only") or False}
 
-    async def get(self, ontology_id, object_id):
+    @staticmethod
+    def _visible(node, viewer):
+        return not node.get("gm_only") or viewer.sees_all or node["owner_id"] == viewer.user_id
+
+    async def get(self, ontology_id, object_id, viewer):
         node = self.nodes.get(object_id)
-        return self._out(node) if node and node["ontology_id"] == ontology_id else None
+        return self._out(node) if node and node["ontology_id"] == ontology_id and self._visible(node, viewer) else None
 
-    async def get_many(self, ontology_id, object_ids):
-        found = {object_id: await self.get(ontology_id, object_id) for object_id in object_ids}
+    async def get_many(self, ontology_id, object_ids, viewer):
+        found = {object_id: await self.get(ontology_id, object_id, viewer) for object_id in object_ids}
         return {object_id: item for object_id, item in found.items() if item}
 
-    async def named(self, ontology_id, wanted):
+    async def named(self, ontology_id, wanted, viewer):
         found = {}
         for node in sorted(self.nodes.values(), key=lambda n: (n["created_at"], n["entity_instance_id"])):
             pair = (node["entity_definition_id"], node["normalized_name"])
-            if node["ontology_id"] == ontology_id and pair in set(wanted):
+            if node["ontology_id"] == ontology_id and pair in set(wanted) and self._visible(node, viewer):
                 found.setdefault(pair, []).append({"id": node["entity_instance_id"], "alias": node["alias"],
                                                    "owner_id": node["owner_id"]})
         return found
 
-    async def list(self, ontology_id, *, entity_id, search, skip, limit):
-        rows = [n for n in self.nodes.values() if n["ontology_id"] == ontology_id
+    async def list(self, ontology_id, *, entity_id, search, skip, limit, viewer):
+        rows = [n for n in self.nodes.values() if n["ontology_id"] == ontology_id and self._visible(n, viewer)
                 and (entity_id is None or n["entity_definition_id"] == entity_id) and search in n["normalized_name"]]
         rows.sort(key=lambda n: (n["normalized_name"], n["entity_instance_id"]))
         out = []
@@ -219,15 +224,17 @@ class FakeStore:
             item = self._out(n)
             item["links"] = [{"id": e["id"], "relationship_id": e["relationship_id"], "name": e["name"],
                               "target_entity_id": self.nodes[e["target"]]["entity_definition_id"]}
-                             for e in self.edges if e["source"] == n["entity_instance_id"]]
+                             for e in self.edges if e["source"] == n["entity_instance_id"] and self._visible(self.nodes[e["target"]], viewer)]
             out.append(item)
         return out, len(rows)
 
-    async def links(self, ontology_id, object_id):
+    async def links(self, ontology_id, object_id, viewer):
         result = []
         for e in self.edges:
             if object_id in (e["source"], e["target"]):
                 other = self.nodes[e["target"] if e["source"] == object_id else e["source"]]
+                if not self._visible(other, viewer):
+                    continue
                 result.append({"id": e["id"], "relationship_id": e["relationship_id"], "name": e["name"],
                                "created_at": e["created_at"],
                                "direction": "outgoing" if e["source"] == object_id else "incoming",
@@ -465,7 +472,7 @@ async def test_deleted_entity_type_keeps_its_objects_flagged(world):
     read = await service.get_object(7, obj.id, actor=OWNER, token="t")
     assert read.entity_name == "Player Knight"
     assert {w.code for w in read.drift} == {"retired_entity_type", "retired_property"}
-    page = await service.list_objects(7, token="t")
+    page = await service.list_objects(7, actor=OWNER, token="t")
     assert page.total == 1 and page.items[0].drift_count == len(read.drift)
 
 
@@ -782,7 +789,7 @@ async def test_a_released_thing_waits_for_its_deletion_unless_something_links_to
     loose = await service.get_object(7, sword.id, actor=OWNER, token="t")
     let_go = datetime.fromisoformat(loose.let_go_at)
     assert datetime.fromisoformat(loose.deleted_after) == let_go + timedelta(days=90)
-    listed = (await service.list_objects(7, token="t", entity_id=WEAPON)).items
+    listed = (await service.list_objects(7, actor=OWNER, token="t", entity_id=WEAPON)).items
     assert [item.let_go_at for item in listed] == [loose.let_go_at]
     assert await delete_let_go_objects(store, 90, let_go + timedelta(days=89)) == []
     assert await delete_let_go_objects(store, 0, let_go + timedelta(days=9999)) == []            # 0 days: never
@@ -910,6 +917,8 @@ def test_a_request_without_changes_keeps_the_digest_it_had():
     digest = KnowledgeGraphService._digest(_outfit(), 1)
     assert digest == KnowledgeGraphService._digest(_outfit(changes=[], release=[]), 1)
     content = {**_outfit().model_dump(mode="json", exclude={"idempotency_key", "dry_run", "release", "changes"}), "owner_id": 1}
+    for item in content["objects"]:  # as before the field existed
+        assert item.pop("gm_only") is False
     assert digest == hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -946,3 +955,131 @@ async def test_the_batch_route_tells_new_from_repeated_and_names_the_bad_object(
         bad = await client.post(url, headers=headers, json=body)
         assert bad.status_code == 422 and bad.json()["detail"]["ref"] == "sword"
         assert (await client.post(url, headers=headers, json={**body, "owner_id": 2})).status_code == 403
+
+
+# -- "GM only" ------------------------------------------------------------------
+
+async def _hidden_horse(world):
+    """The owner's visible knight rides a horse that the owner's Game Master hid; Glory counts the horses."""
+    service = world["service"]
+    knight = await _knight(service)
+    horse = await service.create_object(7, KGObjectCreate(entity_id=HORSE, alias="Nightmare", gm_only=True),
+                                        actor=GAME_MASTER, token="t")
+    await service.create_link(7, knight.id, KGLinkCreate(relationship_id=RIDES, target_object_id=horse.id),
+                              actor=ADMIN, token="t")
+    return service, knight, horse
+
+
+@pytest.mark.asyncio
+async def test_a_hidden_object_exists_only_for_game_masters_admins_and_its_owner(world):
+    service, knight, horse = await _hidden_horse(world)
+    for actor in (GAME_MASTER, ADMIN):
+        assert (await service.get_object(7, horse.id, actor=actor, token="t")).gm_only is True
+        page = await service.list_objects(7, actor=actor, token="t")
+        assert page.total == 2 and [(item.alias, item.gm_only) for item in page.items] == [
+            ("Nightmare", True), ("Sir Percival", False)]
+        assert len((await service.get_object(7, knight.id, actor=actor, token="t")).links) == 1
+    link = (await service.get_object(7, knight.id, actor=ADMIN, token="t")).links[0]
+    for actor in (OWNER, OTHER):  # the knight's own player learns nothing either
+        with pytest.raises(KGNotFound):
+            await service.get_object(7, horse.id, actor=actor, token="t")
+        with pytest.raises(KGNotFound):
+            await service.export_object(7, horse.id, actor=actor, token="t")
+        with pytest.raises(KGNotFound):
+            await service.update_object(7, horse.id, KGObjectUpdate(expected_revision=1, gm_only=False), actor=actor, token="t")
+        with pytest.raises(KGNotFound):
+            await service.delete_object(7, horse.id, actor=actor)
+        page = await service.list_objects(7, actor=actor, token="t")
+        assert (page.total, [item.alias for item in page.items]) == (1, ["Sir Percival"])
+        assert (await service.list_objects(7, actor=actor, token="t", search="night")).total == 0
+        assert (await service.get_object(7, knight.id, actor=actor, token="t")).links == []
+        assert "Nightmare" not in (await service.export_object(7, knight.id, actor=actor, token="t")).model_dump_json()
+    with pytest.raises(KGNotFound, match="Link not found"):
+        await service.delete_link(7, knight.id, link.id, actor=OWNER)
+    with pytest.raises(KGNotFound, match="Target object not found"):
+        await service.create_link(7, knight.id, KGLinkCreate(relationship_id=RIDES, target_object_id=horse.id),
+                                  actor=OWNER, token="t")
+    assert len(world["store"].edges) == 1 and horse.id in world["store"].nodes
+
+
+@pytest.mark.asyncio
+async def test_a_batch_knows_no_hidden_object_of_somebody_else(world):
+    service, knight, horse = await _hidden_horse(world)
+    link = (await service.get_object(7, knight.id, actor=ADMIN, token="t")).links[0].id
+    new = [{"ref": "foal", "entity_id": HORSE, "alias": "Foal"}]
+    for body in ({"objects": new, "links": [{"relationship_id": SIRE, "source": {"ref": "foal"}, "target": {"object_id": horse.id}}]},
+                 {"changes": [{"object_id": horse.id, "expected_revision": 1, "values": {WEIGHT: {"current_value": 1}}}]},
+                 {"release": [{"object_id": knight.id, "link_id": link}]}):
+        with pytest.raises(KGNotFound):
+            await service.create_batch(7, KGBatchCreate.model_validate({"idempotency_key": "x", **body}), actor=OWNER, token="t")
+    assert len(world["store"].nodes) == 2 and len(world["store"].edges) == 1
+    made = await service.create_batch(7, KGBatchCreate.model_validate({"idempotency_key": "y", "owner_id": 1, "objects": [
+        {**new[0], "gm_only": True}]}), actor=GAME_MASTER, token="t")
+    foal = made.objects[0].object
+    assert foal.gm_only and (await service.get_object(7, foal.id, actor=OWNER, token="t")).alias == "Foal"  # the owner may
+    with pytest.raises(KGNotFound):
+        await service.get_object(7, foal.id, actor=OTHER, token="t")
+
+
+@pytest.mark.asyncio
+async def test_the_mark_is_set_and_taken_away_by_who_may_change_the_values(world):
+    service = world["service"]
+    obj = await _knight(service)
+    with pytest.raises(KGForbidden):
+        await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=1, gm_only=True), actor=OTHER, token="t")
+    for revision, (actor, mark) in enumerate(((GAME_MASTER, True), (ADMIN, False), (OWNER, True), (GAME_MASTER, False)), 1):
+        assert (await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=revision, gm_only=mark),
+                                            actor=actor, token="t")).gm_only is mark
+    # An edit that doesn't name the mark keeps it, and an object from before the mark is everybody's.
+    await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=5, gm_only=True), actor=OWNER, token="t")
+    kept = await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=6, alias="P."), actor=OWNER, token="t")
+    assert kept.gm_only is True
+    del world["store"].nodes[obj.id]["gm_only"]
+    assert (await service.get_object(7, obj.id, actor=OTHER, token="t")).gm_only is False
+
+
+@pytest.mark.asyncio
+async def test_a_formula_counts_only_what_the_reader_may_see(world):
+    service, data = world["service"], world["blueprint"]
+    next(p for p in data["properties"] if p["id"] == GLORY)["value_schema"]["current_value"]["formula"] = {
+        "default": [{"property": "Weight", "linked": {"relationship": "owns", "entity": "Weapon"}}, 0]}
+    knight, sword, _ = await _owned(world)
+    await service.update_object(7, sword.id, KGObjectUpdate(
+        expected_revision=sword.revision, gm_only=True, values={WEIGHT: {"current_value": 4}}), actor=ADMIN, token="t")
+    world["store"].nodes[sword.id]["owner_id"] = GAME_MASTER.id
+    seen = {actor.id: (await service.get_object(7, knight.id, actor=actor, token="t")).values[GLORY]["current_value"]
+            for actor in (OWNER, OTHER, ADMIN, GAME_MASTER)}
+    assert seen == {1: 0, 2: 0, 3: 4, 4: 4}
+
+
+@pytest.mark.asyncio
+async def test_every_read_of_the_store_asks_for_the_mark():
+    """The Cypher itself: no read leaves the mark out, and each passes on whom it is for."""
+    asked = []
+
+    class Result:
+        async def single(self):
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    class Session:
+        async def run(self, query, **params):
+            asked.append((query, params))
+            return Result()
+
+    store, viewer = KnowledgeGraphStore(Session()), Viewer(5, sees_all=False)
+    await store.get(7, "a", viewer)
+    await store.get_many(7, ["a"], viewer)
+    await store.named(7, [(KNIGHT, "x")], viewer)
+    await store.links(7, "a", viewer)
+    await store.list(7, entity_id=None, search="", skip=0, limit=5, viewer=viewer)
+    assert len(asked) == 6
+    for query, params in asked:
+        assert ".gm_only, false) OR $sees_all" in query and "{_visible" not in query
+        assert (params["viewer_id"], params["sees_all"]) == (5, False)
+    assert "coalesce(t.gm_only" in asked[-1][0]

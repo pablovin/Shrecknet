@@ -2,8 +2,9 @@
 
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:
-every signed-in user may read a world's objects; only the owner or an admin may
-change or delete one, except that a Game Master may change the values and the pictures of any, may create
+every signed-in user may read a world's objects, except that one marked `gm_only` exists only for its owner,
+Game Masters and admins (the store leaves it out of every read, links and formulas included); only the owner or an admin may
+change or delete one, except that a Game Master may change the values, the pictures and the mark of any, may create
 objects for another user, and in a batch may give any object new things and let its things go. Blueprint drift is
 reported, never migrated. Values with a formula are calculated on every
 read and never stored (`knowledge_graph_formulas`). A batch creates several objects and their links in one
@@ -64,6 +65,7 @@ from app.services.knowledge_graph_store import (
     LinkRejected,
     RevisionConflict,
     StoredBatch,
+    Viewer,
     encode_values,
 )
 from app.services.media_service import MAX_BACKDROP_SIZE, ImageValidationError, MediaService
@@ -116,6 +118,10 @@ def _is_game_master(actor: User) -> bool:
     return role.lower() == UserRole.GM.value
 
 
+def _viewer(actor: User) -> Viewer:
+    return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor))
+
+
 class KnowledgeGraphService:
     def __init__(self, sql_session: AsyncSession, store: KnowledgeGraphStore,
                  blueprint_loader: BlueprintLoader = fetch_blueprint):
@@ -131,8 +137,8 @@ class KnowledgeGraphService:
     async def _blueprint(self, ontology_id: int, token: str, retired_ids: Iterable[str] = ()) -> rules.BlueprintView:
         return rules.BlueprintView(await self._load_blueprint(ontology_id, token, retired_ids))
 
-    async def _object(self, ontology_id: int, object_id: str) -> dict[str, Any]:
-        obj = await self.store.get(ontology_id, object_id)
+    async def _object(self, ontology_id: int, object_id: str, actor: User) -> dict[str, Any]:
+        obj = await self.store.get(ontology_id, object_id, _viewer(actor))
         if obj is None:
             raise KGNotFound("Object not found")
         return obj
@@ -149,13 +155,13 @@ class KnowledgeGraphService:
         return self._can_edit(obj, actor) or _is_game_master(actor)
 
     def _require_update(self, obj: dict[str, Any], actor: User, payload: KGObjectUpdate) -> None:
-        """A Game Master writes values and the portrait of any object and nothing else of it."""
+        """A Game Master writes values, the portrait and the `gm_only` mark of any object and nothing else of it."""
         if self._can_edit(obj, actor):
             return
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
-        if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url"}:
-            raise KGForbidden("A Game Master can change only the values and the portrait of someone else's object")
+        if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url", "gm_only"}:
+            raise KGForbidden("A Game Master can change only the values, the portrait and the "GM only" mark of someone else's object")
 
     @staticmethod
     def _encode(values: dict[str, Any]) -> str:
@@ -165,10 +171,11 @@ class KnowledgeGraphService:
         return encoded
 
     async def _calculate(self, ontology_id: int, obj: dict[str, Any], links: list[dict[str, Any]],
-                         blueprint: rules.BlueprintView,
+                         blueprint: rules.BlueprintView, viewer: Viewer,
                          data: formulas.KnownData | None = None) -> list[formulas.Result]:
         """The object's calculated values; reads linked objects only when a formula follows a link.
 
+        What the viewer may not see doesn't count, so that no result gives it away.
         `data` holds objects and links that are known already (those of a batch, stored or not).
         """
         if not formulas.has_formulas(blueprint, obj["entity_id"]):
@@ -179,14 +186,14 @@ class KnowledgeGraphService:
                 return formulas.calculate(blueprint, data, obj["id"])
             except formulas.NeedsData as needed:
                 if needed.links_of is not None:
-                    data.links[needed.links_of] = await self.store.links(ontology_id, needed.links_of)
+                    data.links[needed.links_of] = await self.store.links(ontology_id, needed.links_of, viewer)
                 else:
-                    found = await self.store.get_many(ontology_id, needed.object_ids)
+                    found = await self.store.get_many(ontology_id, needed.object_ids, viewer)
                     data.objects.update({object_id: found.get(object_id) for object_id in needed.object_ids})
 
     async def _read(self, obj: dict[str, Any], links: list[dict[str, Any]], blueprint: rules.BlueprintView,
                     actor: User, data: formulas.KnownData | None = None) -> KGObjectRead:
-        results = await self._calculate(obj["ontology_id"], obj, links, blueprint, data)
+        results = await self._calculate(obj["ontology_id"], obj, links, blueprint, _viewer(actor), data)
         values = formulas.with_results(obj["values"], results)
         outgoing = [{"id": link["id"], "relationship_id": link["relationship_id"], "name": link.get("name"),
                      "target_entity_id": link.get("object_entity_id")}
@@ -205,34 +212,36 @@ class KnowledgeGraphService:
             links=[KGLinkRead(**{**link, "name": blueprint.name_of(link["relationship_id"]) or link.get("name")})
                    for link in links],
             created_at=obj.get("created_at"), updated_at=obj.get("updated_at"), let_go_at=obj.get("let_go_at"),
-            deleted_after=None if links else deletion_time(obj.get("let_go_at"),
+            gm_only=obj["gm_only"], deleted_after=None if links else deletion_time(obj.get("let_go_at"),
                                                            get_settings().knowledge_graph_let_go_days),
         )
 
     async def _full_read(self, ontology_id: int, obj: dict[str, Any], actor: User, token: str) -> KGObjectRead:
-        links = await self.store.links(ontology_id, obj["id"])
+        links = await self.store.links(ontology_id, obj["id"], _viewer(actor))
         retired = [obj["entity_id"], *obj["values"], *(link["relationship_id"] for link in links)]
         blueprint = await self._blueprint(ontology_id, token, retired)
         return await self._read(obj, links, blueprint, actor)
 
     # -- objects --------------------------------------------------------
-    async def list_objects(self, ontology_id: int, *, token: str, entity_id: str | None = None,
+    async def list_objects(self, ontology_id: int, *, actor: User, token: str, entity_id: str | None = None,
                            search: str | None = None, skip: int = 0, limit: int = 50) -> KGObjectPage:
         await self._require_ontology(ontology_id)
         blueprint = await self._blueprint(ontology_id, token)
         rows, total = await self.store.list(ontology_id, entity_id=entity_id,
-                                            search=_normalized_name(search or ""), skip=skip, limit=limit)
+                                            search=_normalized_name(search or ""), skip=skip, limit=limit,
+                                            viewer=_viewer(actor))
         items = [KGObjectSummary(
             id=row["id"], ontology_id=row["ontology_id"], entity_id=row["entity_id"], alias=row["alias"],
             node_avatar_url=row.get("node_avatar_url"), owner_id=row.get("owner_id"), revision=row["revision"],
             blueprint_revision=row["blueprint_revision"],
             drift_count=len(rules.drift(blueprint, row["entity_id"], row["values"], row.get("links") or [])),
-            updated_at=row.get("updated_at"), let_go_at=row.get("let_go_at")) for row in rows]
+            updated_at=row.get("updated_at"), let_go_at=row.get("let_go_at"),
+            gm_only=row["gm_only"]) for row in rows]
         return KGObjectPage(items=items, total=total, blueprint_revision=blueprint.revision)
 
     async def get_object(self, ontology_id: int, object_id: str, *, actor: User, token: str) -> KGObjectRead:
         await self._require_ontology(ontology_id)
-        return await self._full_read(ontology_id, await self._object(ontology_id, object_id), actor, token)
+        return await self._full_read(ontology_id, await self._object(ontology_id, object_id, actor), actor, token)
 
     async def create_object(self, ontology_id: int, payload: KGObjectCreate, *, actor: User,
                             token: str) -> KGObjectRead:
@@ -258,25 +267,25 @@ class KnowledgeGraphService:
             "entity_definition_id": payload.entity_id, "alias": alias, "normalized_name": _normalized_name(alias),
             "text": payload.text, "node_avatar_url": payload.node_avatar_url, "properties": self._encode(values),
             "owner_id": owner_id, "created_by": actor.id, "updated_by": actor.id, "revision": 1,
-            "blueprint_revision": blueprint.revision, "created_at": now, "updated_at": now,
+            "blueprint_revision": blueprint.revision, "created_at": now, "updated_at": now, "gm_only": payload.gm_only,
         }
 
     async def _written_values(self, ontology_id: int, obj: dict[str, Any], values: dict[str, Any],
-                              blueprint: rules.BlueprintView) -> dict[str, dict]:
+                              blueprint: rules.BlueprintView, actor: User) -> dict[str, dict]:
         """Values sent for a stored object, checked and without the ones that are calculated."""
         written, errors = rules.validate_written_values(blueprint, obj["entity_id"], values)
         if errors:
             raise KGInvalid({"message": "Invalid object values", "errors": errors})
         if any(rules.formula_slots(blueprint.properties[pid]) for pid in written):
-            links = await self.store.links(ontology_id, obj["id"])
-            results = await self._calculate(ontology_id, obj, links, blueprint)
+            links = await self.store.links(ontology_id, obj["id"], _viewer(actor))
+            results = await self._calculate(ontology_id, obj, links, blueprint, _viewer(actor))
             written = formulas.keep_typed(written, obj["values"], results)
         return written
 
     async def update_object(self, ontology_id: int, object_id: str, payload: KGObjectUpdate, *, actor: User,
                             token: str) -> KGObjectRead:
         await self._require_ontology(ontology_id)
-        obj = await self._object(ontology_id, object_id)
+        obj = await self._object(ontology_id, object_id, actor)
         self._require_update(obj, actor, payload)
         if obj["revision"] != payload.expected_revision:
             raise KGConflict("Object revision conflict; reload before editing")
@@ -284,7 +293,7 @@ class KnowledgeGraphService:
         if overlap:
             raise KGInvalid(f"Properties both written and removed: {sorted(overlap)}")
         blueprint = await self._blueprint(ontology_id, token)
-        written = await self._written_values(ontology_id, obj, payload.values, blueprint)
+        written = await self._written_values(ontology_id, obj, payload.values, blueprint, actor)
         values = dict(obj["values"])
         for pid in payload.remove_property_ids:
             values.pop(pid, None)
@@ -303,6 +312,8 @@ class KnowledgeGraphService:
             changes["text"] = payload.text
         if "node_avatar_url" in fields:
             changes["node_avatar_url"] = payload.node_avatar_url
+        if payload.gm_only is not None:
+            changes["gm_only"] = payload.gm_only
         try:
             updated = await self.store.update(ontology_id, object_id, payload.expected_revision, changes)
         except RevisionConflict as exc:
@@ -319,7 +330,7 @@ class KnowledgeGraphService:
         replaces stays on disk: an imported copy of the object may show the same file.
         """
         await self._require_ontology(ontology_id)
-        obj = await self._object(ontology_id, object_id)
+        obj = await self._object(ontology_id, object_id, actor)
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its pictures")
         if obj["revision"] != expected_revision:
@@ -347,7 +358,7 @@ class KnowledgeGraphService:
                 expected_revision=expected_revision, **change), actor=actor, token=token)
         except Exception:
             # The answer can fail after the object was saved; then the file is in use.
-            if stored_in(await self.store.get(ontology_id, object_id)) != url:
+            if stored_in(await self.store.get(ontology_id, object_id, _viewer(actor))) != url:
                 file.unlink(missing_ok=True)
             raise
 
@@ -364,7 +375,7 @@ class KnowledgeGraphService:
 
     async def delete_object(self, ontology_id: int, object_id: str, *, actor: User) -> None:
         await self._require_ontology(ontology_id)
-        self._require_edit(await self._object(ontology_id, object_id), actor)
+        self._require_edit(await self._object(ontology_id, object_id, actor), actor)
         if not await self.store.delete(ontology_id, object_id):
             raise KGNotFound("Object not found")
 
@@ -372,9 +383,9 @@ class KnowledgeGraphService:
     async def create_link(self, ontology_id: int, object_id: str, payload: KGLinkCreate, *, actor: User,
                           token: str) -> KGObjectRead:
         await self._require_ontology(ontology_id)
-        source = await self._object(ontology_id, object_id)
+        source = await self._object(ontology_id, object_id, actor)
         self._require_edit(source, actor)
-        target = await self.store.get(ontology_id, payload.target_object_id)
+        target = await self.store.get(ontology_id, payload.target_object_id, _viewer(actor))
         if target is None:
             raise KGNotFound("Target object not found")
         blueprint = await self._blueprint(ontology_id, token)
@@ -409,8 +420,9 @@ class KnowledgeGraphService:
 
     async def delete_link(self, ontology_id: int, object_id: str, link_id: str, *, actor: User) -> None:
         await self._require_ontology(ontology_id)
-        self._require_edit(await self._object(ontology_id, object_id), actor)
-        if not await self.store.delete_link(ontology_id, object_id, link_id):
+        self._require_edit(await self._object(ontology_id, object_id, actor), actor)
+        links = await self.store.links(ontology_id, object_id, _viewer(actor))
+        if all(link["id"] != link_id for link in links) or not await self.store.delete_link(ontology_id, object_id, link_id):
             raise KGNotFound("Link not found")
 
     # -- several objects at once -------------------------------------------
@@ -454,13 +466,15 @@ class KnowledgeGraphService:
             new[item.ref] = self._as_object(node)
         data = formulas.KnownData(objects={obj["id"]: obj for obj in new.values()},
                                   links={obj["id"]: [] for obj in new.values()})
+        viewer = _viewer(actor)
 
         async def stored(object_id: str) -> dict[str, Any]:
             if data.objects.get(object_id) is None:
-                obj = await self.store.get(ontology_id, object_id)
+                obj = await self.store.get(ontology_id, object_id, viewer)
                 if obj is None:
                     raise KGNotFound("Object not found")
-                data.objects[object_id], data.links[object_id] = obj, await self.store.links(ontology_id, object_id)
+                data.objects[object_id] = obj
+                data.links[object_id] = await self.store.links(ontology_id, object_id, viewer)
             return data.objects[object_id]
 
         releases = []
@@ -493,7 +507,7 @@ class KnowledgeGraphService:
                 raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
             if obj["revision"] != item.expected_revision:
                 raise KGConflict("Object revision conflict; reload before editing")
-            values = {**obj["values"], **await self._written_values(ontology_id, obj, item.values, blueprint)}
+            values = {**obj["values"], **await self._written_values(ontology_id, obj, item.values, blueprint, actor)}
             now = _now()
             changes.append(BatchChange(obj["id"], item.expected_revision, {
                 "properties": self._encode(values), "blueprint_revision": blueprint.revision, "updated_at": now,
@@ -539,6 +553,9 @@ class KnowledgeGraphService:
         for later in ("release", "changes"):  # as before the field existed, for requests repeated since
             if not content.get(later):
                 content.pop(later, None)
+        for item in content.get("objects") or []:
+            if not item.get("gm_only"):
+                item.pop("gm_only", None)
         return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     @staticmethod
@@ -547,7 +564,7 @@ class KnowledgeGraphService:
         return {"id": node["entity_instance_id"], "entity_id": node["entity_definition_id"],
                 "values": json.loads(node["properties"]),
                 **{key: node[key] for key in ("ontology_id", "alias", "text", "node_avatar_url", "owner_id", "revision",
-                                              "blueprint_revision", "created_at", "updated_at")}}
+                                              "blueprint_revision", "created_at", "updated_at", "gm_only")}}
 
     @classmethod
     def _add_link(cls, links: dict[str, list[dict[str, Any]]], link: BatchLink, source: dict[str, Any],
@@ -576,7 +593,7 @@ class KnowledgeGraphService:
             raise KGConflict("This idempotency key was already used for another request")
         change, changes = (payload.change, payload.changes) if payload else (None, [])
         wanted = [*done.object_ids.values(), *(item.object_id for item in (payload.all_changes() if payload else []))]
-        found = await self.store.get_many(ontology_id, wanted)
+        found = await self.store.get_many(ontology_id, wanted, _viewer(actor))
         reads = {object_id: await self._full_read(ontology_id, found[object_id], actor, token)
                  for object_id in wanted if object_id in found}
         return KGBatchRead(created=False, changed=reads.get(change.object_id) if change else None,
@@ -585,10 +602,10 @@ class KnowledgeGraphService:
                                     for ref, object_id in done.object_ids.items() if object_id in reads])
 
     # -- export and import -------------------------------------------------
-    async def export_object(self, ontology_id: int, object_id: str, *, token: str) -> KGTransferFile:
-        """The object and what belongs to it as a file of names (`knowledge_graph_transfer`)."""
+    async def export_object(self, ontology_id: int, object_id: str, *, actor: User, token: str) -> KGTransferFile:
+        """The object and what belongs to it as a file of names (`knowledge_graph_transfer`), as far as the caller may see it."""
         await self._require_ontology(ontology_id)
-        root = await self._object(ontology_id, object_id)
+        root = await self._object(ontology_id, object_id, actor)
         blueprint = await self._blueprint(ontology_id, token)
         if root["entity_id"] not in blueprint.entities:
             raise KGInvalid("The object's entity type was removed from the blueprint")
@@ -599,7 +616,7 @@ class KnowledgeGraphService:
                 continue
             followed.add(source_id)
             targets = []
-            for link in await self.store.links(ontology_id, source_id):
+            for link in await self.store.links(ontology_id, source_id, _viewer(actor)):
                 ends = [(source_id, objects[source_id]["alias"]), (link["object_id"], link["object_alias"])]
                 (start, start_alias), (end, end_alias) = ends if link["direction"] == "outgoing" else ends[::-1]
                 links[link["id"]] = {"relationship_id": link["relationship_id"], "name": link["name"],
@@ -615,7 +632,8 @@ class KnowledgeGraphService:
                       or blueprint.is_a(root["entity_id"], link["object_entity_id"])):
                     continue  # another character, who is not this one's own
                 targets.append(end)
-            objects.update(await self.store.get_many(ontology_id, [i for i in targets if i not in objects]))
+            objects.update(await self.store.get_many(ontology_id, [i for i in targets if i not in objects],
+                                                         _viewer(actor)))
             if len(objects) > MAX_BATCH_OBJECTS or len(links) > MAX_BATCH_LINKS:
                 raise KGInvalid(f"More than {MAX_BATCH_OBJECTS} objects or {MAX_BATCH_LINKS} links belong to "
                                 f"{root['alias']}: too many for one file")
@@ -640,7 +658,7 @@ class KnowledgeGraphService:
             if done is not None:
                 return self._import_read(payload, await self._repeated_batch(ontology_id, None, done, digest, actor, token))
         blueprint = await self._blueprint(ontology_id, token)
-        plan = await self._import_plan(ontology_id, payload, blueprint)
+        plan = await self._import_plan(ontology_id, payload, blueprint, _viewer(actor))
         decided = {"file": digest, "blueprint": blueprint.revision,
                    "objects": [item.model_dump(include={"ref", "action", "object_id"}) for item in plan.objects]}
         preview = hashlib.sha256(json.dumps(decided, sort_keys=True).encode()).hexdigest()
@@ -655,7 +673,7 @@ class KnowledgeGraphService:
         batch = await self._make_batch(ontology_id, KGBatchCreate.model_validate({
             "idempotency_key": payload.idempotency_key, "dry_run": payload.dry_run,
             "objects": [{"ref": item.ref, "entity_id": plan.entity_ids[item.ref], "alias": item.alias, "text": item.text,
-                         "node_avatar_url": item.node_avatar_url, "values": plan.values[item.ref]}
+                         "node_avatar_url": item.node_avatar_url, "gm_only": item.gm_only, "values": plan.values[item.ref]}
                         for item in payload.file.objects if item.ref in plan.values],
             "links": [{"relationship_id": link["relationship_id"], "source": end(link["source"]),
                        "target": end(link["target"])} for link in plan.links]}),
@@ -663,7 +681,7 @@ class KnowledgeGraphService:
         return self._import_read(payload, batch, plan, preview if payload.dry_run else None)
 
     async def _import_plan(self, ontology_id: int, payload: KGImportCreate,
-                           blueprint: rules.BlueprintView) -> transfer.ImportPlan:
+                           blueprint: rules.BlueprintView, viewer: Viewer) -> transfer.ImportPlan:
         """Find what the world already has and let `knowledge_graph_transfer` decide."""
         file = payload.file
         types = {item.ref: blueprint.entity_named(item.entity) for item in file.objects}
@@ -674,14 +692,14 @@ class KnowledgeGraphService:
         if unknown := set(payload.use) - (set(entity_ids) - {file.root}):
             raise KGInvalid(f"`use` can't decide about {sorted(unknown)}: the imported object itself is always new, and "
                             "the others must be in the file and have a type that this world knows")
-        chosen = await self.store.get_many(ontology_id, [i for i in payload.use.values() if i is not None])
+        chosen = await self.store.get_many(ontology_id, [i for i in payload.use.values() if i is not None], viewer)
         for ref, object_id in payload.use.items():
             if object_id is not None and (object_id not in chosen or not blueprint.is_a(
                     chosen[object_id]["entity_id"], entity_ids[ref])):
                 raise KGInvalid(f"`use` names no object of the type of {ref!r} in this world")
         names = {item.ref: (entity_ids[item.ref], _normalized_name(item.alias))
                  for item in file.objects if item.ref in entity_ids}
-        found = await self.store.named(ontology_id, names.values())
+        found = await self.store.named(ontology_id, names.values(), viewer)
         matches = {ref: [KGImportMatch(**match) for match in found.get(name, [])] for ref, name in names.items()}
         return transfer.plan_import(blueprint, file, entity_ids, matches, payload.use)
 

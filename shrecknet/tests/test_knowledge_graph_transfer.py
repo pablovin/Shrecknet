@@ -113,7 +113,7 @@ def _actions(result):
 
 @pytest.mark.asyncio
 async def test_a_file_holds_what_belongs_to_the_object_by_name_and_no_ids(knight):
-    file = await knight["service"].export_object(7, knight["ids"]["enid"], token="t")
+    file = await knight["service"].export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     enid = file.objects[0]
     assert file.root == enid.ref and (enid.entity, enid.alias, enid.text) == ("Player Knight", "Dame Enid", "Her story.")
     assert enid.values == {
@@ -140,7 +140,7 @@ async def test_calculated_values_are_not_in_the_file_and_removed_properties_are_
         _prop("p-blade", KNIGHT, "Blade")]
     data["relationships"] = [r for r in data["relationships"] if r["id"] != RIDES]
     knight["retired"] = {NAME_P: {"name": "Homeland"}, SWORD: {"name": "Sword"}, RIDES: {"name": "rides"}}
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     assert next(item for item in file.objects if item.alias == "Sword").values == {"Weight": {"current_value": 3}}
     assert file.objects[0].values == {
         "Tags": {"current_value": ["pious"]},
@@ -152,10 +152,33 @@ async def test_calculated_values_are_not_in_the_file_and_removed_properties_are_
 
 
 @pytest.mark.asyncio
+async def test_a_hidden_object_stays_hidden_in_another_world_and_out_of_the_files_of_others(knight):
+    service, ids = knight["service"], knight["ids"]
+    plain = await service.export_object(7, ids["enid"], actor=OTHER, token="t")
+    assert "gm_only" not in plain.model_dump_json()  # so that older servers can still read it
+    for node in (ids["grey"], ids["manor"]):
+        knight["store"].nodes[node]["gm_only"] = True
+    theirs = await service.export_object(7, ids["enid"], actor=OTHER, token="t")
+    assert {"Grey", "Old Grey", "Winterbourne"} & {item.alias for item in theirs.objects} == set()
+    assert "Grey" not in theirs.model_dump_json() and "Winterbourne" not in theirs.model_dump_json()
+    mine = await service.export_object(7, ids["enid"], actor=OWNER, token="t")
+    assert {item.alias for item in mine.objects if item.gm_only} == {"Grey", "Winterbourne"}
+    await _import(service, mine)
+    copies = {node["alias"]: node["gm_only"] for node in knight["store"].nodes.values() if node["ontology_id"] == 9}
+    assert copies["Grey"] is True and copies["Winterbourne"] is True and copies["Dame Enid"] is False
+    # A preview for somebody else names no hidden object of this world, not even one that is chosen by its id.
+    seen = await service.import_objects(7, _request(mine, "p", dry_run=True), actor=OTHER, token="t")
+    assert next(item for item in seen.objects if item.alias == "Winterbourne").matches == []
+    with pytest.raises(KGInvalid):
+        ref = next(item.ref for item in mine.objects if item.alias == "Winterbourne")
+        await service.import_objects(7, _request(mine, "q", dry_run=True, use={ref: ids["manor"]}), actor=OTHER, token="t")
+
+
+@pytest.mark.asyncio
 async def test_too_much_for_one_file_is_refused(knight, monkeypatch):
     monkeypatch.setattr("app.services.knowledge_graph_service.MAX_BATCH_OBJECTS", 3)
     with pytest.raises(KGInvalid, match="too many for one file"):
-        await knight["service"].export_object(7, knight["ids"]["enid"], token="t")
+        await knight["service"].export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
 
 
 # -- import ---------------------------------------------------------------------
@@ -163,7 +186,7 @@ async def test_too_much_for_one_file_is_refused(knight, monkeypatch):
 @pytest.mark.asyncio
 async def test_an_import_into_another_world_loses_nothing(knight):
     service, store = knight["service"], knight["store"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     before = len(store.nodes)
     seen, made = await _import(service, file)
     assert made.created and _actions(seen) == _actions(made) == dict.fromkeys(_actions(made), "create")
@@ -171,14 +194,14 @@ async def test_an_import_into_another_world_loses_nothing(knight):
     assert made.object.owner_id == OTHER.id and made.object.ontology_id == 9
     entries = made.object.values["y-bonuses"]["current_value"]
     assert [(item["amount"], item["on"]) for item in entries] == [(5, "y-sword"), (-5, "Skill")]
-    again = await service.export_object(9, made.object.id, token="t")
+    again = await service.export_object(9, made.object.id, actor=OWNER, token="t")
     assert again.model_dump(exclude={"left_out"}) == file.model_dump(exclude={"left_out"})
 
 
 @pytest.mark.asyncio
 async def test_only_shared_objects_are_linked_to_the_ones_a_world_has(knight):
     service = knight["service"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     theirs = await _make(service, "x-manor", " winterbourne ", ontology=9, actor=OWNER)
     await _make(service, "x-manor", "Winterbourne", ontology=9, actor=OWNER)                  # the older one is taken
     blade = await _make(service, "x-weapon", "Sword", ontology=9, actor=OWNER)
@@ -195,7 +218,7 @@ async def test_only_shared_objects_are_linked_to_the_ones_a_world_has(knight):
 @pytest.mark.asyncio
 async def test_the_caller_decides_about_each_object(knight):
     service = knight["service"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     refs = {item.alias: item.ref for item in file.objects}
     await _make(service, "x-manor", "Winterbourne", ontology=9)
     horse = await _make(service, "x-horse", "Grey the Second", ontology=9)
@@ -212,7 +235,7 @@ async def test_the_caller_decides_about_each_object(knight):
 @pytest.mark.asyncio
 async def test_what_the_other_blueprint_has_no_place_for_is_left_out_and_listed(knight):
     service, data = knight["service"], knight["blueprint 9"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     data["entities"] = [e for e in data["entities"] if e["id"] != "x-horse"]
     data["properties"] = [p for p in data["properties"] if p["id"] != "y-name"]
     sword = next(p for p in data["properties"] if p["id"] == "y-sword")
@@ -239,7 +262,7 @@ async def test_what_the_other_blueprint_has_no_place_for_is_left_out_and_listed(
 @pytest.mark.asyncio
 async def test_nothing_is_stored_without_a_preview_that_still_holds(knight):
     service, store = knight["service"], knight["store"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     before = len(store.nodes)
     with pytest.raises(KGConflict, match="preview"):
         await service.import_objects(9, _request(file), actor=OTHER, token="t")
@@ -253,7 +276,7 @@ async def test_nothing_is_stored_without_a_preview_that_still_holds(knight):
 @pytest.mark.asyncio
 async def test_a_repeated_import_makes_nothing_twice(knight):
     service, store = knight["service"], knight["store"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     seen, made = await _import(service, file)
     count = len(store.nodes)
     again = await service.import_objects(9, _request(file, preview=seen.preview), actor=OTHER, token="t")
@@ -266,7 +289,7 @@ async def test_a_repeated_import_makes_nothing_twice(knight):
 @pytest.mark.asyncio
 async def test_only_game_masters_import_for_someone_else(knight):
     service = knight["service"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     with pytest.raises(KGForbidden):
         await service.import_objects(9, _request(file, dry_run=True, owner_id=1), actor=OTHER, token="t")
     _, made = await _import(service, file, actor=GAME_MASTER, owner_id=1)
@@ -276,7 +299,7 @@ async def test_only_game_masters_import_for_someone_else(knight):
 @pytest.mark.asyncio
 async def test_a_newer_file_is_refused_and_so_is_one_with_unknown_refs(knight):
     service = knight["service"]
-    file = await service.export_object(7, knight["ids"]["enid"], token="t")
+    file = await service.export_object(7, knight["ids"]["enid"], actor=OWNER, token="t")
     with pytest.raises(KGInvalid, match="newer"):
         await service.import_objects(9, _request(file.model_copy(update={"format_version": 2}), dry_run=True),
                                      actor=OTHER, token="t")

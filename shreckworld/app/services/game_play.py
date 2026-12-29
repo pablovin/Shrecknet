@@ -12,7 +12,7 @@ Business rules (Documentation/Architecture/GAME_ENGINE_PLAY.md):
 - any member who can read the object sees which rules apply and its live rolls; only the
   object's owner (Shrecknet's `can_edit`, which includes administrators) or a Game Master may
   roll for it;
-- a roll with `gm_only` is seen by Game Masters and by who rolled it, in the logs and as dice (decision 14);
+- a roll with `gm_only` is seen by Game Masters and by who rolled it, in the logs and as dice (decision 14); every roll that reads a `gm_only` object is one;
 - live dice are always rolled on the server (never fixed); calls resolve to entries of the same
   version; every run appends one `live` record with the world, version and definition;
 - write-back (slice 2, decisions 7-12): the matched outcomes' effects are absolute values; a rule

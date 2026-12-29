@@ -1532,6 +1532,21 @@ def test_a_roll_for_game_masters_is_hidden_from_the_others(world):
     assert [item["id"] for item in client.get(f"{BASE}/executions?mode=live", headers=headers).json()["items"]] == [public["id"]]
 
 
+def test_a_roll_that_reads_a_hidden_object_is_hidden(world, kg_objects):
+    """The record names the object, so the roll is secret without being asked to be."""
+    client, headers, ids, rolls = world
+    version_id, definitions = _publish(client, headers, _create(client, headers))
+    kg_objects["obj-percival"]["gm_only"] = True
+    _as("gm", "2")
+    rolls.append(3)
+    body = {"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}, "version_id": version_id}
+    made = client.post(f"{PLAY}/rules/{definitions['Unopposed Roll']}/runs", headers=headers, json=body)
+    assert made.status_code == 201 and made.json()["gm_only"] is True, made.text
+    assert len(client.get(f"{PLAY}/dice", headers=headers).json()["items"]) == 1
+    _as("player", "4")
+    assert client.get(f"{PLAY}/dice", headers=headers).json()["items"] == []
+
+
 def test_everybody_has_a_dice_colour_and_can_change_it(world):
     client, headers, ids, rolls = world
     url = "/api/v1/game-engine/dice-colour"

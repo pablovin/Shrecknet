@@ -96,6 +96,8 @@ def create(call: common.Call, payload: HuntCreate) -> GameHunt:
         raise HTTPException(422, "Nobody hunts twice")
     blueprint = rules.world_blueprint(session, ontology_id)
     objects = [call.read_object(ontology_id, object_id, call.token).model_dump() for object_id in payload.hunters]
+    for obj in objects:
+        common.require_public(obj)
     owners = {next((eid for eid in blueprint.lineage(str(obj["entity_id"])) if blueprint.entities[eid].get("has_hunt")), None) for obj in objects}
     if len(owners) != 1 or None in owners:
         raise HTTPException(422, "The hunters need one type that has hunts")

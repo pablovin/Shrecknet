@@ -37,13 +37,15 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
         session.commit()
         table = here.id
     read_by: list[tuple[str, str]] = []
+    led: list[tuple[str, int | None]] = []
 
-    def read(_, object_id, token):
+    def read(_, object_id, token, table_id=None):
         from app.integrations.knowledge_graph import KnowledgeGraphObject
         found = kg_objects.get(object_id)
         if found is None or found.get("gm_only") and token == ASKER:
             raise HTTPException(404, "Object not found in this world")
         read_by.append((object_id, token))
+        led.append((object_id, table_id))
         return KnowledgeGraphObject.model_validate(found)
 
     monkeypatch.setattr("app.api.routers.play_table.read_kg_object", read)
@@ -51,7 +53,7 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
 
     class Duel:
         url = f"/api/v1/shrecktables/tables/{table}/play"
-        reads, dice, objects, sword = read_by, rolls, kg_objects, ids["Sword"]
+        reads, dice, objects, sword, with_table, id = read_by, rolls, kg_objects, ids["Sword"], led, table
         rule = definitions["Opposed Roll"]
 
         def send(self, method, user, path, json=None, role="player"):
@@ -101,6 +103,8 @@ def test_nothing_falls_until_the_other_side_accepts(duel):
     assert done.status_code == 200 and done.json() == {"requests": []}, done.text
     # Each side's sheet is read with its own token.
     assert set(duel.reads) == {("obj-percival", ASKER), ("obj-gawain", ANSWERER)}
+    # Only who leads the table asks Shrecknet for what the table lends.
+    assert set(duel.with_table) == {("obj-percival", None), ("obj-gawain", duel.id)}
     line, = duel.log("5")
     assert (line["user_id"], line["text"], line["total"]) == ("3", "Sword", None)
     assert [one["rolls"] for one in line["dice"]] == [[12], [5]]
@@ -194,7 +198,8 @@ def test_a_new_game_master_gets_what_waits(duel):
 def test_each_side_writes_its_own_sheet(duel, monkeypatch):
     written = []
 
-    def write(_, object_id, token, revision, values):
+    def write(_, object_id, token, revision, values, **table):
+        assert not table  # neither side leads the table
         from app.integrations.knowledge_graph import KnowledgeGraphObject
         written.append((object_id, token, values[duel.sword]["improvement_mark"]))
         return KnowledgeGraphObject.model_validate({**duel.objects[object_id], "revision": revision + 1})

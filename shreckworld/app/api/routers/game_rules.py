@@ -46,9 +46,9 @@ def _read(session: Session, ontology_id: int, rule, principal: ShrecknetPrincipa
                              service.rule_loader(session, ontology_id))
 
 
-def read_kg_object(ontology_id: int, object_id: str, token: str):
-    # Looked up at call time so tests can replace the integration.
-    return knowledge_graph.read_object(ontology_id, object_id, token)
+def read_kg_object(ontology_id: int, object_id: str, token: str, **table: int):
+    # Looked up at call time so tests can replace the integration. `table`: `table_id`, see `play_table.led_by`.
+    return knowledge_graph.read_object(ontology_id, object_id, token, **table)
 
 
 @router.get("/rule-templates", response_model=list[RuleTemplate])

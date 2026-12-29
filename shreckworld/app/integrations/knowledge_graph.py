@@ -47,8 +47,14 @@ class KnowledgeGraphObject(BaseModel):
     links: list[dict] = []
 
 
-def read_object(ontology_id: int, object_id: str, token: str) -> KnowledgeGraphObject:
+def _object_path(ontology_id: int, object_id: str, table_id: int | None) -> str:
+    """With a Play Table that the caller leads, Shrecknet also gives access to the sheets that are on it."""
     path = f"/knowledge-graph/ontologies/{ontology_id}/objects/{quote(object_id, safe='')}"
+    return path if table_id is None else f"{path}?table_id={table_id}"
+
+
+def read_object(ontology_id: int, object_id: str, token: str, table_id: int | None = None) -> KnowledgeGraphObject:
+    path = _object_path(ontology_id, object_id, table_id)
     try:
         raw = shrecknet_read(path, token)
     except HTTPException as exc:
@@ -113,9 +119,9 @@ def _send(method: str, path: str, token: str, body: dict[str, Any], timeout: flo
 
 
 def write_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
-                 values: dict[str, dict[str, Any]]) -> KnowledgeGraphObject:
+                 values: dict[str, dict[str, Any]], table_id: int | None = None) -> KnowledgeGraphObject:
     """`PATCH` the object's value entries (each replaces the stored entry) at `expected_revision`."""
-    raw = _send("PATCH", f"/knowledge-graph/ontologies/{ontology_id}/objects/{quote(object_id, safe='')}", token,
+    raw = _send("PATCH", _object_path(ontology_id, object_id, table_id), token,
                 {"expected_revision": expected_revision, "values": values}, timeout=5)
     try:
         return KnowledgeGraphObject.model_validate(raw)

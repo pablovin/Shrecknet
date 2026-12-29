@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal
 from app.models.game_engine import GameExecution
-from app.models.play_table import PlayCharacter, PlayMessage, PlayTable
+from app.models.play_table import PlayCharacter, PlayMessage, PlayTable, PlayToken
 from app.models.shrecktables import Table
 from app.schemas.play_table import MessageRead, MessageWrite, RoomRead
 from app.services import dice_colours
@@ -34,6 +34,25 @@ CHECK_SECONDS = 60
 def game_master_of(session: Session, table_id: int) -> str | None:
     row = session.get(PlayTable, table_id)
     return row.gm_user_id if row else None
+
+
+def led_by(session: Session, table_id: int, user_id: str) -> dict[str, int]:
+    """For reading and writing sheets: the table when this user leads it now, so that Shrecknet asks what it lends (`lent_sheets`)."""
+    return {"table_id": table_id} if user_id == game_master_of(session, table_id) else {}
+
+
+def lent_sheets(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
+    """The sheets that are on the table, for who leads it: the characters of its members and those of the tokens on its scene.
+
+    Shrecknet asks this, and lends only those that a member of the table owns: anybody could write any id on a token.
+    """
+    members, state, sheets = {member.user_id for member in table.memberships}, session.get(PlayTable, table.id), set()
+    if state is None or state.gm_user_id != principal.user_id:
+        return {"ontology_id": table.ontology_id, "sheets": [], "members": []}
+    sheets.update(session.scalars(select(PlayCharacter.object_id).where(PlayCharacter.table_id == table.id, PlayCharacter.user_id.in_(members))))
+    if state.scene_id is not None:
+        sheets.update(card.get("object_id") for card in session.scalars(select(PlayToken.card).where(PlayToken.scene_id == state.scene_id)) if card)
+    return {"ontology_id": table.ontology_id, "sheets": sorted(sheets - {None}), "members": sorted(members)}
 
 
 def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:

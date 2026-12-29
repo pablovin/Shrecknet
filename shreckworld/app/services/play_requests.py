@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from threading import Lock
 from time import monotonic
 from typing import Any
@@ -117,7 +118,7 @@ def ask(session: Session, table: Table, world: WorldScope, payload: RollRequestC
     if not fields or rules.primary_key(document) in other:
         raise HTTPException(422, "The table's document doesn't fit this rule")
     ours = {**document, "inputs": [item for item in document["inputs"] if item["key"] not in other]}
-    resolved = rules.read_run_inputs(table.ontology_id, ours, payload.inputs, token, read_object)
+    resolved = rules.read_run_inputs(table.ontology_id, ours, payload.inputs, token, partial(read_object, **play_table.led_by(session, table.id, principal.user_id)))
     if not game_play.can_roll(principal, resolved.primary):
         raise HTTPException(403, f"Only the owner of {resolved.primary['alias']}, a Game Master or an administrator can roll for it")
     secret = payload.gm_only or any(obj.get("gm_only") for obj in resolved.objects.values())
@@ -181,24 +182,32 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
             done = True
             raise HTTPException(409, "They asked too long ago. Let them ask again.") from exc
 
-        def side(object_id: str) -> str:
-            return request.token if object_id in request.objects else token
+        def side(object_id: str) -> tuple[str, dict[str, int]]:
+            """The token of who brought it, and the table when that is its Game Master."""
+            return (request.token, asker) if object_id in request.objects else (token, answerer)
+
+        asker, answerer = (play_table.led_by(session, table_id, one.user_id) for one in (request.principal, principal))
 
         unknown, shown_as = _unseen(session, table_id)
 
         def read_side(ontology_id: int, object_id: str, _: str):
-            found = read_object(ontology_id, object_id, side(object_id))
+            whose, led = side(object_id)
+            found = read_object(ontology_id, object_id, whose, **led)
             # Of what the other side brings, the asker may only learn what everybody may.
             if found.gm_only and object_id not in request.objects:
                 unknown.add(object_id)
             return found
+
+        def write_side(ontology_id: int, object_id: str, _: str, revision: int, values: dict[str, dict]):
+            whose, led = side(object_id)
+            return write_object(ontology_id, object_id, whose, revision, values, **led)
 
         theirs = {str(value) for key, value in payload.inputs.items() if allowed[key] in engine.OBJECT_KINDS}
         execution, _ = game_play.live_run(
             session, request.world, request.definition_id,
             LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=request.gm_only, table_id=table_id),
             request.principal, request.token, read_side, roll,
-            lambda ontology_id, object_id, _, revision, values: write_object(ontology_id, object_id, side(object_id), revision, values), unknown=unknown)
+            write_side, unknown=unknown, leads=bool(asker))
         done = True
         against = next((shown_as.get(given["object_id"]) or ("" if given["object_id"] in unknown else given["alias"]) for given in execution.inputs.values()
                         if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)

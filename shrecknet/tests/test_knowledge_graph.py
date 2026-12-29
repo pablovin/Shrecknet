@@ -26,7 +26,7 @@ from app.services.knowledge_graph_service import (
     KGNotFound,
     KnowledgeGraphService,
 )
-from app.services.knowledge_graph_store import KnowledgeGraphStore, LinkRejected, RevisionConflict, Viewer
+from app.services.knowledge_graph_store import KnowledgeGraphStore, LinkRejected, RevisionConflict, TableSheets, Viewer
 
 KNIGHT, HORSE, ITEM, WEAPON = "e-knight", "e-horse", "e-item", "e-weapon"
 GLORY, SWORD, CHASTE, NAME_P, TAGS, WEIGHT = "p-glory", "p-sword", "p-chaste", "p-name", "p-tags", "p-weight"
@@ -196,7 +196,8 @@ class FakeStore:
 
     @staticmethod
     def _visible(node, viewer):
-        return not node.get("gm_only") or viewer.sees_all or node["owner_id"] == viewer.user_id
+        return (not node.get("gm_only") or viewer.sees_all or node["owner_id"] == viewer.user_id
+                or viewer.table.lends({"id": node["entity_instance_id"], "owner_id": node["owner_id"]}))
 
     async def get(self, ontology_id, object_id, viewer):
         node = self.nodes.get(object_id)
@@ -1053,6 +1054,66 @@ async def test_a_formula_counts_only_what_the_reader_may_see(world):
 
 
 @pytest.mark.asyncio
+async def test_a_table_lends_its_sheets_to_who_leads_it(world):
+    """User 2 is a player on the site and leads the table on which user 1's hidden knight lies."""
+    service, answer = world["service"], {"ontology": 7, "members": {1, 2}}
+    knight = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="Black Knight", gm_only=True), actor=OWNER, token="t")
+    other = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="Elsewhere", gm_only=True), actor=OWNER, token="t")
+    write = KGObjectUpdate(expected_revision=1, values={SWORD: {"current_value": 9}})
+
+    async def loader(table_id, token):
+        assert (table_id, token) == (5, "t")
+        return answer["ontology"], frozenset({knight.id}), frozenset(answer["members"])
+    service._load_table = loader
+
+    async def refused():
+        with pytest.raises(KGNotFound):
+            await service.get_object(7, knight.id, actor=OTHER, token="t")
+        with pytest.raises(KGNotFound):
+            await service.update_object(7, knight.id, write, actor=OTHER, token="t")
+    await refused()
+    for wrong in ({"ontology": 9}, {"members": {2, 3}}):  # another world; a sheet that belongs to nobody at the table
+        answer.update(ontology=7, members={1, 2})
+        answer.update(wrong)
+        await service.borrow_from(5, 7, "t")
+        await refused()
+    answer.update(ontology=7, members={1, 2})
+    await service.borrow_from(5, 7, "t")
+    seen = await service.get_object(7, knight.id, actor=OTHER, token="t")
+    assert (seen.can_edit, seen.can_change_values) == (False, True)
+    assert (await service.update_object(7, knight.id, write, actor=OTHER, token="t")).values[SWORD]["current_value"] == 9
+    # Not what everybody may see, not the name, not another sheet of the same owner.
+    for change in ({"gm_only": False}, {"alias": "Sir Nobody"}):
+        with pytest.raises(KGForbidden):
+            await service.update_object(7, knight.id, KGObjectUpdate(expected_revision=2, **change), actor=OTHER, token="t")
+    with pytest.raises(KGNotFound):
+        await service.get_object(7, other.id, actor=OTHER, token="t")
+    with pytest.raises(KGForbidden):
+        await service.delete_object(7, knight.id, actor=OTHER)
+
+
+@pytest.mark.asyncio
+async def test_what_shreckworld_says_about_a_table(monkeypatch):
+    from app.integrations import shreckworld_blueprints as module
+
+    async def said(status, data=None):
+        async def read(path, token, params=None):
+            assert (path, token) == ("/api/v1/shrecktables/tables/5/play/lent-sheets", "t")
+            if status != 200:
+                raise BlueprintUnavailable(status, "no")
+            return data
+        monkeypatch.setattr(module, "_read", read)
+        return await module.fetch_table_sheets(5, "t")
+    assert await said(200, {"ontology_id": 7, "sheets": ["a"], "members": ["1"]}) == (7, frozenset({"a"}), frozenset({1}))
+    for status in (403, 404):  # no table, no member: no more rights than before
+        assert await said(status) == (None, frozenset(), frozenset())
+    for status, data in ((503, None), (200, {"sheets": []})):
+        with pytest.raises(BlueprintUnavailable) as caught:
+            await said(status, data)
+        assert caught.value.status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_every_read_of_the_store_asks_for_the_mark():
     """The Cypher itself: no read leaves the mark out, and each passes on whom it is for."""
     asked = []
@@ -1072,7 +1133,7 @@ async def test_every_read_of_the_store_asks_for_the_mark():
             asked.append((query, params))
             return Result()
 
-    store, viewer = KnowledgeGraphStore(Session()), Viewer(5, sees_all=False)
+    store, viewer = KnowledgeGraphStore(Session()), Viewer(5, sees_all=False, table=TableSheets(frozenset({"a"}), frozenset({6})))
     await store.get(7, "a", viewer)
     await store.get_many(7, ["a"], viewer)
     await store.named(7, [(KNIGHT, "x")], viewer)
@@ -1081,5 +1142,6 @@ async def test_every_read_of_the_store_asks_for_the_mark():
     assert len(asked) == 6
     for query, params in asked:
         assert ".gm_only, false) OR $sees_all" in query and "{_visible" not in query
-        assert (params["viewer_id"], params["sees_all"]) == (5, False)
+        assert (params["viewer_id"], params["sees_all"], params["table_sheets"], params["table_members"]) == (5, False, ["a"], [6])
+        assert "entity_instance_id IN $table_sheets AND" in query
     assert "coalesce(t.gm_only" in asked[-1][0]

@@ -28,10 +28,18 @@ router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["kn
 
 
 async def get_knowledge_graph_service(
+    ontology_id: int,
+    table_id: int | None = Query(default=None, ge=1, description="A Play Table that the caller leads: the sheets that are on it "
+                                                                 "can then be read and their values changed."),
+    token: str = Depends(oauth2_scheme),
+    _: User = Depends(get_current_user),
     sql_session: AsyncSessionCompat = Depends(get_db_session),
     graph_session: AsyncNeo4jSession = Depends(get_neo4j_session),
 ) -> KnowledgeGraphService:
-    return KnowledgeGraphService(sql_session, KnowledgeGraphStore(graph_session))
+    service = KnowledgeGraphService(sql_session, KnowledgeGraphStore(graph_session))
+    if table_id is not None:
+        await _call(service.borrow_from(table_id, ontology_id, token))
+    return service
 
 
 async def _call(awaitable):

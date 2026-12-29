@@ -19,6 +19,12 @@ class GameMasterWrite(_Strict):
     user_id: str = Field(min_length=1, max_length=64, description="A member of the table.")
 
 
+class LentSheets(_Strict):
+    ontology_id: int
+    sheets: list[str] = Field(description="Ids of the Knowledge Graph objects that are on the table.")
+    members: list[str] = Field(description="Its members; only sheets that one of them owns are lent.")
+
+
 class CharacterWrite(_Strict):
     object_id: str | None = Field(min_length=1, max_length=64, description="An object of the world's Knowledge Graph; null for nobody.")
 

@@ -17,7 +17,7 @@ from app.integrations.worlds import resolve_world
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenStatuses, TokenUpdate)
-from app.schemas.play_table import (CharacterWrite, GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
+from app.schemas.play_table import (CharacterWrite, GameMasterWrite, LentSheets, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
                                     RollRequestCreate, RollRequestsRead, RoomRead)
 from app.services import play_library, play_pictures, play_requests, play_stage
 from app.services import play_table as service
@@ -32,6 +32,12 @@ def read_play_table(table_id: int, principal: ShrecknetPrincipal = Depends(get_c
     rows, older = service.messages(session, table.id, principal.user_id)
     return {**service.room(session, table, principal), "messages": rows, "has_older": older,
             "stage": play_stage.read(session, table, principal), "library": play_library.read(session, table, principal), **play_requests.read(session, table, principal)}
+
+
+@router.get("/lent-sheets", response_model=LentSheets)
+def lent_sheets(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    """Asked by Shrecknet with the caller's token; empty for everybody but the Game Master now."""
+    return service.lent_sheets(session, member_table(session, table_id, principal), principal)
 
 
 @router.put("/game-master", response_model=RoomRead)

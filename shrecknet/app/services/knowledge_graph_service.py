@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config_store import get_settings
 from app.core.roles import has_role
-from app.integrations.shreckworld_blueprints import fetch_blueprint
+from app.integrations.shreckworld_blueprints import fetch_blueprint, fetch_table_sheets
 from app.models.ontology import Ontology
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
@@ -65,6 +65,8 @@ from app.services.knowledge_graph_store import (
     LinkRejected,
     RevisionConflict,
     StoredBatch,
+    NO_TABLE,
+    TableSheets,
     Viewer,
     encode_values,
 )
@@ -73,6 +75,7 @@ from app.services.media_service import MAX_BACKDROP_SIZE, ImageValidationError, 
 MAX_VALUES_JSON_CHARS = 512_000
 PICTURE_CATEGORY = "knowledge-graph"  # folder under the media root
 BlueprintLoader = Callable[[int, str, Iterable[str]], Awaitable[dict[str, Any]]]
+TableLoader = Callable[[int, str], Awaitable[tuple[int | None, frozenset[str], frozenset[int]]]]
 
 
 class KnowledgeGraphError(Exception):
@@ -118,18 +121,24 @@ def _is_game_master(actor: User) -> bool:
     return role.lower() == UserRole.GM.value
 
 
-def _viewer(actor: User) -> Viewer:
-    return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor))
-
-
 class KnowledgeGraphService:
     def __init__(self, sql_session: AsyncSession, store: KnowledgeGraphStore,
-                 blueprint_loader: BlueprintLoader = fetch_blueprint):
+                 blueprint_loader: BlueprintLoader = fetch_blueprint, table_loader: TableLoader = fetch_table_sheets):
         self.sql_session = sql_session
         self.store = store
-        self._load_blueprint = blueprint_loader
+        self._load_blueprint, self._load_table = blueprint_loader, table_loader
+        # What a Play Table lends to the user of this request.
+        self.table = NO_TABLE
+
+    async def borrow_from(self, table_id: int, ontology_id: int, token: str) -> None:
+        """For the rest of this request, what the Play Table lends to its Game Master, if the user is that (KNOWLEDGE_GRAPH_API.md, "Access")."""
+        plays_in, sheets, members = await self._load_table(table_id, token)
+        self.table = TableSheets(sheets, members) if plays_in == ontology_id else NO_TABLE
 
     # -- shared helpers -------------------------------------------------
+    def _viewer(self, actor: User) -> Viewer:
+        return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor), table=self.table)
+
     async def _require_ontology(self, ontology_id: int) -> None:
         if await self.sql_session.get(Ontology, ontology_id) is None:
             raise KGNotFound("Ontology not found")
@@ -138,7 +147,7 @@ class KnowledgeGraphService:
         return rules.BlueprintView(await self._load_blueprint(ontology_id, token, retired_ids))
 
     async def _object(self, ontology_id: int, object_id: str, actor: User) -> dict[str, Any]:
-        obj = await self.store.get(ontology_id, object_id, _viewer(actor))
+        obj = await self.store.get(ontology_id, object_id, self._viewer(actor))
         if obj is None:
             raise KGNotFound("Object not found")
         return obj
@@ -152,14 +161,19 @@ class KnowledgeGraphService:
             raise KGForbidden("Only the object's owner or an admin can change it")
 
     def _can_change_values(self, obj: dict[str, Any], actor: User) -> bool:
-        return self._can_edit(obj, actor) or _is_game_master(actor)
+        return self._can_edit(obj, actor) or _is_game_master(actor) or self.table.lends(obj)
 
     def _require_update(self, obj: dict[str, Any], actor: User, payload: KGObjectUpdate) -> None:
-        """A Game Master writes values, the portrait and the `gm_only` mark of any object and nothing else of it."""
+        """A Game Master writes values, the portrait and the `gm_only` mark of any object and nothing else of it.
+
+        Who leads a table for one evening doesn't decide what everybody may see, so not the mark.
+        """
         if self._can_edit(obj, actor):
             return
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
+        if "gm_only" in payload.model_fields_set and not _is_game_master(actor):
+            raise KGForbidden("Only the object's owner, a Game Master of the site or an admin can hide or show it")
         if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url", "gm_only"}:
             raise KGForbidden("A Game Master can change only the values, the portrait and the 'GM only' mark of someone else's object")
 
@@ -193,7 +207,7 @@ class KnowledgeGraphService:
 
     async def _read(self, obj: dict[str, Any], links: list[dict[str, Any]], blueprint: rules.BlueprintView,
                     actor: User, data: formulas.KnownData | None = None) -> KGObjectRead:
-        results = await self._calculate(obj["ontology_id"], obj, links, blueprint, _viewer(actor), data)
+        results = await self._calculate(obj["ontology_id"], obj, links, blueprint, self._viewer(actor), data)
         values = formulas.with_results(obj["values"], results)
         outgoing = [{"id": link["id"], "relationship_id": link["relationship_id"], "name": link.get("name"),
                      "target_entity_id": link.get("object_entity_id")}
@@ -217,7 +231,7 @@ class KnowledgeGraphService:
         )
 
     async def _full_read(self, ontology_id: int, obj: dict[str, Any], actor: User, token: str) -> KGObjectRead:
-        links = await self.store.links(ontology_id, obj["id"], _viewer(actor))
+        links = await self.store.links(ontology_id, obj["id"], self._viewer(actor))
         retired = [obj["entity_id"], *obj["values"], *(link["relationship_id"] for link in links)]
         blueprint = await self._blueprint(ontology_id, token, retired)
         return await self._read(obj, links, blueprint, actor)
@@ -229,7 +243,7 @@ class KnowledgeGraphService:
         blueprint = await self._blueprint(ontology_id, token)
         rows, total = await self.store.list(ontology_id, entity_id=entity_id,
                                             search=_normalized_name(search or ""), skip=skip, limit=limit,
-                                            viewer=_viewer(actor))
+                                            viewer=self._viewer(actor))
         items = [KGObjectSummary(
             id=row["id"], ontology_id=row["ontology_id"], entity_id=row["entity_id"], alias=row["alias"],
             node_avatar_url=row.get("node_avatar_url"), owner_id=row.get("owner_id"), revision=row["revision"],
@@ -277,8 +291,8 @@ class KnowledgeGraphService:
         if errors:
             raise KGInvalid({"message": "Invalid object values", "errors": errors})
         if any(rules.formula_slots(blueprint.properties[pid]) for pid in written):
-            links = await self.store.links(ontology_id, obj["id"], _viewer(actor))
-            results = await self._calculate(ontology_id, obj, links, blueprint, _viewer(actor))
+            links = await self.store.links(ontology_id, obj["id"], self._viewer(actor))
+            results = await self._calculate(ontology_id, obj, links, blueprint, self._viewer(actor))
             written = formulas.keep_typed(written, obj["values"], results)
         return written
 
@@ -358,7 +372,7 @@ class KnowledgeGraphService:
                 expected_revision=expected_revision, **change), actor=actor, token=token)
         except Exception:
             # The answer can fail after the object was saved; then the file is in use.
-            if stored_in(await self.store.get(ontology_id, object_id, _viewer(actor))) != url:
+            if stored_in(await self.store.get(ontology_id, object_id, self._viewer(actor))) != url:
                 file.unlink(missing_ok=True)
             raise
 
@@ -385,7 +399,7 @@ class KnowledgeGraphService:
         await self._require_ontology(ontology_id)
         source = await self._object(ontology_id, object_id, actor)
         self._require_edit(source, actor)
-        target = await self.store.get(ontology_id, payload.target_object_id, _viewer(actor))
+        target = await self.store.get(ontology_id, payload.target_object_id, self._viewer(actor))
         if target is None:
             raise KGNotFound("Target object not found")
         blueprint = await self._blueprint(ontology_id, token)
@@ -421,7 +435,7 @@ class KnowledgeGraphService:
     async def delete_link(self, ontology_id: int, object_id: str, link_id: str, *, actor: User) -> None:
         await self._require_ontology(ontology_id)
         self._require_edit(await self._object(ontology_id, object_id, actor), actor)
-        links = await self.store.links(ontology_id, object_id, _viewer(actor))
+        links = await self.store.links(ontology_id, object_id, self._viewer(actor))
         if all(link["id"] != link_id for link in links) or not await self.store.delete_link(ontology_id, object_id, link_id):
             raise KGNotFound("Link not found")
 
@@ -466,7 +480,7 @@ class KnowledgeGraphService:
             new[item.ref] = self._as_object(node)
         data = formulas.KnownData(objects={obj["id"]: obj for obj in new.values()},
                                   links={obj["id"]: [] for obj in new.values()})
-        viewer = _viewer(actor)
+        viewer = self._viewer(actor)
 
         async def stored(object_id: str) -> dict[str, Any]:
             if data.objects.get(object_id) is None:
@@ -593,7 +607,7 @@ class KnowledgeGraphService:
             raise KGConflict("This idempotency key was already used for another request")
         change, changes = (payload.change, payload.changes) if payload else (None, [])
         wanted = [*done.object_ids.values(), *(item.object_id for item in (payload.all_changes() if payload else []))]
-        found = await self.store.get_many(ontology_id, wanted, _viewer(actor))
+        found = await self.store.get_many(ontology_id, wanted, self._viewer(actor))
         reads = {object_id: await self._full_read(ontology_id, found[object_id], actor, token)
                  for object_id in wanted if object_id in found}
         return KGBatchRead(created=False, changed=reads.get(change.object_id) if change else None,
@@ -616,7 +630,7 @@ class KnowledgeGraphService:
                 continue
             followed.add(source_id)
             targets = []
-            for link in await self.store.links(ontology_id, source_id, _viewer(actor)):
+            for link in await self.store.links(ontology_id, source_id, self._viewer(actor)):
                 ends = [(source_id, objects[source_id]["alias"]), (link["object_id"], link["object_alias"])]
                 (start, start_alias), (end, end_alias) = ends if link["direction"] == "outgoing" else ends[::-1]
                 links[link["id"]] = {"relationship_id": link["relationship_id"], "name": link["name"],
@@ -633,7 +647,7 @@ class KnowledgeGraphService:
                     continue  # another character, who is not this one's own
                 targets.append(end)
             objects.update(await self.store.get_many(ontology_id, [i for i in targets if i not in objects],
-                                                         _viewer(actor)))
+                                                         self._viewer(actor)))
             if len(objects) > MAX_BATCH_OBJECTS or len(links) > MAX_BATCH_LINKS:
                 raise KGInvalid(f"More than {MAX_BATCH_OBJECTS} objects or {MAX_BATCH_LINKS} links belong to "
                                 f"{root['alias']}: too many for one file")
@@ -658,7 +672,7 @@ class KnowledgeGraphService:
             if done is not None:
                 return self._import_read(payload, await self._repeated_batch(ontology_id, None, done, digest, actor, token))
         blueprint = await self._blueprint(ontology_id, token)
-        plan = await self._import_plan(ontology_id, payload, blueprint, _viewer(actor))
+        plan = await self._import_plan(ontology_id, payload, blueprint, self._viewer(actor))
         decided = {"file": digest, "blueprint": blueprint.revision,
                    "objects": [item.model_dump(include={"ref", "action", "object_id"}) for item in plan.objects]}
         preview = hashlib.sha256(json.dumps(decided, sort_keys=True).encode()).hexdigest()

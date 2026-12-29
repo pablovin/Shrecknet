@@ -56,8 +56,8 @@ MOST_TABLE_DICE = 20
 
 
 def can_roll(principal: ShrecknetPrincipal, obj: dict[str, Any]) -> bool:
-    """The object's owner (or an admin, per Shrecknet's `can_edit`) or a Game Master."""
-    return principal.role in ROLL_ROLES or bool(obj.get("can_edit"))
+    """The object's owner (or an admin, per Shrecknet's `can_edit`), a Game Master, or who leads the Play Table on which it is."""
+    return principal.role in ROLL_ROLES or bool(obj.get("can_edit") or obj.get("can_change_values"))
 
 
 def _runnable(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -160,10 +160,11 @@ def _replayed(session: Session, world: WorldScope, definition_id: str, principal
 def live_run(session: Session, world: WorldScope, definition_id: str, payload: LiveRunCreate,
              principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
              roll: Callable[[int], int] = rules.roll_die,
-             write_object: ObjectWriter = write_values, unknown: Set[str] = frozenset()) -> tuple[GameExecution, bool]:
+             write_object: ObjectWriter = write_values, unknown: Set[str] = frozenset(), leads: bool = False) -> tuple[GameExecution, bool]:
     """Roll a rule in play and write its effects. Returns the record and whether it is new.
 
     `unknown`: objects that players may not know of, see `rules.run_and_log`. It is read after the objects.
+    `leads`: who rolls runs the game at the table, so nothing waits for another Game Master.
     """
     existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
     if existing is not None:
@@ -195,7 +196,7 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
         if existing is None:
             raise
         return existing, False
-    if principal.role not in ROLL_ROLES and calendar.read(session, world.id).approval:
+    if not leads and principal.role not in ROLL_ROLES and calendar.read(session, world.id).approval:
         _hold(session, execution, resolved.objects.values())
     write_effects(session, execution, resolved.objects.values(), ontology_id, token, write_object)
     return execution, True

@@ -80,7 +80,7 @@ def test_fog_keeps_its_form_as_runs():
 
 def test_nothing_lies_on_a_new_table(table, api):  # noqa: F811
     client, headers, _ = api
-    empty = {"revision": 0, "scene": None, "tokens": [], "shapes": [], "can_undo": False}
+    empty = {"revision": 0, "scene": None, "tokens": [], "shapes": [], "turns": None, "can_undo": False}
     assert table.read().json()["stage"] == empty
     assert client.post(table.url + "/scenes", headers=headers, json={"name": "Map"}).status_code == 409  # no Game Master yet
     table.choose("1")

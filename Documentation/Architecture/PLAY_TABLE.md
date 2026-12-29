@@ -1,7 +1,7 @@
 # Play Table
 
 Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
-tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, character sheets that roll at the table, statuses and opposed rolls. The turn order is not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, character sheets that roll at the table, statuses, opposed rolls and the turn order. Tournaments and hunts inside the table are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
 themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
@@ -38,7 +38,7 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Choose a character | Every member for themselves, and for others who may choose the Game Master |
 | Prepare scenes, NPCs and pictures | Who may choose the Game Master |
 | Show a picture to everybody and take it back | The Game Master now |
-| Lay a scene on the table, change it, add, change and remove tokens, paint fog, undo | The Game Master now, and nobody else: administrators play too |
+| Lay a scene on the table, change it, add, change and remove tokens, paint fog, make the turn order, end a turn, undo | The Game Master now, and nobody else: administrators play too |
 | Move a token | The Game Master, and the player it belongs to |
 | Draw a shape, point at something | Everybody at the table |
 | Remove a shape | Who drew it and the Game Master |
@@ -76,7 +76,7 @@ the rest is kept but not shown. Everything is measured in the pixels of the scen
 
 - **Grid.** Squares with a size, a shift and what one square means (`distance`, `unit`). `kind` leaves room for hexes. The server doesn't snap; the page does.
 - **Tokens.** One with a `user_id` belongs to that player; the others are the Game Master's. `size` is in squares. Several at once are numbered.
-  The way of the last move is stored in `path` for the movement of a turn, and sent to nobody, because it could show what lies in the fog.
+  `path` holds where a token stood before in this turn, see [Movement](#turn-order).
 - **Shapes.** Circle, cone and line, each from one point to another, removed one by one.
 - **A new scene** takes the players' tokens along and the measure of a square. The last scene stays stored and can be laid again, see [Preparation](#preparation).
 
@@ -89,6 +89,7 @@ Limits: 200 tokens and 100 shapes on a scene, 500 NPCs at a table, 50 steps to u
 - tokens of the Game Master that are `hidden` or whose middle lies in the fog. A player's own token is always seen by all;
 - shapes that begin in the fog, except one's own;
 - the `card` of every token: its values, rolls, notes and sheet;
+- in the turn order, everybody whom they don't see, and the numbers and the way of an enemy;
 - that there is something to undo.
 
 Asking for such a token or shape answers `404`, like an id that doesn't exist. A picture can be fetched by who uploaded it, by
@@ -129,15 +130,34 @@ They change no value and no roll.
   "format": "shreck-play-table/1",
   "states": [{"name": "Unhurt", "colour": "#4caf6a"}, {"name": "Dying", "colour": "#c0392b"}],
   "statuses": [{"name": "Prone", "colour": "#d9a03a"}, {"name": "Blinded"}],
-  "opposed": [{"rule": "Opposed Roll", "other": ["opponent", "opponent_skill"]}]
+  "opposed": [{"rule": "Opposed Roll", "other": ["opponent", "opponent_skill"]}],
+  "order": {"dice": "1d10", "value": "REF"}
 }
 ```
 
 At most 8 states and 60 statuses, each name at most 40 characters and once in its list whatever the case; `colour` (`#rrggbb`) is optional; the document has at most 20,000 characters.
-`opposed` is for [opposed rolls](#opposed-rolls). All three lists are optional.
+`opposed` is for [opposed rolls](#opposed-rolls), `order` for the [turn order](#turn-order). All four are optional.
 The table offers the documents of all types of its world together, because a status can be put on anybody. The document is only an offer: a token stores the plain
 word, so any other word is allowed and a token keeps its words when the document changes. How a document is stored, removed, exported and imported:
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#play-table-document). In a world without one, ShreckOS offers four general states and no statuses.
+
+## Turn order
+
+Taking turns is optional. The Game Master chooses who takes part, the server rolls, and the order stands along the table's edge until it is ended. It lies on a scene (`play_scenes.turns`, functions in
+`services/play_turns.py`), so it stays with that scene when another one is laid, and undo takes back every change of it.
+
+- **How it is made** says `order` in the [document](#statuses) of the rules system: `dice` (as after `/r`; without it only the numbers count), `value` (the name of a property of the character sheet, or of a value on an NPC's
+  card, that is added) and `lowest_first`. The first type of the world with an `order` counts. It only fills in the page's form: ShreckOS reads the numbers from the cards and sheets, and the Game Master may change all of them before the dice
+  fall. Without a document it offers `1d20`.
+- **The order.** The best number goes first; on a tie the higher bonus, then as they were listed. Changing it later keeps every number, the round and whose turn it is, and only rolls for those who are new.
+  When everybody is rolled for anew, it begins again with round 1.
+- **The next turn.** The Game Master ends any turn at any time. After the last one a new round begins. The request names the turn that ends, so a second click doesn't skip somebody.
+- **A token that leaves the map** leaves the order; if it was its turn, the next one plays.
+- **Movement.** While turns are taken, a token remembers the places where it was put down in this turn (`path`, at most 200). How far it moved is the sum of the straight lines between them, however it was dragged; to go around a corner one puts it
+  down there. Put back on such a place, the way after it is taken back. With the next turn everybody's movement begins at nothing. Nobody is stopped: it only informs. The way of a member's token is told to everybody, that of an enemy to the Game Master alone, because
+  it could show what lies in the fog.
+- **What players learn.** The order holds only those whom they see, and no number of an enemy. When it is the turn of somebody whom they don't see, `token_id` is null, and ShreckOS says that it is the Game Master's turn.
+- **Many at once.** `POST /tokens/group` puts several kinds of prepared NPCs on the map in one step.
 
 ## Preparation
 
@@ -218,7 +238,7 @@ The record of the roll belongs to the asker, who could read it. For everybody wi
 ## Operation
 
 - The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
-  what it doesn't know stays unused (`play_messages.run`, `play_characters`, the statuses of tokens; it shows rolls from sheets without the character). It refuses blueprint bundles of version 8. The media root of ShreckWorld belongs in the backup, because the maps are there.
+  what it doesn't know stays unused (`play_messages.run`, `play_characters`, `play_scenes.turns`, the statuses of tokens; it shows rolls from sheets without the character). It refuses blueprint bundles of version 8, and one from before turn orders a table document with `order`. The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here, the opposed rolls that wait (with the access tokens of who asked) and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The

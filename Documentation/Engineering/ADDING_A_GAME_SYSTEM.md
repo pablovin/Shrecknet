@@ -24,7 +24,7 @@ from a rulebook in Python or TypeScript is a mistake. When something can't be sa
 | **Procedure document** | A guided sequence for a stored object: a rest, a level, a year | [Procedures](../Architecture/PROCEDURES.md) | no |
 | **Contest document** | Bouts of two fighters and tournaments | [Contests](../Architecture/CONTESTS.md) | no |
 | **Hunt document** | A group follows a quarry along a track | [Hunts](../Architecture/HUNTS.md) | no |
-| **Play Table document** | The states and statuses that tokens at the table can have, and which rules are opposed rolls that the other side has to accept | [Statuses](../Architecture/PLAY_TABLE.md#statuses), [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls) | no |
+| **Play Table document** | The states and statuses that tokens at the table can have, which rules are opposed rolls that the other side has to accept, and how a turn order is made | [Statuses](../Architecture/PLAY_TABLE.md#statuses), [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls), [Turn order](../Architecture/PLAY_TABLE.md#turn-order) | no |
 
 The blueprint and all documents belong to a **world**. The characters are [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) ("Ledger" in ShreckOS)
 that follow the blueprint. The rules belong to the world too, but only a **published ruleset version that the world has selected** can be rolled

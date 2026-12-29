@@ -58,7 +58,7 @@ def create_schema() -> None:
                     connection.execute(text(f"ALTER TABLE game_engine_contests ADD COLUMN {name} {definition}"))
         for table, additions in {
             "play_tables": {"scene_id": "INTEGER", "revision": "INTEGER NOT NULL DEFAULT 0"},
-            "play_scenes": {"user_id": "VARCHAR(64)", "shared": "BOOLEAN NOT NULL DEFAULT 0"},
+            "play_scenes": {"user_id": "VARCHAR(64)", "shared": "BOOLEAN NOT NULL DEFAULT 0", "turns": "JSON"},
             "play_pictures": {"shared": "BOOLEAN NOT NULL DEFAULT 0", "revealed": "BIGINT"},
             "play_undos": {"scene_id": "INTEGER"},
             "play_messages": {"run": "JSON"},

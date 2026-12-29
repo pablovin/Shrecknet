@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select, update
@@ -19,9 +19,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import ShrecknetPrincipal
 from app.models.play_table import PlayPicture, PlayScene, PlayShape, PlayTable, PlayToken, PlayUndo
 from app.models.shrecktables import Table
-from app.schemas.play_stage import (FogRead, FogStroke, Grid, SceneCreate, SceneLay, SceneRead, SceneUpdate, ShapeCreate, ShapeRead,
-                                    Signal, StageRead, TokenCreate, TokenMove, TokenRead, TokenStatuses, TokenUpdate)
-from app.services import play_pictures
+from app.schemas.play_stage import (FogRead, FogStroke, Grid, NpcGroup, SceneCreate, SceneLay, SceneRead, SceneUpdate, ShapeCreate, ShapeRead,
+                                    Signal, StageRead, TokenCreate, TokenMove, TokenRead, TokenStatuses, TokenUpdate, TurnEnd,
+                                    TurnRead, TurnsRead, TurnsWrite)
+from app.services import play_pictures, play_turns
+from app.services.game_rules import roll_die
 from app.services.play_fog import fog_of, open_to_players
 from app.services.play_library import may_use_picture, prepared_npc, prepared_scene, remove_unused
 from app.services.play_live import live_tables
@@ -29,10 +31,10 @@ from app.services.play_rights import is_owner, may_prepare
 
 EMPTY_SIZE = (1600, 1000)
 SQUARES_ACROSS = 32  # of a new map; the Game Master fits the grid to the picture
-MOST_TOKENS, MOST_SHAPES, MOST_UNDOS = 200, 100, 50
+MOST_TOKENS, MOST_SHAPES, MOST_UNDOS, MOST_STOPS = 200, 100, 50, 200
 KINDS: dict[str, Any] = {"table": PlayTable, "scene": PlayScene, "token": PlayToken, "shape": PlayShape}
 # Of the table itself only its scene is taken back, never its Game Master; of a scene not who may see it.
-KEPT = {"table": ("scene_id",), "scene": ("name", "is_map", "grid", "fog")}
+KEPT = {"table": ("scene_id",), "scene": ("name", "is_map", "grid", "fog", "turns")}
 
 
 def _look_at(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id: int | None) -> tuple[PlayTable | None, PlayScene | None, bool]:
@@ -52,9 +54,10 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
     state, scene, leads = _look_at(session, table, principal, scene_id)
     revision, can_undo = state.revision if state else 0, leads and _last_step(session, state, scene) is not None
     if scene is None:
-        return StageRead(revision=revision, scene=None, tokens=[], shapes=[], can_undo=can_undo)
+        return StageRead(revision=revision, scene=None, tokens=[], shapes=[], turns=None, can_undo=can_undo)
     fog = fog_of(scene)
-    tokens = session.scalars(select(PlayToken).where(PlayToken.scene_id == scene.id).order_by(PlayToken.id)) if scene.is_map else ()
+    tokens = [token for token in session.scalars(select(PlayToken).where(PlayToken.scene_id == scene.id).order_by(PlayToken.id))
+              if leads or open_to_players(token, fog)] if scene.is_map else []
     shapes = session.scalars(select(PlayShape).where(PlayShape.scene_id == scene.id).order_by(PlayShape.id)) if scene.is_map else ()
     return StageRead(
         revision=revision,
@@ -63,13 +66,21 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
                         fog=FogRead(columns=fog.columns, rows=fog.rows, runs=scene.fog) if scene.fog and scene.is_map else None),
         tokens=[TokenRead(id=token.id, user_id=token.user_id, name=token.name, colour=token.colour, picture_id=token.picture_id, size=token.size,
                           x=token.x, y=token.y, card=token.card if leads else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id,
-                          state=token.state, statuses=token.statuses or [])
-                for token in tokens if leads or open_to_players(token, fog)],
+                          state=token.state, statuses=token.statuses or [], way=token.path if scene.turns and (leads or token.user_id) else [])
+                for token in tokens],
         # What the Game Master draws in the fog would show that something is there.
         shapes=[ShapeRead(id=shape.id, user_id=shape.user_id, kind=shape.kind, x=shape.x, y=shape.y, to_x=shape.to_x, to_y=shape.to_y,
                           can_delete=leads or shape.user_id == user_id)
                 for shape in shapes if leads or shape.user_id == user_id or not fog.covers(shape.x, shape.y)],
+        turns=_turns(scene.turns, tokens, leads) if scene.is_map and scene.turns else None,
         can_undo=can_undo)
+
+
+def _turns(turns: dict, seen: list[PlayToken], leads: bool) -> TurnsRead:
+    known = {token.id: leads or token.user_id is not None for token in seen}
+    return TurnsRead(round=turns["round"], token_id=turns["token_id"] if turns["token_id"] in known else None,
+                     entries=[TurnRead(token_id=one["token_id"], score=one["score"] if known[one["token_id"]] else None)
+                              for one in turns["entries"] if one["token_id"] in known])
 
 
 def _steps(scene_id: int | None, *, laying: bool):
@@ -278,22 +289,34 @@ def _member(table: Table, user_id: str | None) -> None:
 def add_tokens(session: Session, table: Table, payload: TokenCreate, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:
     with _change(session, table, principal, scene_id) as step:
         step.only_leader()
-        _member(table, payload.user_id)
-        scene = step.map()
-        names = list(session.scalars(select(PlayToken.name).where(PlayToken.scene_id == scene.id)))
-        if len(names) + payload.count > MOST_TOKENS:
-            raise HTTPException(409, f"A map holds at most {MOST_TOKENS} tokens")
-        npc = prepared_npc(session, table, payload.npc_id, principal) if payload.npc_id is not None else None
-        name = (payload.name or (npc.name if npc else "")).strip() or "Token"
-        looks = {"colour": payload.colour or (npc.colour if npc else None), "size": payload.size or (npc.size if npc else 1),
-                 "picture_id": npc.picture_id if npc else None, "card": npc.card if npc else None}
-        for at, (x, y) in enumerate(_free_places(session, scene, payload.count, payload.x, payload.y)):
-            if payload.count == 1 and (payload.x is not None and payload.y is not None):
-                x, y = _on_map(scene, payload.x, payload.y)
-            called = _numbered(name, names, always=payload.count > 1)
-            names.append(called)
-            step.add("token", PlayToken(scene_id=scene.id, user_id=payload.user_id, name=called, x=x, y=y, hidden=payload.hidden, path=[],
-                                        **looks))
+        _add_tokens(session, table, step, payload, principal)
+
+
+def add_npcs(session: Session, table: Table, payload: NpcGroup, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:
+    """Many prepared NPCs at once, which one undo takes back again."""
+    with _change(session, table, principal, scene_id) as step:
+        step.only_leader()
+        for one in payload.npcs:
+            _add_tokens(session, table, step, TokenCreate(npc_id=one.npc_id, count=one.count, hidden=payload.hidden), principal)
+
+
+def _add_tokens(session: Session, table: Table, step: _Step, payload: TokenCreate, principal: ShrecknetPrincipal) -> None:
+    _member(table, payload.user_id)
+    scene = step.map()
+    names = list(session.scalars(select(PlayToken.name).where(PlayToken.scene_id == scene.id)))
+    if len(names) + payload.count > MOST_TOKENS:
+        raise HTTPException(409, f"A map holds at most {MOST_TOKENS} tokens")
+    npc = prepared_npc(session, table, payload.npc_id, principal) if payload.npc_id is not None else None
+    name = (payload.name or (npc.name if npc else "")).strip() or "Token"
+    looks = {"colour": payload.colour or (npc.colour if npc else None), "size": payload.size or (npc.size if npc else 1),
+             "picture_id": npc.picture_id if npc else None, "card": npc.card if npc else None}
+    for at, (x, y) in enumerate(_free_places(session, scene, payload.count, payload.x, payload.y)):
+        if payload.count == 1 and (payload.x is not None and payload.y is not None):
+            x, y = _on_map(scene, payload.x, payload.y)
+        called = _numbered(name, names, always=payload.count > 1)
+        names.append(called)
+        step.add("token", PlayToken(scene_id=scene.id, user_id=payload.user_id, name=called, x=x, y=y, hidden=payload.hidden, path=[],
+                                    **looks))
 
 
 def _numbered(name: str, names: list[str], *, always: bool) -> str:
@@ -338,14 +361,66 @@ def move_token(session: Session, table: Table, token_id: int, payload: TokenMove
         scene = step.map()
         token = _token(session, scene, token_id, principal.user_id, leads=step.leads)
         step.will_change("token", token)
-        token.path = [[token.x, token.y], *([*_on_map(scene, *point)] for point in payload.path)]
-        token.x, token.y = _on_map(scene, payload.x, payload.y)
+        x, y = _on_map(scene, payload.x, payload.y)
+        stops = [*token.path, [token.x, token.y]] if scene.turns else [[token.x, token.y]]
+        # Back where it already stood in this turn: what lay in between was taken back.
+        again = next((at for at, stop in enumerate(stops) if abs(stop[0] - x) < 1 and abs(stop[1] - y) < 1), None)
+        token.path = stops[:again][-MOST_STOPS:]
+        token.x, token.y = x, y
 
 
 def delete_token(session: Session, table: Table, token_id: int, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:
     with _change(session, table, principal, scene_id) as step:
         step.only_leader()
-        step.delete("token", _token(session, step.map(), token_id, principal.user_id, leads=True))
+        scene = step.map()
+        token = _token(session, scene, token_id, principal.user_id, leads=True)
+        if scene.turns and any(one["token_id"] == token_id for one in scene.turns["entries"]):
+            step.will_change("scene", scene)
+            scene.turns = play_turns.without(scene.turns, token_id)
+        step.delete("token", token)
+
+
+def set_turns(session: Session, table: Table, payload: TurnsWrite, principal: ShrecknetPrincipal, roll: Callable[[int], int] = roll_die) -> None:
+    """Begin a turn order on the table, or change the one that runs."""
+    with _change(session, table, principal) as step:
+        step.only_leader()
+        scene = step.map()
+        there = set(session.scalars(select(PlayToken.id).where(PlayToken.scene_id == scene.id)))
+        if any(one.token_id not in there for one in payload.entries):
+            raise HTTPException(422, "Only tokens on the map can have a turn")
+        _turn_to(session, step, scene, play_turns.arrange(scene.turns, payload, roll))
+
+
+def next_turn(session: Session, table: Table, payload: TurnEnd, principal: ShrecknetPrincipal) -> None:
+    """The Game Master may end every turn. Nothing happens when it is over already."""
+    with _change(session, table, principal) as step:
+        step.only_leader()
+        scene = step.map()
+        if scene.turns is None:
+            raise HTTPException(409, "Nobody takes turns now")
+        if scene.turns["token_id"] == payload.token_id:
+            _turn_to(session, step, scene, play_turns.following(scene.turns))
+
+
+def end_turns(session: Session, table: Table, principal: ShrecknetPrincipal) -> None:
+    with _change(session, table, principal) as step:
+        step.only_leader()
+        scene = step.map()
+        if scene.turns is not None:
+            _turn_to(session, step, scene, None)
+
+
+def _turn_to(session: Session, step: _Step, scene: PlayScene, turns: dict | None) -> None:
+    """With another turn everybody's movement is counted from the beginning."""
+    before = scene.turns
+    step.will_change("scene", scene)
+    scene.turns = turns
+    if before and turns and (before["round"], before["token_id"]) == (turns["round"], turns["token_id"]):
+        return
+    for token in session.scalars(select(PlayToken).where(PlayToken.scene_id == scene.id)):
+        if token.path:
+            step.will_change("token", token)
+            token.path = []
 
 
 def add_shape(session: Session, table: Table, payload: ShapeCreate, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:

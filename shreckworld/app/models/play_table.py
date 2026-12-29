@@ -99,6 +99,8 @@ class PlayScene(Base):
     grid: Mapped[dict] = mapped_column(JSON, nullable=False)
     # Lengths of open and covered runs, see services/play_fog.py; null when nothing was ever covered.
     fog: Mapped[list | None] = mapped_column(JSON)
+    # Whose turn it is, see services/play_turns.py; null while nobody takes turns.
+    turns: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class PlayNpc(Base):
@@ -141,7 +143,8 @@ class PlayToken(Base):
     # How it fares and what it suffers, by the names that everybody reads.
     state: Mapped[str | None] = mapped_column(String(40))
     statuses: Mapped[list | None] = mapped_column(JSON)
-    # The way of the last move, for the movement of a turn. It is sent to nobody: it could show what lies under the fog.
+    # Where it stood before in this turn, oldest first; without a turn order only its last place. An enemy's is sent to the Game Master alone:
+    # it could show what lies under the fog.
     path: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
 

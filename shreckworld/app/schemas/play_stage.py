@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.services.play_dice import NotDice, roll_command
 
@@ -46,6 +46,17 @@ class SceneUpdate(_Strict):
     grid: Grid | None = None
 
 
+def _can_be_rolled(value: str) -> str:
+    try:
+        roll_command(f"/r {value}", lambda sides: 1)
+    except NotDice as exc:
+        raise ValueError(str(exc)) from exc
+    return value.strip()
+
+
+Dice = Annotated[str, Field(min_length=1, max_length=60, description="As after `/r`: 1d20+4."), AfterValidator(_can_be_rolled)]
+
+
 class TokenValue(_Strict):
     name: str = Field(min_length=1, max_length=40)
     value: str = Field(max_length=40, description="A number or a few words: 12, 30 ft.")
@@ -53,16 +64,8 @@ class TokenValue(_Strict):
 
 class TokenRoll(_Strict):
     name: str = Field(min_length=1, max_length=40)
-    dice: str = Field(min_length=1, max_length=60, description="As after `/r`: 1d20+4.")
+    dice: Dice
 
-    @field_validator("dice")
-    @classmethod
-    def _can_be_rolled(cls, value: str) -> str:
-        try:
-            roll_command(f"/r {value}", lambda sides: 1)
-        except NotDice as exc:
-            raise ValueError(str(exc)) from exc
-        return value.strip()
 
 
 class TokenCard(_Strict):
@@ -93,6 +96,17 @@ class TokenCreate(_Strict):
         return self
 
 
+class NpcCount(_Strict):
+    npc_id: int
+    count: int = Field(default=1, ge=1, le=20)
+
+
+class NpcGroup(_Strict):
+    """Several prepared NPCs at once, as one step."""
+    npcs: list[NpcCount] = Field(min_length=1, max_length=40)
+    hidden: bool = False
+
+
 class TokenUpdate(_Strict):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     user_id: str | None = Field(default=None, max_length=64)
@@ -110,7 +124,32 @@ class TokenStatuses(_Strict):
 class TokenMove(_Strict):
     x: Place
     y: Place
-    path: list[Point] = Field(default_factory=list, max_length=200, description="The way it took, without its end.")
+    path: list[Point] = Field(default_factory=list, max_length=200, description="Not used any more; pages from before turn orders send it.")
+
+
+Score = Annotated[int, Field(ge=-100_000, le=100_000)]
+
+
+class TurnWrite(_Strict):
+    token_id: int
+    score: Score | None = Field(default=None, description="Null to roll `dice` for it.")
+    bonus: Score = Field(default=0, description="Added to the dice, and the higher one goes first on a tie.")
+
+
+class TurnsWrite(_Strict):
+    entries: list[TurnWrite] = Field(min_length=1, max_length=200)
+    dice: Dice | None = Field(default=None, description="Null when only the numbers count.")
+    lowest_first: bool = False
+
+    @model_validator(mode="after")
+    def _each_once(self) -> "TurnsWrite":
+        if len({one.token_id for one in self.entries}) != len(self.entries):
+            raise ValueError("A token can only have one turn")
+        return self
+
+
+class TurnEnd(_Strict):
+    token_id: int = Field(description="Whose turn ends, so that a second click doesn't skip somebody.")
 
 
 class ShapeCreate(_Strict):
@@ -178,6 +217,7 @@ class TokenRead(BaseModel):
     state: str | None = Field(description="How it fares, in a word that everybody may read.")
     statuses: list[str]
     card: TokenCard | None = Field(description="Only for the Game Master.")
+    way: list[Point] = Field(description="Where it stood before in this turn. Empty without a turn order, and for players the way of an enemy.")
 
 
 class ShapeRead(BaseModel):
@@ -193,9 +233,21 @@ class ShapeRead(BaseModel):
     can_delete: bool
 
 
+class TurnRead(BaseModel):
+    token_id: int
+    score: int | None = Field(description="Players are not told an enemy's.")
+
+
+class TurnsRead(BaseModel):
+    round: int
+    token_id: int | None = Field(description="Whose turn it is; null when it is somebody whom this user doesn't see.")
+    entries: list[TurnRead] = Field(description="In the order of the turns, without those whom this user doesn't see.")
+
+
 class StageRead(BaseModel):
     revision: int
     scene: SceneRead | None
     tokens: list[TokenRead]
     shapes: list[ShapeRead]
+    turns: TurnsRead | None = Field(description="Null while nobody takes turns.")
     can_undo: bool

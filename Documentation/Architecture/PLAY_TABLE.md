@@ -1,7 +1,7 @@
 # Play Table
 
-Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session) and the stage (maps,
-tokens, fog, shapes, undo). The Game Master's preparation of several scenes, sheets at the table and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
+tokens, fog, shapes, undo) and the preparation of scenes and pictures. Prepared characters of the Game Master, sheets at the table and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
 themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
@@ -16,13 +16,13 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | **Members** | `shrecktables_members`, through the ShreckTables API | Who may come to the table, and their role on it. |
 | **Table state** | `play_tables` in ShreckWorld | The Game Master now, the scene on the table and the revision of the stage. The row is made when a Game Master is chosen for the first time. |
 | **Stage** | `play_scenes`, `play_tokens`, `play_shapes`, `play_undos` | What lies on the table, see [The stage](#the-stage). |
-| **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps. They aren't public media: ShreckWorld checks who asks. |
+| **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps and pictures to show. They aren't public media: ShreckWorld checks who asks. |
 | **Log** | `play_messages` in ShreckWorld | Append-only: something said (`chat`), dice (`roll`), a new Game Master (`gm`). Nothing changes or deletes a line; they go only with the table. |
 | **Who is here** | The memory of the API process | Never stored. |
 
 Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the stream), `services/play_live.py` (who is here, passing events on),
 `services/play_dice.py` (dice by hand), `services/play_stage.py` (the stage), `services/play_fog.py` (its raster), `services/play_pictures.py`
-(storing pictures), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`. The page is
+(storing pictures), `services/play_library.py` (what is prepared), `services/play_rights.py` (who prepares and sees it), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`, `schemas/play_library.py`. The page is
 `shreckos/src/features/play-table` in ShreckRPG.
 
 ## Who may do what
@@ -32,6 +32,8 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Open the table, read the log, say something, roll | Members of the table; administrators and world builders, who appear as `guest` when they are no members |
 | Choose the Game Master | Members with the role `gm` on the table, the Game Master now, administrators and world builders |
 | Be the Game Master | Any member of the table. No role on the site is needed. |
+| Prepare scenes and pictures | Who may choose the Game Master |
+| Show a picture to everybody and take it back | The Game Master now |
 | Lay a scene on the table, change it, add, change and remove tokens, paint fog, undo | The Game Master now, and nobody else: administrators play too |
 | Move a token | The Game Master, and the player it belongs to |
 | Draw a shape, point at something | Everybody at the table |
@@ -69,9 +71,9 @@ the rest is kept but not shown. Everything is measured in the pixels of the scen
 - **Tokens.** One with a `user_id` belongs to that player; the others are the Game Master's. `size` is in squares. Several at once are numbered.
   The way of the last move is stored in `path` for the movement of a turn, and sent to nobody, because it could show what lies in the fog.
 - **Shapes.** Circle, cone and line, each from one point to another, removed one by one.
-- **A new scene** takes the players' tokens along and the measure of a square. The last scene stays stored.
+- **A new scene** takes the players' tokens along and the measure of a square. The last scene stays stored and can be laid again, see [Preparation](#preparation).
 
-Limits: 200 tokens and 100 shapes on a scene, 50 steps to undo, pictures of 30 MB and 80 million pixels, stored as WebP with at most 4096 pixels a side.
+Limits: 200 tokens and 100 shapes on a scene, 50 steps to undo for each scene, pictures of 30 MB and 80 million pixels, stored as WebP with at most 4096 pixels a side.
 
 ### What players are not told
 
@@ -81,8 +83,8 @@ Limits: 200 tokens and 100 shapes on a scene, 50 steps to undo, pictures of 30 M
 - shapes that begin in the fog, except one's own;
 - that there is something to undo.
 
-Asking for such a token or shape answers `404`, like an id that doesn't exist. A picture can be fetched by who uploaded it, by the Game Master, and
-by the others while it lies on the table. **The map under the fog itself is not cut out:** the page gets the whole picture and draws the fog over it,
+Asking for such a token or shape answers `404`, like an id that doesn't exist. A picture can be fetched by who uploaded it, by
+everybody while it lies on the table or is revealed, and by who prepares when it is in their lists. **The map under the fog itself is not cut out:** the page gets the whole picture and draws the fog over it,
 so a player who opens the browser's tools can see the ground, but no token.
 
 ### Fog
@@ -94,10 +96,26 @@ A raster of 240 cells along the longer side, one bit a cell. It is stored and se
 ### Changes, order and undo
 
 A change first raises `play_tables.revision`, which also takes SQLite's write lock: changes of a table happen one after another and none is lost.
-Pages ignore a stage with a lower revision than theirs. Every step stores its rows as they were before (`play_undos`); **undo** takes back the last step
-of the stage, whoever made it. It never changes the log, a roll, or who is Game Master.
+Pages ignore a stage with a lower revision than theirs. Every step stores its rows as they were before (`play_undos`) and which scene it changed; laying another
+scene belongs to none (`scene_id` null). **Undo** takes back the last step of the scene that one looks at, whoever made it, and on the table also the last laying, so that one comes back
+step by step through the scenes of an evening. It never changes the log, a roll, who is Game Master or who may see a prepared thing.
+When the oldest steps of a scene are dropped, the layings before them go too: otherwise an undo could remove a scene with work on it that can't be brought back.
 
 Pointing and a token that is being dragged are **signals**: passed on at once, never stored, and only to those who may see the place.
+
+## Preparation
+
+A Game Master prepares scenes and pictures ahead, also while another scene lies on the table or somebody else runs the game. `play_library.read` makes the lists for one viewer.
+
+- **Who prepares** is who may choose the Game Master: members with the role `gm`, the Game Master now, administrators and world builders.
+- **Private until shared.** A prepared thing belongs to who made it (`user_id`). `shared` opens it to the others who prepare; they may change it and lay it, but only its owner and administrators share or delete it.
+  Administrators see everything that is prepared, unlike secret lines. Scenes from before `user_id` was kept belong to nobody, so to everybody who prepares, until somebody decides about sharing one.
+  For whoever may not see it, a prepared thing answers `404`. Players are never told that something is prepared.
+- **A prepared scene** is changed with the same requests as the one on the table, with `?scene_id=`. Who may see it leads there, and it has steps to undo of its own. When it lies on the table, the rights of the table count again.
+- **Laying a scene** needs the Game Master now. It comes as it was left. Players who have a token there already stand where they stood; the tokens of the others come along.
+- **Deleting a scene** can't be undone and is refused while it lies on the table. Its map goes too, unless another scene uses it or it was revealed. Undo no longer goes back past the point where it was laid.
+- **Revealing a picture** shows it to everybody and keeps it in everybody's list, until the Game Master of that moment takes it back. `revealed` is the time in milliseconds: a page opens a picture by itself when it is
+  higher than all that it has seen, so showing it once more works too. A picture that is a scene's map stands in the list of scenes, not of pictures.
 
 ## Dice by hand
 
@@ -112,8 +130,8 @@ Rolls from character sheets don't appear in this log yet.
 
 ## Operation
 
-- The tables are created at the start (`create_schema`), which also adds `scene_id` and `revision` to an older `play_tables`. To roll back, deploy the older version:
-  the tables stay unused. The media root of ShreckWorld belongs in the backup, because the maps are there.
+- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_pictures` and `play_undos`. To roll back, deploy the older version:
+  what it doesn't know stays unused. The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The

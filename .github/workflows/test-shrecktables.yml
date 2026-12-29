@@ -55,4 +55,4 @@ jobs:
             shreckworld/app/api/routers/migration_center.py
       - name: Run ShreckTables regression tests
         working-directory: shreckworld
-        run: python -m pytest tests/test_shrecktables.py tests/test_play_table.py tests/test_play_stage.py tests/test_migration_center.py tests/test_google_workspace_config.py -q
+        run: python -m pytest tests/test_shrecktables.py tests/test_play_*.py tests/test_migration_center.py tests/test_google_workspace_config.py -q

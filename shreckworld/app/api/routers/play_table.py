@@ -11,13 +11,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
-from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate, TokenMove,
-                                    TokenUpdate)
+from app.schemas.play_library import LibraryRead, PictureReveal, PictureUpdate, SceneShare
+from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
+                                    TokenMove, TokenUpdate)
 from app.schemas.play_table import GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
-from app.services import play_pictures, play_stage
+from app.services import play_library, play_pictures, play_stage
 from app.services import play_table as service
 
 router = APIRouter(prefix="/api/v1/shrecktables/tables/{table_id}/play", tags=["Play Table"])
+PREPARED = Query(default=None, description="A prepared scene that this is about; without one it is the scene on the table.")
 
 
 @router.get("", response_model=PlayTableRead)
@@ -25,7 +27,7 @@ def read_play_table(table_id: int, principal: ShrecknetPrincipal = Depends(get_c
     table = member_table(session, table_id, principal)
     rows, older = service.messages(session, table.id, principal.user_id)
     return {**service.room(session, table, principal), "messages": rows, "has_older": older,
-            "stage": play_stage.read(session, table.id, principal.user_id)}
+            "stage": play_stage.read(session, table, principal), "library": play_library.read(session, table, principal)}
 
 
 @router.put("/game-master", response_model=RoomRead)
@@ -66,7 +68,11 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
 
     def read_stage() -> str:
         with session_factory()() as own:
-            return play_stage.read(own, table_id, principal.user_id).model_dump_json()
+            return play_stage.read(own, member_table(own, table_id, principal), principal).model_dump_json()
+
+    def read_library() -> str:
+        with session_factory()() as own:
+            return play_library.read(own, member_table(own, table_id, principal), principal).model_dump_json()
 
     def read_missed(since: int) -> list[MessageRead] | None:
         with session_factory()() as own:
@@ -75,7 +81,7 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
 
     return StreamingResponse(
         service.stream(table_id, principal.user_id, after if after is not None else last_event_id,
-                       {"room": read_room, "stage": read_stage}, read_missed,
+                       {"room": read_room, "stage": read_stage, "library": read_library}, read_missed,
                        # Raises when the token ran out or was revoked; the page then connects again with a new one.
                        lambda: get_current_user(token)),
         media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -84,90 +90,156 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
 # --- the stage: every change answers with the stage as its author sees it ---------------------------------------------
 
 @router.get("/stage", response_model=StageRead)
-def read_stage(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    member_table(session, table_id, principal)
-    return play_stage.read(session, table_id, principal.user_id)
+def read_stage(table_id: int, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    return play_stage.read(session, member_table(session, table_id, principal), principal, scene_id)
+
+
+@router.post("/scenes", response_model=StageRead, status_code=status.HTTP_201_CREATED)
+def new_scene(table_id: int, payload: SceneCreate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    return play_stage.read(session, table, principal, play_stage.new_scene(session, table, payload, principal))
+
+
+@router.put("/scene", response_model=StageRead)
+def lay_scene(table_id: int, payload: SceneLay, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.lay_scene(session, table, payload, principal)
+    return play_stage.read(session, table, principal)
+
+
+@router.patch("/scene", response_model=StageRead)
+def update_scene(table_id: int, payload: SceneUpdate, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+                 session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.update_scene(session, table, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/tokens", response_model=StageRead, status_code=status.HTTP_201_CREATED)
+def add_tokens(table_id: int, payload: TokenCreate, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+               session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.add_tokens(session, table, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.patch("/tokens/{token_id}", response_model=StageRead)
+def update_token(table_id: int, token_id: int, payload: TokenUpdate, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+                 session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.update_token(session, table, token_id, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.put("/tokens/{token_id}/place", response_model=StageRead)
+def move_token(table_id: int, token_id: int, payload: TokenMove, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+               session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.move_token(session, table, token_id, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.delete("/tokens/{token_id}", response_model=StageRead)
+def delete_token(table_id: int, token_id: int, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+                 session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.delete_token(session, table, token_id, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/shapes", response_model=StageRead, status_code=status.HTTP_201_CREATED)
+def add_shape(table_id: int, payload: ShapeCreate, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+              session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.add_shape(session, table, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.delete("/shapes/{shape_id}", response_model=StageRead)
+def delete_shape(table_id: int, shape_id: int, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+                 session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.delete_shape(session, table, shape_id, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/fog", response_model=StageRead)
+def paint_fog(table_id: int, payload: FogStroke, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+              session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.paint_fog(session, table, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/undo", response_model=StageRead)
+def undo(table_id: int, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.undo(session, table, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/signals", status_code=status.HTTP_204_NO_CONTENT)
+def signal(table_id: int, payload: Signal, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.signal(session, table, payload, principal)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- what is prepared: every change answers with the lists as its author sees them -----------------------------------
+
+@router.get("/library", response_model=LibraryRead)
+def read_library(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    return play_library.read(session, member_table(session, table_id, principal), principal)
+
+
+@router.patch("/scenes/{scene_id}", response_model=LibraryRead)
+def share_scene(table_id: int, scene_id: int, payload: SceneShare, principal: ShrecknetPrincipal = Depends(get_current_user),
+                session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.share_scene(session, table, scene_id, payload, principal)
+    return play_library.read(session, table, principal)
+
+
+@router.delete("/scenes/{scene_id}", response_model=LibraryRead)
+def delete_scene(table_id: int, scene_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.delete_scene(session, table, scene_id, principal)
+    return play_library.read(session, table, principal)
 
 
 @router.post("/pictures", response_model=PictureRead, status_code=status.HTTP_201_CREATED)
 def upload_picture(table_id: int, file: UploadFile = File(description="PNG, JPEG, WebP, GIF or BMP."),
                    principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    member_table(session, table_id, principal)
-    return play_stage.add_picture(session, table_id, principal.user_id, (file.filename or "").rsplit(".", 1)[0],
-                                  file.file.read(play_pictures.MAX_BYTES + 1))
+    return play_library.add_picture(session, member_table(session, table_id, principal), principal, (file.filename or "").rsplit(".", 1)[0],
+                                    file.file.read(play_pictures.MAX_BYTES + 1))
 
 
 @router.get("/pictures/{picture_id}", response_class=FileResponse, responses={200: {"content": {"image/webp": {}}}})
-def read_picture(table_id: int, picture_id: str, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    member_table(session, table_id, principal)
+def read_picture(table_id: int, picture_id: str, small: bool = Query(default=False, description="At most 320 pixels a side, for a list."),
+                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     # A picture never changes, but who may see it does: the browser keeps it only for its user and asks again.
-    return FileResponse(play_stage.picture_file(session, table_id, picture_id, principal.user_id), media_type="image/webp",
-                        headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"})
+    return FileResponse(play_library.picture_file(session, member_table(session, table_id, principal), picture_id, principal, small=small),
+                        media_type="image/webp", headers={"Cache-Control": "private, no-cache", "X-Content-Type-Options": "nosniff"})
 
 
-@router.post("/scenes", response_model=StageRead, status_code=status.HTTP_201_CREATED)
-def new_scene(table_id: int, payload: SceneCreate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.new_scene(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
+@router.patch("/pictures/{picture_id}", response_model=LibraryRead)
+def update_picture(table_id: int, picture_id: str, payload: PictureUpdate, principal: ShrecknetPrincipal = Depends(get_current_user),
+                   session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.update_picture(session, table, picture_id, payload, principal)
+    return play_library.read(session, table, principal)
 
 
-@router.patch("/scene", response_model=StageRead)
-def update_scene(table_id: int, payload: SceneUpdate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.update_scene(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
+@router.put("/pictures/{picture_id}/revealed", response_model=LibraryRead)
+def reveal_picture(table_id: int, picture_id: str, payload: PictureReveal, principal: ShrecknetPrincipal = Depends(get_current_user),
+                   session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.reveal_picture(session, table, picture_id, payload.revealed, principal)
+    return play_library.read(session, table, principal)
 
 
-@router.post("/tokens", response_model=StageRead, status_code=status.HTTP_201_CREATED)
-def add_tokens(table_id: int, payload: TokenCreate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.add_tokens(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.patch("/tokens/{token_id}", response_model=StageRead)
-def update_token(table_id: int, token_id: int, payload: TokenUpdate, principal: ShrecknetPrincipal = Depends(get_current_user),
-                 session: Session = Depends(get_db)):
-    play_stage.update_token(session, member_table(session, table_id, principal), token_id, payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.put("/tokens/{token_id}/place", response_model=StageRead)
-def move_token(table_id: int, token_id: int, payload: TokenMove, principal: ShrecknetPrincipal = Depends(get_current_user),
-               session: Session = Depends(get_db)):
-    play_stage.move_token(session, member_table(session, table_id, principal), token_id, payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.delete("/tokens/{token_id}", response_model=StageRead)
-def delete_token(table_id: int, token_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.delete_token(session, member_table(session, table_id, principal), token_id, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.post("/shapes", response_model=StageRead, status_code=status.HTTP_201_CREATED)
-def add_shape(table_id: int, payload: ShapeCreate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.add_shape(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.delete("/shapes/{shape_id}", response_model=StageRead)
-def delete_shape(table_id: int, shape_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.delete_shape(session, member_table(session, table_id, principal), shape_id, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.post("/fog", response_model=StageRead)
-def paint_fog(table_id: int, payload: FogStroke, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.paint_fog(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.post("/undo", response_model=StageRead)
-def undo(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.undo(session, member_table(session, table_id, principal), principal.user_id)
-    return play_stage.read(session, table_id, principal.user_id)
-
-
-@router.post("/signals", status_code=status.HTTP_204_NO_CONTENT)
-def signal(table_id: int, payload: Signal, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    play_stage.signal(session, member_table(session, table_id, principal), payload, principal.user_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/pictures/{picture_id}", response_model=LibraryRead)
+def delete_picture(table_id: int, picture_id: str, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.delete_picture(session, table, picture_id, principal)
+    return play_library.read(session, table, principal)

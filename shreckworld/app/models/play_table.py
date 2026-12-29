@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -60,6 +60,10 @@ class PlayPicture(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     width: Mapped[int] = mapped_column(Integer, nullable=False)
     height: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Whether the other Game Masters of the table see it too.
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    # When it was last shown to everybody, in milliseconds; null while only Game Masters know it.
+    revealed: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -71,6 +75,9 @@ class PlayScene(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    # Who made it; null for a scene from before this was kept.
+    user_id: Mapped[str | None] = mapped_column(String(64))
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     is_map: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     picture_id: Mapped[str | None] = mapped_column(ForeignKey("play_pictures.id", ondelete="SET NULL"))
@@ -125,5 +132,7 @@ class PlayUndo(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    # The scene that was changed; null when another scene was laid on the table.
+    scene_id: Mapped[int | None] = mapped_column(Integer)
     # [{"kind", "id", "before"}] in the order of the changes; before is null for a row that was new.
     changes: Mapped[list] = mapped_column(JSON, nullable=False)

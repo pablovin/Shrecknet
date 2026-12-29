@@ -30,8 +30,8 @@ def stage(table, api):  # noqa: F811
     class Stage:
         id, url = table.id, table.url
 
-        def call(self, method, path, user="1", expect=None, **more):
-            with signed_in(user):
+        def call(self, method, path, user="1", expect=None, role="player", **more):
+            with signed_in(user, role):
                 answer = client.request(method, table.url + path, headers=headers, **more)
             if expect is not None:
                 assert answer.status_code == expect, answer.text
@@ -243,8 +243,9 @@ def test_everybody_sees_changes_and_signals_at_once_but_nothing_from_the_fog(sta
     stream, _ = _live(table)
 
     def act(user_id, what, payload, *more):
+        who = ShrecknetPrincipal(user_id=user_id, role="player")
         with session_factory()() as session:
-            what(session, _table(session, stage.id, ShrecknetPrincipal(user_id=user_id, role="player")), *more, payload, user_id)
+            what(session, _table(session, stage.id, who), *more, payload, who)
 
     async def play():
         master, player = stream("1"), stream("3")
@@ -268,9 +269,12 @@ def test_an_older_table_gets_its_new_columns(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     with engine.begin() as connection:
         connection.execute(text("CREATE TABLE play_tables (table_id INTEGER PRIMARY KEY, gm_user_id VARCHAR(64), updated_at DATETIME)"))
+        connection.execute(text("CREATE TABLE play_scenes (id INTEGER PRIMARY KEY, table_id INTEGER, name VARCHAR(200))"))
+        connection.execute(text("INSERT INTO play_scenes VALUES (1, 1, 'The ford')"))
         connection.execute(text("INSERT INTO play_tables (table_id, gm_user_id) VALUES (1, '41')"))
     monkeypatch.setattr(database, "_engine", lambda: engine)
     database.create_schema()
     assert {"scene_id", "revision"} <= {column["name"] for column in inspect(engine).get_columns("play_tables")}
     with engine.connect() as connection:
         assert connection.execute(text("SELECT revision FROM play_tables")).scalar() == 0
+        assert connection.execute(text("SELECT shared, user_id FROM play_scenes")).one() == (0, None)

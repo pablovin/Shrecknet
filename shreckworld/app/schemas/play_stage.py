@@ -31,6 +31,11 @@ class SceneCreate(_Strict):
     name: str = Field(min_length=1, max_length=200)
     is_map: bool = True
     picture_id: str | None = Field(default=None, max_length=36, description="Without one the map is an empty plain.")
+    lay: bool = Field(default=True, description="Put it on the table at once; false only prepares it.")
+
+
+class SceneLay(_Strict):
+    scene_id: int
 
 
 class SceneUpdate(_Strict):

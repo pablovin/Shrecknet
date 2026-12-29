@@ -7,16 +7,17 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 
 | Method and path | Purpose | Answer |
 | --- | --- | --- |
-| `GET /play` | The room, the latest 100 messages and the stage | `200` table |
+| `GET /play` | The room, the latest 100 messages, the stage and the library | `200` table |
 | `PUT /play/game-master` | Choose who runs the game | `200` room |
 | `GET /play/messages?before={id}` | Up to 100 messages older than `before` | `200` page |
 | `POST /play/messages` | Say something or roll | `201` message; `200` with the stored one for a known `idempotency_key` |
 | `GET /play/events?after={id}` | What happens from now on | `200` `text/event-stream` |
 | `GET /play/stage` | The stage | `200` stage |
 | `POST /play/pictures` | Upload a picture (multipart, `file`) | `201` picture |
-| `GET /play/pictures/{picture_id}` | The picture itself | `200` `image/webp` |
-| `POST /play/scenes` | Lay a new scene on the table | `201` stage |
-| `PATCH /play/scene` | Change the scene on the table | `200` stage |
+| `GET /play/pictures/{picture_id}` | The picture itself; `?small=true` for one of at most 320 pixels a side | `200` `image/webp` |
+| `POST /play/scenes` | Make a scene, on the table or only prepared | `201` its stage |
+| `PUT /play/scene` | Lay a prepared or an older scene on the table | `200` stage |
+| `PATCH /play/scene` | Change the scene | `200` stage |
 | `POST /play/tokens` | Add tokens | `201` stage |
 | `PATCH`, `DELETE /play/tokens/{token_id}` | Change or remove a token | `200` stage |
 | `PUT /play/tokens/{token_id}/place` | Move a token | `200` stage |
@@ -24,6 +25,13 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `POST /play/fog` | Paint fog or wipe it away | `200` stage |
 | `POST /play/undo` | Take back the last step | `200` stage |
 | `POST /play/signals` | Point, or show a token while it is dragged | `204` |
+| `GET /play/library` | What is prepared, and the pictures that were revealed | `200` library |
+| `PATCH`, `DELETE /play/scenes/{scene_id}` | Share or delete a scene | `200` library |
+| `PATCH`, `DELETE /play/pictures/{picture_id}` | Rename, share or delete a picture | `200` library |
+| `PUT /play/pictures/{picture_id}/revealed` | Show a picture to everybody, or take it back | `200` library |
+
+`GET /play/stage`, `PATCH /play/scene`, `/play/tokens`, `/play/shapes`, `/play/fog` and `/play/undo` take an optional `?scene_id=`: they are then about that prepared scene and answer with it.
+Without it, or with the id of the scene on the table, they are about the table. `404` for a scene that this user may not know of.
 
 ## Room
 
@@ -41,7 +49,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 then the guests who are here now; `role` is `gm`, `player` or `guest` and is the role on the table, not who runs the game tonight. `colour` is the
 colour of the user's dice, or null.
 
-`GET /play` returns the room with `messages`, `has_older` and `stage`; a page of older messages has only these two. Messages come oldest first.
+`GET /play` returns the room with `messages`, `has_older`, `stage` and `library`; a page of older messages has only these two. Messages come oldest first.
 
 ## Message
 
@@ -97,7 +105,8 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 
 | Request | Body |
 | --- | --- |
-| `POST /scenes` | `name`, `is_map` (default true), `picture_id` (null for an empty map) |
+| `POST /scenes` | `name`, `is_map` (default true), `picture_id` (null for an empty map), `lay` (default true; false only prepares it) |
+| `PUT /scene` | `scene_id` |
 | `PATCH /scene` | Any of `name`, `is_map`, `grid` (the whole grid) |
 | `POST /tokens` | `name`; optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
 | `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden` |
@@ -109,6 +118,28 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 Places outside the map are moved to its edge. Errors: `403` for who may not do it, `404` for a token, shape or picture that doesn't exist or that this user may not know of,
 `409` when there is no Game Master, no map, nothing to undo or the map is full, `413` for a picture that is too large, `422` for a file that is no picture and for a user who is no member.
 
+## Library
+
+```json
+{
+  "can_prepare": true,
+  "scenes": [{"id": 4, "name": "The cave", "is_map": true, "picture_id": "a1c2...", "user_id": "41", "shared": false, "can_share": true}],
+  "pictures": [{"id": "77de...", "name": "The letter", "width": 1200, "height": 1600, "user_id": "41", "shared": false, "can_share": true, "revealed": true}],
+  "revealed": [{"id": "77de...", "name": "The letter", "width": 1200, "height": 1600, "revealed": 1798560000000}]
+}
+```
+
+For players `scenes` and `pictures` are empty and `can_prepare` is false. `scenes` includes the one on the table when this user may see it in the list ([rules](../Architecture/PLAY_TABLE.md#preparation)).
+`pictures` leaves out maps of scenes. `revealed` is for everybody, the latest last; the number is higher when a picture was shown once more. `can_share` says who may share and delete.
+
+| Request | Body |
+| --- | --- |
+| `PATCH /scenes/{id}` | `shared` |
+| `PATCH /pictures/{id}` | Any of `name`, `shared` |
+| `PUT /pictures/{id}/revealed` | `revealed` |
+
+Errors: `403` for who may not prepare, share, delete or reveal, `404` for what this user may not know of, `409` for deleting the scene on the table or a picture that a scene uses.
+
 ## Events
 
 `after` is the id of the last message that the client has; the header `Last-Event-ID` is used when it is missing. Without both, only new things come.
@@ -118,6 +149,7 @@ Places outside the map are moved to its edge. Errors: `403` for who may not do i
 | `message` | A message; `id:` is its id | A new line of the log. It can repeat one that the client has. |
 | `room` | The room | Sent after connecting and whenever it changes: always the whole room |
 | `stage` | The stage | Sent after connecting and whenever it changes: always the whole stage, as this user may see it |
+| `library` | The library | Sent after connecting and whenever it changes: always whole, as this user may see it |
 | `signal` | `{"kind", "user_id", "x", "y", "token_id"}` | Somebody points (`point`) or drags a token (`drag`); show it for a moment |
 | `reload` | `{}` | Too much was missed: read `GET /play` again |
 

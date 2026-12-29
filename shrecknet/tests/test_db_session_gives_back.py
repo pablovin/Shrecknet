@@ -112,8 +112,9 @@ def test_a_commit_that_finds_the_file_busy_gives_the_write_lock_back(database, m
     assert _write_lock_is_free(path)
 
 
-def test_a_database_in_memory_keeps_its_connection():
-    engine = make_engine("sqlite://")
+@pytest.mark.parametrize("url", ["sqlite://", "sqlite:///:memory:"])
+def test_a_database_in_memory_keeps_its_connection(url):
+    engine = make_engine(url)
     with engine.begin() as connection:
         connection.execute(text("CREATE TABLE notes (text TEXT)"))
     with engine.begin() as connection:

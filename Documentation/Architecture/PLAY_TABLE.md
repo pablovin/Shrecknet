@@ -260,7 +260,7 @@ A [contest](CONTESTS.md) or a [hunt](HUNTS.md) is played at the table as it is e
 - **One process.** Who is here, the opposed rolls that wait (with the access tokens of who asked) and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - **Rehearsed** on the development stack with a Game Master and eight players, each in a browser of their own (three languages, four phones): all of them talk, roll and move at the same moment, take turns, and two lose the
-  connection for a while. A message was with all nine in less than 0.2 seconds.
+  connection for a while. A message was with all nine in about 0.2 seconds.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The
   response carries `X-Accel-Buffering: no`.
 - Secrets are safe from other players, not from who runs the server: they are stored in clear text.

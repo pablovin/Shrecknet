@@ -56,6 +56,17 @@ framing and deliberation stages, and records safe stage progress and terminal
 output. shreckLLM owns provider retries, while Shrecknet polls each submitted
 shreckLLM job without a pipeline-level HTTP deadline.
 
+## Relational databases in SQLite
+
+`shrecknet.db` and `shrecknet_jobs.db` are SQLite files, where one writer comes after the other. `make_engine` in `app/db/session.py` makes the engine for both:
+
+- Whoever comes while somebody else writes waits for up to `SQLITE_WAIT_SECONDS` (15). So a transaction must stay short, and no request to another service belongs inside one.
+- A connection to a file is closed after use, not pooled. A `COMMIT` that fails because the file is busy leaves its transaction open, and SQLAlchemy returns
+  such a connection to its pool without a rollback. The write lock then stayed until the process ended, and nobody could sign in.
+- `AsyncSessionCompat` finishes and closes its session also when the request is cancelled because the browser went away.
+
+ShreckWorld's engine (`shreckworld/app/db/session.py`) follows the same rules.
+
 ## Agent model targets
 
 Every agent-stage model setting uses the same `LLMModelTarget` contract:

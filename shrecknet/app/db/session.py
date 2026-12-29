@@ -114,7 +114,7 @@ def _sqlite_path_from_url(url: str) -> Path | None:
         if not url.startswith(prefix):
             continue
         raw_path = unquote(url[len(prefix) :])
-        if not raw_path:
+        if raw_path in ("", ":memory:"):
             return None
         if raw_path.startswith("./"):
             return Path(raw_path[2:]).resolve()

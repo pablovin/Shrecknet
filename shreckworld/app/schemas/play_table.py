@@ -78,6 +78,7 @@ class RollRequestCreate(RunInputsCreate):
 
 class RollAnswer(RunInputsCreate):
     """`inputs` are those that the request asks for."""
+    gm_only: bool = Field(default=False, description="Only for the Game Master: hide the roll from everybody but the two sides.")
 
 
 class RollRequestRead(BaseModel):

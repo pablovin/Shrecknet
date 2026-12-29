@@ -168,6 +168,8 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
         request = _find(table, request_id)
         if not request.answered_by(principal.user_id, gm_user_id):
             raise HTTPException(404 if request.principal.user_id != principal.user_id else 403, "Somebody else has to answer")
+        if payload.gm_only and principal.user_id != gm_user_id:
+            raise HTTPException(403, "Only the Game Master can hide this roll")
         if request.rolling or request.refused:
             raise HTTPException(409, "This roll was answered already")
         request.rolling = True
@@ -202,16 +204,19 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
             whose, led = side(object_id)
             return write_object(ontology_id, object_id, whose, revision, values, **led)
 
+        secret = request.gm_only or payload.gm_only
         theirs = {str(value) for key, value in payload.inputs.items() if allowed[key] in engine.OBJECT_KINDS}
         execution, _ = game_play.live_run(
             session, request.world, request.definition_id,
-            LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=request.gm_only, table_id=table_id),
+            LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=secret, table_id=table_id),
             request.principal, request.token, read_side, roll,
             write_side, unknown=unknown, leads=bool(asker))
         done = True
         against = next((shown_as.get(given["object_id"]) or ("" if given["object_id"] in unknown else given["alias"]) for given in execution.inputs.values()
                         if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)
-        play_table.log_run(session, table, execution, against=against)
+        # A hidden enemy makes the record secret, because it names them. The line doesn't, so a roll between two people stays public.
+        alone = request.principal.user_id == principal.user_id
+        play_table.log_run(session, table, execution, against=against, gm_only=None if alone else secret)
     finally:
         with _lock:
             request.rolling = False

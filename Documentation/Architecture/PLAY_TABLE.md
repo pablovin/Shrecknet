@@ -230,7 +230,14 @@ The document decides only how the page asks: an ordinary [live run](GAME_ENGINE_
 4. *Refuse.* The asker sees that it was refused and puts it away. The asker can also take a waiting request back.
 
 **Rights.** Each side's sheets are read and written with that side's own access token. The Game Master can put a [`gm_only`](../API/KNOWLEDGE_GRAPH_API.md#access) enemy against a player who may not read it, and nobody gains a right by asking or by answering. The side of the Game Master now also counts what the table lends.
-A roll with a hidden sheet on either side is secret as always. A request that is secret already when it is asked can only go to the Game Master.
+
+**Who sees the roll.** Everybody at the table, also when the other side is a hidden sheet: the line has the dice of both and the outcome, not the name (below). It is secret, so only for the two sides, when
+
+- the Game Master answers with `gm_only: true` (ShreckOS: **Hide this roll from the other players**, off at first). Nobody else can, `403`;
+- it was asked as a secret one: with `gm_only`, or with a hidden sheet of the asker. Such a request can only go to the Game Master;
+- the Game Master asked and answered alone, with a hidden sheet.
+
+The record of the run, unlike the line, is secret whenever a hidden sheet took part, because it names that sheet.
 A rule may change the sheets of both sides, when each side may change the one that it brought. Otherwise the answer is refused with `403`, and the request keeps waiting.
 
 **What players learn of the other side.** The dice and the outcome. An enemy with a token on the table is called by the name of that token, not of its sheet. When no player sees the token, or it has none and its sheet is `gm_only`, the line leaves the name empty.

@@ -190,12 +190,12 @@ def send(session: Session, table: Table, payload: MessageWrite, principal: Shrec
     return message, True
 
 
-def log_run(session: Session, table: Table, execution: GameExecution, against: str | None = None) -> None:
+def log_run(session: Session, table: Table, execution: GameExecution, against: str | None = None, gm_only: bool | None = None) -> None:
     """Tell the table about a roll from a character sheet. The record's id is the key of the line, so repeating a request adds none.
 
-    `against` names the other side of an opposed roll.
+    `against` names the other side of an opposed roll. `gm_only` makes the line secret or not; without it the line is as secret as the record.
     """
-    table_id = table.id
+    table_id, secret = table.id, bool(execution.gm_only) if gm_only is None else gm_only
     if _sent(session, table_id, execution.actor_id, execution.id):
         return
     rolled = next((given for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), {})
@@ -204,7 +204,7 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
              "outcome": execution.outcome, "against": against, "target": _known_target(session, table_id, execution.object_id, execution.variables.get("target"))},
-        gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
+        gm_only=secret, gm_user_id=game_master_of(session, table_id) if secret else None,
         idempotency_key=execution.id)
     session.add(message)
     try:

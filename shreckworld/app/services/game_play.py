@@ -121,7 +121,7 @@ def _round_rules(session: Session, blueprint: engine.Blueprint, entity_id: str) 
     return found
 
 
-def _in_play(session: Session, world: WorldScope, definition_id: str,
+def in_play(session: Session, world: WorldScope, definition_id: str,
              version_id: str | None = None) -> tuple[GameRulesetVersion, dict[str, Any], list[dict[str, Any]]]:
     """The active version, the entry `definition_id` in it (runnable) and all its entries."""
     version, entries, _ = rules.active_version(session, world)
@@ -141,7 +141,7 @@ def _in_play(session: Session, world: WorldScope, definition_id: str,
 
 def live_input_options(session: Session, world: WorldScope, definition_id: str, chosen: dict[str, str],
                        token: str, read_object: ObjectReader) -> dict[str, Any]:
-    _, entry, _ = _in_play(session, world, definition_id)
+    _, entry, _ = in_play(session, world, definition_id)
     return rules.input_options(session, world.active_ontology_id, entry["document"], chosen, token, read_object)
 
 
@@ -165,7 +165,7 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
     existing = _replayed(session, world, definition_id, principal, payload.idempotency_key)
     if existing is not None:
         return existing, False
-    version, entry, entries = _in_play(session, world, definition_id, payload.version_id)
+    version, entry, entries = in_play(session, world, definition_id, payload.version_id)
     ontology_id = world.active_ontology_id
     data = rules.entry_rule_data(entry)
     loader = rules.version_loader(entries)

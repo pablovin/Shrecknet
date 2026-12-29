@@ -17,7 +17,7 @@ GRACE_SECONDS = 8
 # A page that falls this far behind is cut off; it connects again and reads what it missed.
 MOST_WAITING = 500
 # They say only that something changed, and the reader looks how it is now: one that waits already is enough.
-CHANGES = {"room", "stage", "library"}
+CHANGES = {"room", "stage", "library", "requests"}
 
 
 @dataclass(eq=False)

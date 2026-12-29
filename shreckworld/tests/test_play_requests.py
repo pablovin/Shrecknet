@@ -1,0 +1,158 @@
+"""Opposed rolls at the Play Table: one side asks, the other fills in its own and accepts (PLAY_TABLE.md, "Opposed rolls")."""
+from __future__ import annotations
+
+import pytest
+from fastapi import HTTPException
+
+from test_game_rules import OPPOSED, PLAY, _as, _create, _publish, api, kg_objects, seeded, world  # noqa: F401
+
+from app.api.deps import ShrecknetPrincipal
+from app.services import play_requests
+
+ASKER, ANSWERER = "asker-token", "answerer-token"
+
+
+@pytest.fixture
+def duel(world, kg_objects, monkeypatch):  # noqa: F811
+    """User 3 plays Percival and 4 Gawain; 2 is the Game Master of the evening, without the role on the site."""
+    from app.db.session import session_factory
+    from app.models.ontology_studio import OntologyEntity
+    from app.models.shrecktables import Table, TableMember
+    client, headers, ids, rolls = world
+    play_requests._requests.clear()
+    version_id, definitions = _publish(client, headers, _create(client, headers), _create(client, headers, "Opposed Roll", OPPOSED))
+    with session_factory()() as session:
+        here = Table(world_id="world-7", ontology_id=7, name="Winter Court", created_by="2")
+        here.memberships = [TableMember(user_id="2", role="gm"), *(TableMember(user_id=user, role="player") for user in "345")]
+        session.add(here)
+        session.get(OntologyEntity, ids["knight"]).play_table = {"format": "shreck-play-table/1", "opposed": [
+            {"rule": "Opposed Roll", "other": ["opponent", "opponent_skill", "opponent_modifier"]}]}
+        session.commit()
+        table = here.id
+    read_by: list[tuple[str, str]] = []
+
+    def read(_, object_id, token):
+        from app.integrations.knowledge_graph import KnowledgeGraphObject
+        found = kg_objects.get(object_id)
+        if found is None or found.get("gm_only") and token == ASKER:
+            raise HTTPException(404, "Object not found in this world")
+        read_by.append((object_id, token))
+        return KnowledgeGraphObject.model_validate(found)
+
+    monkeypatch.setattr("app.api.routers.play_table.read_kg_object", read)
+    monkeypatch.setattr("app.api.routers.play_table.get_current_user", lambda token: ShrecknetPrincipal(user_id="0", role="player"))
+
+    class Duel:
+        url = f"/api/v1/shrecktables/tables/{table}/play"
+        reads, dice, objects, sword = read_by, rolls, kg_objects, ids["Sword"]
+        rule = definitions["Opposed Roll"]
+
+        def send(self, method, user, path, json=None, role="player"):
+            _as(role, user)
+            return client.request(method, self.url + path, headers={"Authorization": f"Bearer {ASKER if user == '3' else ANSWERER}"}, json=json)
+
+        def ask(self, user="3", role="player", **more):
+            return self.send("POST", user, "/requests", {"world_id": "world-7", "definition_id": self.rule, "version_id": version_id,
+                                                         "inputs": {"character": "obj-percival", "character_skill": ids["Sword"], "character_modifier": 0}, **more}, role)
+
+        def accept(self, user, request, opponent="obj-gawain", role="player", **more):
+            return self.send("POST", user, f"/requests/{request}/answer", {"inputs": {"opponent": opponent, "opponent_skill": ids["Sword"], **more}}, role)
+
+        def waiting(self, user):
+            return self.send("GET", user, "").json()["requests"]
+
+        def log(self, user):
+            return [one for one in self.send("GET", user, "").json()["messages"] if one["kind"] == "roll"]
+
+    table_ = Duel()
+    table_.definitions = definitions
+    assert table_.send("PUT", "2", "/game-master", {"user_id": "2"}).status_code == 200
+    return table_
+
+
+def test_nothing_falls_until_the_other_side_accepts(duel):
+    asked = duel.ask()
+    assert asked.status_code == 201, asked.text
+    request = asked.json()["requests"][0]
+    assert (request["character"], request["text"], request["rule"], request["can_answer"], request["to_user_id"]) == ("Sir Percival", "Sword", "Opposed Roll", False, None)
+    assert [one["key"] for one in request["inputs"]] == ["opponent", "opponent_skill", "opponent_modifier"]
+    assert "token" not in asked.text and duel.log("3") == []
+    assert [one["can_answer"] for one in duel.waiting("2")] == [True] and duel.waiting("4") == []
+    # Neither who asked nor a bystander answers, and nobody changes what the asker brought.
+    assert duel.accept("3", request["id"]).status_code == 403 and duel.accept("4", request["id"]).status_code == 404
+    assert duel.accept("2", request["id"], character="obj-horse").status_code == 422
+    assert [one["can_answer"] for one in duel.waiting("2")] == [True]  # a wrong answer can be given again
+
+    duel.dice.extend([12, 5])
+    duel.reads.clear()
+    done = duel.accept("2", request["id"], opponent_modifier=5)
+    assert done.status_code == 200 and done.json() == {"requests": []}, done.text
+    # Each side's sheet is read with its own token.
+    assert set(duel.reads) == {("obj-percival", ASKER), ("obj-gawain", ANSWERER)}
+    line, = duel.log("5")
+    assert (line["user_id"], line["text"], line["total"]) == ("3", "Sword", None)
+    assert [one["rolls"] for one in line["dice"]] == [[12], [5]]
+    assert (line["run"]["against"], line["run"]["outcome"]["key"]) == ("Sir Gawain", "character_wins")
+    assert duel.waiting("3") == [] and duel.accept("2", request["id"]).status_code == 404
+
+
+def test_another_player_can_be_the_other_side(duel):
+    assert duel.ask(to_user_id="3").status_code == 422 and duel.ask(to_user_id="99").status_code == 422
+    request = duel.ask(to_user_id="4").json()["requests"][0]["id"]
+    assert duel.waiting("2") == [] and duel.accept("2", request).status_code == 404
+    duel.dice.extend([3, 14])
+    assert duel.accept("4", request).status_code == 200
+    assert duel.log("2")[0]["run"]["outcome"]["key"] == "opponent_wins"
+
+
+def test_an_enemy_that_the_player_may_not_know_makes_the_roll_secret(duel):
+    duel.objects["obj-gawain"]["gm_only"] = True
+    request = duel.ask().json()["requests"][0]["id"]
+    duel.dice.extend([3, 14])
+    assert duel.accept("2", request).status_code == 200
+    assert len(duel.log("3")) == len(duel.log("2")) == 1 and duel.log("4") == []
+
+
+def test_a_secret_roll_is_only_for_the_game_master(duel):
+    refused = duel.ask(gm_only=True, to_user_id="4")
+    assert (refused.status_code, refused.json()["detail"]) == (422, "Only the Game Master can answer a secret roll")
+    assert duel.ask(gm_only=True).status_code == 201
+
+
+def test_refusing_and_taking_back(duel):
+    first = duel.ask().json()["requests"][0]["id"]
+    assert duel.send("DELETE", "5", f"/requests/{first}").status_code == 404
+    assert duel.send("DELETE", "2", f"/requests/{first}").json() == {"requests": []}
+    assert [one["refused"] for one in duel.waiting("3")] == [True] and duel.accept("2", first).status_code == 409
+    assert duel.send("DELETE", "3", f"/requests/{first}").json() == {"requests": []}
+    for _ in range(play_requests.MOST_WAITING):
+        assert duel.ask().status_code == 201
+    assert duel.ask().status_code == 409 and duel.log("3") == []
+
+
+def test_what_can_t_be_asked(duel):
+    unopposed = {"definition_id": duel.definitions["Unopposed Roll"]}
+    assert duel.ask(**unopposed).json()["detail"] == "This rule has no other side that could answer"
+    # Not the owner, and inputs that are missing or belong to the other side.
+    assert duel.ask(inputs={"character": "obj-gawain", "character_skill": duel.sword}).status_code == 403
+    assert duel.ask(inputs={"character": "obj-percival"}).status_code == 422
+    assert duel.ask(inputs={"character": "obj-percival", "character_skill": duel.sword, "opponent": "obj-gawain"}).status_code == 422
+    assert duel.ask(version_id="another").status_code == 409 and duel.waiting("3") == []
+
+
+def test_who_asked_must_still_be_signed_in(duel, monkeypatch):
+    request = duel.ask().json()["requests"][0]["id"]
+
+    def expired(token):
+        assert token == ASKER
+        raise HTTPException(401, "expired")
+    monkeypatch.setattr("app.api.routers.play_table.get_current_user", expired)
+    late = duel.accept("2", request)
+    assert (late.status_code, late.json()["detail"]) == (409, "They asked too long ago. Let them ask again.")
+    assert duel.waiting("3") == [] and duel.log("3") == []
+
+
+def test_a_new_game_master_gets_what_waits(duel):
+    request = duel.ask().json()["requests"][0]["id"]
+    assert duel.send("PUT", "2", "/game-master", {"user_id": "5"}).status_code == 200
+    assert duel.waiting("2") == [] and [one["id"] for one in duel.waiting("5")] == [request]

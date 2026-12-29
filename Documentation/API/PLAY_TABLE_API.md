@@ -27,6 +27,8 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `POST /play/signals` | Point, or show a token while it is dragged | `204` |
 | `GET /play/library` | What is prepared, and the pictures that were revealed | `200` library |
 | `PATCH`, `DELETE /play/scenes/{scene_id}` | Share or delete a scene | `200` library |
+| `POST /play/npcs` | Prepare an NPC | `201` library |
+| `PATCH`, `DELETE /play/npcs/{npc_id}` | Change, share or delete an NPC | `200` library |
 | `PATCH`, `DELETE /play/pictures/{picture_id}` | Rename, share or delete a picture | `200` library |
 | `PUT /play/pictures/{picture_id}/revealed` | Show a picture to everybody, or take it back | `200` library |
 
@@ -92,15 +94,15 @@ is then a sentence for the user.
     "grid": {"kind": "square", "shown": true, "size": 75, "x": 0, "y": 0, "distance": 1.5, "unit": "m"},
     "fog": {"columns": 240, "rows": 150, "runs": [35990, 10]}
   },
-  "tokens": [{"id": 8, "user_id": "42", "name": "Ben", "colour": null, "size": 1, "x": 412.5, "y": 637.5,
-              "hidden": false, "covered": false, "can_move": true}],
+  "tokens": [{"id": 8, "user_id": "42", "name": "Ben", "colour": null, "picture_id": null, "size": 1, "x": 412.5, "y": 637.5,
+              "hidden": false, "covered": false, "can_move": true, "card": null}],
   "shapes": [{"id": 5, "user_id": "42", "kind": "circle", "x": 600, "y": 600, "to_x": 750, "to_y": 600, "can_delete": true}],
   "can_undo": false
 }
 ```
 
 It is made for who asks; what this user may not know is missing ([rules](../Architecture/PLAY_TABLE.md#what-players-are-not-told)). `scene` is null on an empty
-table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `x` and `y` of a token are its middle. Every change answers
+table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `card` is what the Game Master has at hand for the token ([Library](#library)), and null for everybody else. `x` and `y` of a token are its middle. Every change answers
 with the stage after it; ignore one with a lower `revision` than the one you have.
 
 | Request | Body |
@@ -108,8 +110,8 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 | `POST /scenes` | `name`, `is_map` (default true), `picture_id` (null for an empty map), `lay` (default true; false only prepares it) |
 | `PUT /scene` | `scene_id` |
 | `PATCH /scene` | Any of `name`, `is_map`, `grid` (the whole grid) |
-| `POST /tokens` | `name`; optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
-| `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden` |
+| `POST /tokens` | `name` or `npc_id` (a prepared NPC, whose name, picture, colour, size and card are copied); optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
+| `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden`, `card` (the whole card) |
 | `PUT /tokens/{id}/place` | `x`, `y`, optional `path` (at most 200 points `[x, y]`, without the end) |
 | `POST /shapes` | `kind` (`circle`, `cone`, `line`), `x`, `y`, `to_x`, `to_y` |
 | `POST /fog` | `cover` (false wipes away), `points` (at most 400; null for the whole map), `radius` |
@@ -124,21 +126,25 @@ Places outside the map are moved to its edge. Errors: `403` for who may not do i
 {
   "can_prepare": true,
   "scenes": [{"id": 4, "name": "The cave", "is_map": true, "picture_id": "a1c2...", "user_id": "41", "shared": false, "can_share": true}],
+  "npcs": [{"id": 9, "name": "Wolf", "picture_id": null, "colour": null, "size": 1, "user_id": "41", "shared": false, "can_share": true,
+            "card": {"values": [{"name": "Hit points", "value": "12"}], "rolls": [{"name": "Bite", "dice": "1d20+4"}], "notes": "", "object_id": null}}],
   "pictures": [{"id": "77de...", "name": "The letter", "width": 1200, "height": 1600, "user_id": "41", "shared": false, "can_share": true, "revealed": true}],
   "revealed": [{"id": "77de...", "name": "The letter", "width": 1200, "height": 1600, "revealed": 1798560000000}]
 }
 ```
 
-For players `scenes` and `pictures` are empty and `can_prepare` is false. `scenes` includes the one on the table when this user may see it in the list ([rules](../Architecture/PLAY_TABLE.md#preparation)).
-`pictures` leaves out maps of scenes. `revealed` is for everybody, the latest last; the number is higher when a picture was shown once more. `can_share` says who may share and delete.
+For players `scenes`, `npcs` and `pictures` are empty and `can_prepare` is false. `scenes` includes the one on the table when this user may see it in the list ([rules](../Architecture/PLAY_TABLE.md#preparation)).
+`pictures` leaves out maps of scenes and pictures of NPCs. A `card` has at most 24 values and 24 rolls; `value` is text, and `dice` must be readable after `/r`. `revealed` is for everybody, the latest last; the number is higher when a picture was shown once more. `can_share` says who may share and delete.
 
 | Request | Body |
 | --- | --- |
 | `PATCH /scenes/{id}` | `shared` |
+| `POST /npcs` | `name`; optional `picture_id`, `colour`, `size`, `card` |
+| `PATCH /npcs/{id}` | Any of these and `shared`; tokens on a map stay as they are |
 | `PATCH /pictures/{id}` | Any of `name`, `shared` |
 | `PUT /pictures/{id}/revealed` | `revealed` |
 
-Errors: `403` for who may not prepare, share, delete or reveal, `404` for what this user may not know of, `409` for deleting the scene on the table or a picture that a scene uses.
+Errors: `403` for who may not prepare, share, delete or reveal, `404` for what this user may not know of, `409` for deleting the scene on the table or a picture that a scene, an NPC or a token uses, `422` for an unknown picture or dice that can't be read.
 
 ## Events
 

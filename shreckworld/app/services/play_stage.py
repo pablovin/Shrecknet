@@ -22,8 +22,8 @@ from app.models.shrecktables import Table
 from app.schemas.play_stage import (FogRead, FogStroke, Grid, SceneCreate, SceneLay, SceneRead, SceneUpdate, ShapeCreate, ShapeRead,
                                     Signal, StageRead, TokenCreate, TokenMove, TokenRead, TokenUpdate)
 from app.services import play_pictures
-from app.services.play_fog import Fog
-from app.services.play_library import may_use_picture, prepared_scene
+from app.services.play_fog import fog_of, open_to_players
+from app.services.play_library import may_use_picture, prepared_npc, prepared_scene, remove_unused
 from app.services.play_live import live_tables
 from app.services.play_rights import is_owner, may_prepare
 
@@ -46,15 +46,6 @@ def _look_at(session: Session, table: Table, principal: ShrecknetPrincipal, scen
 
 # --- reading ---------------------------------------------------------------------------------------------------------
 
-def _fog(scene: PlayScene) -> Fog:
-    return Fog(scene.width, scene.height, scene.fog)
-
-
-def _open_to_players(token: PlayToken, fog: Fog) -> bool:
-    """A player's own piece is always on the table; the Game Master's can be hidden or stand in the fog."""
-    return token.user_id is not None or not (token.hidden or fog.covers(token.x, token.y))
-
-
 def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id: int | None = None) -> StageRead:
     """The stage as this user may see it."""
     user_id = principal.user_id
@@ -62,7 +53,7 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
     revision, can_undo = state.revision if state else 0, leads and _last_step(session, state, scene) is not None
     if scene is None:
         return StageRead(revision=revision, scene=None, tokens=[], shapes=[], can_undo=can_undo)
-    fog = _fog(scene)
+    fog = fog_of(scene)
     tokens = session.scalars(select(PlayToken).where(PlayToken.scene_id == scene.id).order_by(PlayToken.id)) if scene.is_map else ()
     shapes = session.scalars(select(PlayShape).where(PlayShape.scene_id == scene.id).order_by(PlayShape.id)) if scene.is_map else ()
     return StageRead(
@@ -70,9 +61,9 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
         scene=SceneRead(id=scene.id, name=scene.name, is_map=scene.is_map, picture_id=scene.picture_id, width=scene.width,
                         height=scene.height, grid=Grid.model_validate(scene.grid),
                         fog=FogRead(columns=fog.columns, rows=fog.rows, runs=scene.fog) if scene.fog and scene.is_map else None),
-        tokens=[TokenRead(id=token.id, user_id=token.user_id, name=token.name, colour=token.colour, size=token.size, x=token.x, y=token.y,
-                          hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id)
-                for token in tokens if leads or _open_to_players(token, fog)],
+        tokens=[TokenRead(id=token.id, user_id=token.user_id, name=token.name, colour=token.colour, picture_id=token.picture_id, size=token.size,
+                          x=token.x, y=token.y, card=token.card if leads else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id)
+                for token in tokens if leads or open_to_players(token, fog)],
         # What the Game Master draws in the fog would show that something is there.
         shapes=[ShapeRead(id=shape.id, user_id=shape.user_id, kind=shape.kind, x=shape.x, y=shape.y, to_x=shape.to_x, to_y=shape.to_y,
                           can_delete=leads or shape.user_id == user_id)
@@ -221,7 +212,7 @@ def _bring_players(session: Session, step: _Step, scene: PlayScene) -> None:
         PlayToken.scene_id == step.scene.id, PlayToken.user_id.is_not(None)).order_by(PlayToken.id)) if token.user_id not in there]
     for token, (x, y) in zip(players, _free_places(session, scene, len(players))):
         step.add("token", PlayToken(scene_id=scene.id, user_id=token.user_id, name=token.name, colour=token.colour, size=token.size,
-                                    x=x, y=y, hidden=token.hidden, path=[]))
+                                    picture_id=token.picture_id, card=token.card, x=x, y=y, hidden=token.hidden, path=[]))
 
 
 def delete_scene(session: Session, table: Table, scene_id: int, principal: ShrecknetPrincipal) -> None:
@@ -237,14 +228,9 @@ def delete_scene(session: Session, table: Table, scene_id: int, principal: Shrec
         if last := next((one.id for one in laying if _is_about(one, scene_id)), None):
             session.execute(delete(PlayUndo).where(PlayUndo.table_id == table.id, PlayUndo.scene_id.is_(None), PlayUndo.id <= last))
         session.execute(delete(PlayUndo).where(PlayUndo.table_id == table.id, PlayUndo.scene_id == scene_id))
-        picture = session.get(PlayPicture, scene.picture_id) if scene.picture_id else None
+        picture_id = scene.picture_id
         session.delete(scene)
-        session.flush()
-        if picture is not None and (picture.revealed or session.scalar(select(PlayScene.id).where(PlayScene.picture_id == picture.id).limit(1))):
-            picture = None
-        gone = picture.id if picture is not None else None
-        if picture is not None:
-            session.delete(picture)
+        gone = remove_unused(session, picture_id)
         step.lists = True
     if gone:
         play_pictures.remove(table.id, gone)
@@ -296,14 +282,17 @@ def add_tokens(session: Session, table: Table, payload: TokenCreate, principal: 
         names = list(session.scalars(select(PlayToken.name).where(PlayToken.scene_id == scene.id)))
         if len(names) + payload.count > MOST_TOKENS:
             raise HTTPException(409, f"A map holds at most {MOST_TOKENS} tokens")
-        name = payload.name.strip() or "Token"
+        npc = prepared_npc(session, table, payload.npc_id, principal) if payload.npc_id is not None else None
+        name = (payload.name or (npc.name if npc else "")).strip() or "Token"
+        looks = {"colour": payload.colour or (npc.colour if npc else None), "size": payload.size or (npc.size if npc else 1),
+                 "picture_id": npc.picture_id if npc else None, "card": npc.card if npc else None}
         for at, (x, y) in enumerate(_free_places(session, scene, payload.count, payload.x, payload.y)):
             if payload.count == 1 and (payload.x is not None and payload.y is not None):
                 x, y = _on_map(scene, payload.x, payload.y)
             called = _numbered(name, names, always=payload.count > 1)
             names.append(called)
-            step.add("token", PlayToken(scene_id=scene.id, user_id=payload.user_id, name=called, colour=payload.colour, size=payload.size,
-                                        x=x, y=y, hidden=payload.hidden, path=[]))
+            step.add("token", PlayToken(scene_id=scene.id, user_id=payload.user_id, name=called, x=x, y=y, hidden=payload.hidden, path=[],
+                                        **looks))
 
 
 def _numbered(name: str, names: list[str], *, always: bool) -> str:
@@ -315,7 +304,7 @@ def _numbered(name: str, names: list[str], *, always: bool) -> str:
 def _token(session: Session, scene: PlayScene, token_id: int, user_id: str, *, leads: bool) -> PlayToken:
     token = session.get(PlayToken, token_id)
     # To a player a token in the fog doesn't exist, so the answer is the same as for a wrong id.
-    if token is None or token.scene_id != scene.id or not (leads or _open_to_players(token, _fog(scene))):
+    if token is None or token.scene_id != scene.id or not (leads or open_to_players(token, fog_of(scene))):
         raise HTTPException(404, "Token not found")
     if not leads and token.user_id != user_id:
         raise HTTPException(403, "You can only move your own token")
@@ -360,7 +349,7 @@ def add_shape(session: Session, table: Table, payload: ShapeCreate, principal: S
 def delete_shape(session: Session, table: Table, shape_id: int, principal: ShrecknetPrincipal, scene_id: int | None = None) -> None:
     with _change(session, table, principal, scene_id) as step:
         scene, shape = step.map(), session.get(PlayShape, shape_id)
-        if shape is None or shape.scene_id != scene.id or not (step.leads or shape.user_id == principal.user_id or not _fog(scene).covers(shape.x, shape.y)):
+        if shape is None or shape.scene_id != scene.id or not (step.leads or shape.user_id == principal.user_id or not fog_of(scene).covers(shape.x, shape.y)):
             raise HTTPException(404, "Shape not found")
         if not step.leads and shape.user_id != principal.user_id:
             raise HTTPException(403, "Only who drew it and the Game Master can remove a shape")
@@ -372,7 +361,7 @@ def paint_fog(session: Session, table: Table, payload: FogStroke, principal: Shr
         step.only_leader()
         scene = step.map()
         step.will_change("scene", scene)
-        fog = _fog(scene)
+        fog = fog_of(scene)
         if payload.points is None:
             fog.fill(payload.cover)
         else:
@@ -416,6 +405,6 @@ def signal(session: Session, table: Table, payload: Signal, principal: Shrecknet
     if payload.kind == "drag":
         token = _token(session, scene, payload.token_id or 0, user_id, leads=leads)
         # Dragged into the fog it is gone for the players at once, and out of it they see it only where it is open.
-        if token.user_id is None and (token.hidden or _fog(scene).covers(x, y)):
+        if token.user_id is None and (token.hidden or fog_of(scene).covers(x, y)):
             readers = {state.gm_user_id}
     live_tables.tell(table.id, "signal", ({"kind": payload.kind, "user_id": user_id, "x": x, "y": y, "token_id": payload.token_id if payload.kind == "drag" else None}, readers))

@@ -8,6 +8,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from math import ceil, floor
 
+from app.models.play_table import PlayScene, PlayToken
+
 # Along the longer side: fine enough for a round brush, and small enough to send with every change.
 CELLS = 240
 
@@ -56,3 +58,12 @@ class Fog:
                     along = min(1, max(0, (px * dx + py * dy) / length)) if length else 0
                     if (px - along * dx) ** 2 + (py - along * dy) ** 2 <= reach * reach:
                         self.cells[row * self.columns + column] = value
+
+
+def fog_of(scene: PlayScene) -> Fog:
+    return Fog(scene.width, scene.height, scene.fog)
+
+
+def open_to_players(token: PlayToken, fog: Fog) -> bool:
+    """A player's own piece is always on the table; the Game Master's can be hidden or stand in the fog."""
+    return token.user_id is not None or not (token.hidden or fog.covers(token.x, token.y))

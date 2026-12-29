@@ -129,7 +129,8 @@ def test_an_enemy_that_the_player_may_not_know_makes_the_roll_secret(duel):
     assert set(record["inputs"]) == {"character", "character_skill"} and [one["rolls"] for one in record["dice"]] == [[3], [14]]
     assert (record["values_read"], record["variables"], record["trace"]) == ([], {}, [])
     assert "gawain" not in json.dumps(record).lower() and "Gawain" in json.dumps(duel.records("2", "gm"))
-    again = duel.client.post(f"{PLAY}/rules/{duel.rule}/runs", json={"inputs": {}, "version_id": record["version_id"], "idempotency_key": request})
+    _as("player", "3")
+    again = duel.client.post(f"{PLAY}/rules/{duel.rule}/runs", headers={"Authorization": f"Bearer {ASKER}"}, json={"inputs": {}, "version_id": record["version_id"], "idempotency_key": request})
     assert again.status_code == 200 and "gawain" not in again.text.lower(), again.text
 
 

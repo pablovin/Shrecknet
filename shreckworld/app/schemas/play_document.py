@@ -1,8 +1,9 @@
-"""What a rules system brings to the Play Table: the statuses that its people know, and which of its rules are opposed rolls.
+"""What a rules system brings to the Play Table: the statuses that its people know, which of its rules are opposed rolls,
+and how a turn order is made.
 
 The document stands on a blueprint entity type (`play_table`), like a sheet layout. A table offers those of all types of its world
 together, because a status can be put on anybody. A token stores plain names, so it keeps them when the document changes.
-Design: `Documentation/Architecture/PLAY_TABLE.md`, "Statuses" and "Opposed rolls".
+Design: `Documentation/Architecture/PLAY_TABLE.md`, "Statuses", "Opposed rolls" and "Turn order".
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from app.schemas.play_stage import Colour
+from app.schemas.play_stage import Colour, Dice
 from app.schemas.steps import Strict
 
 MAX_PLAY_TABLE_CHARS = 20_000
@@ -28,6 +29,14 @@ class Opposed(Strict):
     other: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(min_length=1, max_length=20)
 
 
+class Order(Strict):
+    """How a turn order is made. The Game Master sees the numbers first and may change everything."""
+    dice: Dice | None = None
+    # A property of the character sheet, or a value of a quick NPC, with this name is added to the dice.
+    value: str | None = Field(default=None, min_length=1, max_length=200)
+    lowest_first: bool = False
+
+
 class PlayTableDocument(Strict):
     format: Literal["shreck-play-table/1"]
     # How somebody fares, from well to worst: one at a time, and all that players learn of an enemy.
@@ -36,6 +45,7 @@ class PlayTableDocument(Strict):
     statuses: list[Status] = Field(default_factory=list, max_length=60)
 
     opposed: list[Opposed] = Field(default_factory=list, max_length=40)
+    order: Order | None = None
 
     @model_validator(mode="after")
     def _names_once(self):

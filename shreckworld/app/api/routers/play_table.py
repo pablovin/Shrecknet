@@ -15,8 +15,8 @@ from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
 from app.integrations.worlds import resolve_world
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
-from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
-                                    TokenMove, TokenStatuses, TokenUpdate)
+from app.schemas.play_stage import (FogStroke, NpcGroup, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
+                                    TokenMove, TokenStatuses, TokenUpdate, TurnEnd, TurnsWrite)
 from app.schemas.play_table import (CharacterWrite, GameMasterWrite, LentSheets, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
                                     RollRequestCreate, RollRequestsRead, RoomRead)
 from app.services import play_library, play_pictures, play_requests, play_stage
@@ -166,6 +166,35 @@ def add_tokens(table_id: int, payload: TokenCreate, scene_id: int | None = PREPA
     table = member_table(session, table_id, principal)
     play_stage.add_tokens(session, table, payload, principal, scene_id)
     return play_stage.read(session, table, principal, scene_id)
+
+
+@router.post("/tokens/group", response_model=StageRead, status_code=status.HTTP_201_CREATED)
+def add_npcs(table_id: int, payload: NpcGroup, scene_id: int | None = PREPARED, principal: ShrecknetPrincipal = Depends(get_current_user),
+             session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.add_npcs(session, table, payload, principal, scene_id)
+    return play_stage.read(session, table, principal, scene_id)
+
+
+@router.put("/turns", response_model=StageRead)
+def set_turns(table_id: int, payload: TurnsWrite, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.set_turns(session, table, payload, principal)
+    return play_stage.read(session, table, principal)
+
+
+@router.post("/turns/next", response_model=StageRead)
+def next_turn(table_id: int, payload: TurnEnd, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.next_turn(session, table, payload, principal)
+    return play_stage.read(session, table, principal)
+
+
+@router.delete("/turns", response_model=StageRead)
+def end_turns(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_stage.end_turns(session, table, principal)
+    return play_stage.read(session, table, principal)
 
 
 @router.patch("/tokens/{token_id}", response_model=StageRead)

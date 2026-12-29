@@ -1,7 +1,7 @@
 # Play Table
 
 Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
-tokens, fog, shapes, undo) and the preparation of scenes, NPCs and pictures. Sheets at the table and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, and character sheets that roll at the table. Statuses, opposed rolls and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
 themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
@@ -15,6 +15,7 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | --- | --- | --- |
 | **Members** | `shrecktables_members`, through the ShreckTables API | Who may come to the table, and their role on it. |
 | **Table state** | `play_tables` in ShreckWorld | The Game Master now, the scene on the table and the revision of the stage. The row is made when a Game Master is chosen for the first time. |
+| **Characters** | `play_characters` | Whom each member plays here: the id of an object in the world's Knowledge Graph, see [Sheets at the table](#sheets-at-the-table). |
 | **Stage** | `play_scenes`, `play_tokens`, `play_shapes`, `play_undos` | What lies on the table, see [The stage](#the-stage). |
 | **NPCs** | `play_npcs` | What a Game Master prepared to put on maps. |
 | **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps and pictures to show. They aren't public media: ShreckWorld checks who asks. |
@@ -33,6 +34,7 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Open the table, read the log, say something, roll | Members of the table; administrators and world builders, who appear as `guest` when they are no members |
 | Choose the Game Master | Members with the role `gm` on the table, the Game Master now, administrators and world builders |
 | Be the Game Master | Any member of the table. No role on the site is needed. |
+| Choose a character | Every member for themselves, and for others who may choose the Game Master |
 | Prepare scenes, NPCs and pictures | Who may choose the Game Master |
 | Show a picture to everybody and take it back | The Game Master now |
 | Lay a scene on the table, change it, add, change and remove tokens, paint fog, undo | The Game Master now, and nobody else: administrators play too |
@@ -135,12 +137,27 @@ A message that begins with `/r` or `/roll` is a roll: dice and numbers with `+` 
 `gm_only` makes a line secret. ShreckOS uses it for rolls only, with the same switch as on the character sheets, so that nobody hides a
 sentence by accident. An `idempotency_key` makes a repeated request return the first result instead of rolling again.
 
-Rolls from character sheets don't appear in this log yet.
+## Sheets at the table
+
+A member has at most one character at a table. ShreckWorld stores only its `object_id` and asks Shrecknet, with the token of who chooses, whether it exists and may be read.
+Everybody at the table gets the id with the seat. **It gives no right to the sheet:** who may read, change and roll is decided by the
+[Knowledge Graph](../API/KNOWLEDGE_GRAPH_API.md#access) and the [rules of live rolls](GAME_ENGINE_PLAY.md#3-the-owner-game-masters-and-administrators-roll-everyone-sees-the-rolls), which know
+the role on the site and not who runs this table tonight. The choice stays when a member leaves the table and comes back, and goes with the table.
+
+**Rolling.** A live roll with `table_id` is an ordinary one that is also told at the table: `play_table.log_run` adds a line of kind `roll` with `run` (the character, the rule, the outcome and the number it was
+rolled against). Its author must be able to open the table, and the table must play in the world's ontology.
+
+- The line is written after the roll's changes are on the sheet, so that a page which then reads the sheet sees them.
+- The id of the execution record is the key of the line. When the answer was lost and the request is repeated, nothing is rolled again, and the line is added if it was missing.
+- A `gm_only` roll is a secret line, for who rolled and who is Game Master at this table at that moment. The world's log of rolls keeps its own rule (Game Masters by their role on the site).
+  ShreckOS also makes every roll secret from the sheet of a token that players don't see, because the line names the character.
+- `total` is null when a rule rolled several times, because the rolls don't add up.
+- Rolls without `table_id`, for example from the Character Sheets window, don't appear at any table.
 
 ## Operation
 
-- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures` and `play_undos`. To roll back, deploy the older version:
-  what it doesn't know stays unused. The media root of ShreckWorld belongs in the backup, because the maps are there.
+- The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
+  what it doesn't know stays unused (`play_messages.run`, `play_characters`; it shows rolls from sheets without the character). The media root of ShreckWorld belongs in the backup, because the maps are there.
 - **One process.** Who is here and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The

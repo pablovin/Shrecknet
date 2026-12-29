@@ -9,6 +9,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | --- | --- | --- |
 | `GET /play` | The room, the latest 100 messages, the stage and the library | `200` table |
 | `PUT /play/game-master` | Choose who runs the game | `200` room |
+| `PUT /play/characters/{user_id}` | Choose whom a member plays | `200` room |
 | `GET /play/messages?before={id}` | Up to 100 messages older than `before` | `200` page |
 | `POST /play/messages` | Say something or roll | `201` message; `200` with the stored one for a known `idempotency_key` |
 | `GET /play/events?after={id}` | What happens from now on | `200` `text/event-stream` |
@@ -43,13 +44,13 @@ Without it, or with the id of the scene on the table, they are about the table. 
   "gm_user_id": "41",
   "is_game_master": false,
   "can_choose_game_master": true,
-  "seats": [{"user_id": "41", "role": "gm", "online": true, "colour": "#a33a3a"}]
+  "seats": [{"user_id": "41", "role": "gm", "online": true, "colour": "#a33a3a", "object_id": null}]
 }
 ```
 
 `gm_user_id` is null until somebody is chosen. `is_game_master` and `can_choose_game_master` are about who asks. `seats` holds the members and
 then the guests who are here now; `role` is `gm`, `player` or `guest` and is the role on the table, not who runs the game tonight. `colour` is the
-colour of the user's dice, or null.
+colour of the user's dice, or null. `object_id` is the character whom the user plays here, an object of the world's Knowledge Graph, or null; reading it may still be refused.
 
 `GET /play` returns the room with `messages`, `has_older`, `stage` and `library`; a page of older messages has only these two. Messages come oldest first.
 
@@ -59,7 +60,7 @@ colour of the user's dice, or null.
 {
   "id": 12, "user_id": "42", "kind": "roll", "text": "2d6+3 Sword",
   "dice": [{"sides": 6, "sign": 1, "rolls": [4, 5]}, {"sides": 0, "sign": 1, "rolls": [3]}],
-  "total": 12, "gm_only": false, "created_at": "2026-12-29T18:00:00+00:00"
+  "total": 12, "run": null, "gm_only": false, "created_at": "2026-12-29T18:00:00+00:00"
 }
 ```
 
@@ -68,6 +69,20 @@ colour of the user's dice, or null.
 | `chat` | What was said | null |
 | `roll` | What was written after `/r` | What fell. A flat number has `sides` 0 and is the only entry of `rolls`. |
 | `gm` | Empty; `user_id` is the new Game Master | null |
+
+A roll from a character sheet has the name of what was rolled in `text` (or of the rule), and
+
+```json
+"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15}
+```
+
+`id` is the execution record's, `target` is null when the rule has no step of that name. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none.
+Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
+
+## Choosing a character
+
+`{"object_id": "9f3a..."}`, or null for nobody. `403` for choosing for somebody else without being able to choose the Game Master, `404` for an object that doesn't exist or that the caller
+may not know of, `422` when the user is no member of the table.
 
 ## Choosing the Game Master
 

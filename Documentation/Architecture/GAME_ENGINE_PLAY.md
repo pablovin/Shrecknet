@@ -365,7 +365,8 @@ POST /api/v1/game-engine/worlds/<world id>/rules/<definition id>/runs
 `inputs` follows the sandbox (an object id per object and linked input, a property id per
 property input chosen by semantic type, an entry id per entry input, a number per number input that has no
 default, optionally `true` or `false` per boolean input, a text per text input that has no default and is not optional). `table_id` (optional, a number) is the ShreckTable
-where it is rolled: the record keeps it and the table's log tells of the roll ([Play Table](PLAY_TABLE.md#sheets-at-the-table)). The response is the execution
+where it is rolled: the record keeps it and the table's log tells of the roll ([Play Table](PLAY_TABLE.md#sheets-at-the-table)). An [opposed roll at the table](PLAY_TABLE.md#opposed-rolls) is the same run, started when the other side accepts;
+each side's objects are then read and written with its own token. The response is the execution
 record of the rules page with `mode: "live"` and
 
 ```json

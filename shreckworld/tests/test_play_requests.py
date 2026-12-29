@@ -68,7 +68,7 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
         def waiting(self, user):
             return self.send("GET", user, "").json()["requests"]
 
-        def rolls(self, user, role="player"):
+        def records(self, user, role="player"):
             _as(role, user)
             return client.get(f"{PLAY}/objects/obj-percival/executions", headers={"Authorization": f"Bearer {ASKER}"}).json()["items"]
 
@@ -125,10 +125,10 @@ def test_an_enemy_that_the_player_may_not_know_makes_the_roll_secret(duel):
     assert len(duel.log("3")) == len(duel.log("2")) == 1 and duel.log("4") == []
     # Nothing tells the player who it was: not the log, and not the record of the player's own roll.
     assert duel.log("3")[0]["run"]["against"] == ""
-    record, = duel.rolls("3")
+    record, = duel.records("3")
     assert set(record["inputs"]) == {"character", "character_skill"} and [one["rolls"] for one in record["dice"]] == [[3], [14]]
     assert (record["values_read"], record["variables"], record["trace"]) == ([], {}, [])
-    assert "gawain" not in json.dumps(record).lower() and "Gawain" in json.dumps(duel.rolls("2", "gm"))
+    assert "gawain" not in json.dumps(record).lower() and "Gawain" in json.dumps(duel.records("2", "gm"))
     again = duel.client.post(f"{PLAY}/rules/{duel.rule}/runs", json={"inputs": {}, "version_id": record["version_id"], "idempotency_key": request})
     assert again.status_code == 200 and "gawain" not in again.text.lower(), again.text
 
@@ -142,7 +142,7 @@ def test_an_enemy_is_called_as_its_token(duel, hidden, told):
     assert duel.send("PATCH", "2", f"/tokens/{token}", {"card": card}).status_code == 200
     duel.dice.extend([3, 14])
     assert duel.accept("2", duel.ask().json()["requests"][0]["id"]).status_code == 200
-    assert duel.log("3")[0]["run"]["against"] == told and "gawain" not in json.dumps(duel.rolls("3")).lower()
+    assert duel.log("3")[0]["run"]["against"] == told and "gawain" not in json.dumps(duel.records("3")).lower()
 
 
 def test_a_secret_roll_is_only_for_the_game_master(duel):

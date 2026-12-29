@@ -16,7 +16,7 @@ on:
       - 'shreckworld/scripts/migrate_shrecktables.py'
       - 'shreckworld/tests/test_shrecktables.py'
       - 'shreckworld/app/**/play_*.py'
-      - 'shreckworld/tests/test_play_table.py'
+      - 'shreckworld/tests/test_play_*.py'
       - 'shreckworld/app/core/config.py'
       - 'shreckworld/app/main.py'
       - 'shreckworld/app/db/session.py'
@@ -39,14 +39,14 @@ jobs:
             "httpx>=0.27,<0.29" "neo4j>=5.20,<7" "celery>=5.3,<6" \
             "python-multipart>=0.0.9,<1" "python-jose[cryptography]>=3.3,<4" \
             "cryptography>=42,<47" "python-dotenv>=1,<2" "PyYAML>=6" \
-            "PyMuPDF>=1.24,<2" "PyPDF2>=3,<4"
+            "PyMuPDF>=1.24,<2" "PyPDF2>=3,<4" "Pillow>=10,<14"
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
           python -m pip install -e ./shreckrules --no-deps
       - name: Compile core and migration
         run: |
           python -m compileall -q shreckworld/app/models/shrecktables.py \
-            shreckworld/app/api/routers/shrecktables.py shreckworld/app/api/routers/play_table.py shreckworld/app/services/play_table.py \
+            shreckworld/app/api/routers/shrecktables.py shreckworld/app/api/routers/play_table.py shreckworld/app/services/play_*.py \
             shreckworld/app/api/routers/shrecktables_google.py \
             shreckworld/app/services/shrecktables_google.py \
             shreckworld/app/tasks/shrecktables.py \
@@ -55,4 +55,4 @@ jobs:
             shreckworld/app/api/routers/migration_center.py
       - name: Run ShreckTables regression tests
         working-directory: shreckworld
-        run: python -m pytest tests/test_shrecktables.py tests/test_play_table.py tests/test_migration_center.py tests/test_google_workspace_config.py -q
+        run: python -m pytest tests/test_shrecktables.py tests/test_play_table.py tests/test_play_stage.py tests/test_migration_center.py tests/test_google_workspace_config.py -q

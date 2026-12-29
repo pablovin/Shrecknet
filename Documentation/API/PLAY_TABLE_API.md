@@ -7,11 +7,23 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 
 | Method and path | Purpose | Answer |
 | --- | --- | --- |
-| `GET /play` | The room and the latest 100 messages | `200` table |
+| `GET /play` | The room, the latest 100 messages and the stage | `200` table |
 | `PUT /play/game-master` | Choose who runs the game | `200` room |
 | `GET /play/messages?before={id}` | Up to 100 messages older than `before` | `200` page |
 | `POST /play/messages` | Say something or roll | `201` message; `200` with the stored one for a known `idempotency_key` |
 | `GET /play/events?after={id}` | What happens from now on | `200` `text/event-stream` |
+| `GET /play/stage` | The stage | `200` stage |
+| `POST /play/pictures` | Upload a picture (multipart, `file`) | `201` picture |
+| `GET /play/pictures/{picture_id}` | The picture itself | `200` `image/webp` |
+| `POST /play/scenes` | Lay a new scene on the table | `201` stage |
+| `PATCH /play/scene` | Change the scene on the table | `200` stage |
+| `POST /play/tokens` | Add tokens | `201` stage |
+| `PATCH`, `DELETE /play/tokens/{token_id}` | Change or remove a token | `200` stage |
+| `PUT /play/tokens/{token_id}/place` | Move a token | `200` stage |
+| `POST /play/shapes`, `DELETE /play/shapes/{shape_id}` | Draw or remove a shape | `201`, `200` stage |
+| `POST /play/fog` | Paint fog or wipe it away | `200` stage |
+| `POST /play/undo` | Take back the last step | `200` stage |
+| `POST /play/signals` | Point, or show a token while it is dragged | `204` |
 
 ## Room
 
@@ -29,7 +41,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 then the guests who are here now; `role` is `gm`, `player` or `guest` and is the role on the table, not who runs the game tonight. `colour` is the
 colour of the user's dice, or null.
 
-`GET /play` returns the room with `messages` and `has_older`; a page of older messages has only these two. Messages come oldest first.
+`GET /play` returns the room with `messages`, `has_older` and `stage`; a page of older messages has only these two. Messages come oldest first.
 
 ## Message
 
@@ -62,6 +74,41 @@ time at the same moment. Choosing the same person again changes nothing.
 `idempotency_key` (optional, 8 to 64 characters) belongs to the user and the table. `422` for an empty text or for dice that can't be read; `detail`
 is then a sentence for the user.
 
+## Stage
+
+```json
+{
+  "revision": 12,
+  "scene": {
+    "id": 3, "name": "The ford", "is_map": true, "picture_id": "5f0c...", "width": 2400, "height": 1500,
+    "grid": {"kind": "square", "shown": true, "size": 75, "x": 0, "y": 0, "distance": 1.5, "unit": "m"},
+    "fog": {"columns": 240, "rows": 150, "runs": [35990, 10]}
+  },
+  "tokens": [{"id": 8, "user_id": "42", "name": "Ben", "colour": null, "size": 1, "x": 412.5, "y": 637.5,
+              "hidden": false, "covered": false, "can_move": true}],
+  "shapes": [{"id": 5, "user_id": "42", "kind": "circle", "x": 600, "y": 600, "to_x": 750, "to_y": 600, "can_delete": true}],
+  "can_undo": false
+}
+```
+
+It is made for who asks; what this user may not know is missing ([rules](../Architecture/PLAY_TABLE.md#what-players-are-not-told)). `scene` is null on an empty
+table, `fog` null when nothing is covered. `covered` (in the fog) is only ever true for the Game Master. `x` and `y` of a token are its middle. Every change answers
+with the stage after it; ignore one with a lower `revision` than the one you have.
+
+| Request | Body |
+| --- | --- |
+| `POST /scenes` | `name`, `is_map` (default true), `picture_id` (null for an empty map) |
+| `PATCH /scene` | Any of `name`, `is_map`, `grid` (the whole grid) |
+| `POST /tokens` | `name`; optional `user_id` (a member; null for the Game Master's own), `colour` (`#rrggbb`), `size` (0.5 to 10), `hidden`, `count` (1 to 20), `x`, `y` |
+| `PATCH /tokens/{id}` | Any of `name`, `user_id`, `colour`, `size`, `hidden` |
+| `PUT /tokens/{id}/place` | `x`, `y`, optional `path` (at most 200 points `[x, y]`, without the end) |
+| `POST /shapes` | `kind` (`circle`, `cone`, `line`), `x`, `y`, `to_x`, `to_y` |
+| `POST /fog` | `cover` (false wipes away), `points` (at most 400; null for the whole map), `radius` |
+| `POST /signals` | `kind` (`point`, `drag`), `x`, `y`, and `token_id` for a drag |
+
+Places outside the map are moved to its edge. Errors: `403` for who may not do it, `404` for a token, shape or picture that doesn't exist or that this user may not know of,
+`409` when there is no Game Master, no map, nothing to undo or the map is full, `413` for a picture that is too large, `422` for a file that is no picture and for a user who is no member.
+
 ## Events
 
 `after` is the id of the last message that the client has; the header `Last-Event-ID` is used when it is missing. Without both, only new things come.
@@ -70,6 +117,8 @@ is then a sentence for the user.
 | --- | --- | --- |
 | `message` | A message; `id:` is its id | A new line of the log. It can repeat one that the client has. |
 | `room` | The room | Sent after connecting and whenever it changes: always the whole room |
+| `stage` | The stage | Sent after connecting and whenever it changes: always the whole stage, as this user may see it |
+| `signal` | `{"kind", "user_id", "x", "y", "token_id"}` | Somebody points (`point`) or drags a token (`drag`); show it for a moment |
 | `reload` | `{}` | Too much was missed: read `GET /play` again |
 
 Comments (`: heartbeat`) come every 15 seconds. Clients ignore events that they don't know. The stream ends when the token is no longer valid

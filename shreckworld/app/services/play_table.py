@@ -75,6 +75,7 @@ def choose_game_master(session: Session, table: Table, user_id: str, principal: 
         session.rollback()
         raise HTTPException(409, "Somebody else chose the Game Master at the same moment") from exc
     live_tables.tell(table.id, "room")
+    live_tables.tell(table.id, "stage")  # the new one sees what is hidden, the old one no longer
     _tell_message(message)
 
 
@@ -143,12 +144,13 @@ def _frame(event: str, data: str, identifier: int | None = None) -> str:
     return (f"id: {identifier}\n" if identifier is not None else "") + f"event: {event}\ndata: {data}\n\n"
 
 
-async def stream(table_id: int, user_id: str, after: int | None, read_room: Callable[[], dict],
+async def stream(table_id: int, user_id: str, after: int | None, views: dict[str, Callable[[], str]],
                  read_missed: Callable[[int], list[MessageRead] | None], still_allowed: Callable[[], object]) -> AsyncIterator[str]:
     """What happens at the table, for one user, until the page closes or its user may not see the table any more.
 
-    `room` is the whole room, `message` one line of the log, `reload` asks the page to read the table again.
-    The three functions read the database with a session of their own; they run in a thread.
+    `views` are the parts that are sent whole, as JSON for this user, whenever they change: `room` and `stage`. `message` is one line
+    of the log, `signal` something that is only seen for a moment, and `reload` asks the page to read the table again.
+    The functions read the database with a session of their own; they run in a thread.
     """
     listener = live_tables.join(table_id, user_id)
     loop = asyncio.get_running_loop()
@@ -162,21 +164,26 @@ async def stream(table_id: int, user_id: str, after: int | None, read_room: Call
             for row in rows or ():
                 sent.add(row.id)
                 yield _frame("message", row.model_dump_json(), row.id)
-        yield _frame("room", json.dumps(await run_in_threadpool(read_room)))
+        for view, read in views.items():
+            yield _frame(view, await run_in_threadpool(read))
         while True:
             if loop.time() - checked > CHECK_SECONDS:
                 await run_in_threadpool(still_allowed)
                 checked = loop.time()
             try:
-                event = await asyncio.wait_for(listener.queue.get(), HEARTBEAT_SECONDS)
+                event = await asyncio.wait_for(listener.next(), HEARTBEAT_SECONDS)
             except asyncio.TimeoutError:
                 yield ": heartbeat\n\n"
                 continue
             if event is None:
                 return
             kind, value = event
-            if kind == "room":
-                yield _frame("room", json.dumps(await run_in_threadpool(read_room)))
+            if kind in views:
+                yield _frame(kind, await run_in_threadpool(views[kind]))
+            elif kind == "signal":
+                what, readers = value
+                if readers is None or user_id in readers:
+                    yield _frame("signal", json.dumps(what))
             elif kind == "message":
                 message, readers = value
                 if message.id not in sent and (readers is None or user_id in readers):
@@ -187,5 +194,5 @@ async def stream(table_id: int, user_id: str, after: int | None, read_room: Call
         live_tables.leave(table_id, listener)
 
 
-def validate_room(value: dict) -> dict:
-    return RoomRead.model_validate(value).model_dump()
+def room_json(value: dict) -> str:
+    return RoomRead.model_validate(value).model_dump_json()

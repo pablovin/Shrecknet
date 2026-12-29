@@ -131,6 +131,12 @@ module boundaries move. Test-only and typo-only changes do not require new docs.
 See `Documentation/Engineering/CHANGE_AND_DOCUMENTATION_POLICY.md` for the completion
 matrix and documentation template.
 
+## Rule Sets of games
+
+To make the Rule Set of a new game, or a new version of one, follow
+`Documentation/Engineering/ADDING_A_GAME_SYSTEM.md`, "Making a Rule Set". A game is data in a
+package; its names, numbers and texts never go into the code or the repository.
+
 ## Tests and completion
 
 - Add or update focused tests for every behavior change, including failure paths,

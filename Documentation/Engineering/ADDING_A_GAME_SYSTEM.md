@@ -10,6 +10,33 @@ it is needed. Working JSON for common mechanics is in [Game system recipes](GAME
 from a rulebook in Python or TypeScript is a mistake. When something can't be said as data, the engine gets a general feature, and the game uses it
 ([When the engine has to change](#when-the-engine-has-to-change)).
 
+## Making a Rule Set: the short way for an agent
+
+A **Rule Set** is one game as a package that any Shrecknet installs with one command: a folder with `system.json`, `blueprints.zip`, `rules.json` and example
+characters ([step 8](#8-pack-it)). Its name carries a version, such as "Rust and Rain Rule Set v1". Nothing in the code changes for it.
+
+**Ask for these before you begin**, because you can't decide them: the books as files and the edition; the house rules; one finished example character; what the
+group wants to do first; an **empty world** made for this game (a world can't be deleted) and an administrator account for it.
+
+Then work through this list. Don't start the next line before the last column is true.
+
+| | Do | Done when |
+| --- | --- | --- |
+| 1 | Read this page, then [the recipes](GAME_SYSTEM_RECIPES.md). Open a format's own page only when you write that part | you can say which parts the first version needs |
+| 2 | Turn the books into text, one file per page ([step 2](#2-make-the-book-searchable-and-dont-trust-it)) | you find a rule by a word and can open its page |
+| 3 | Write the basic roll, damage, healing and the values of a character on paper, with page numbers ([step 3](#3-write-the-rules-down-on-paper)) | contradictions are listed with a proposal, and worked examples have results |
+| 4 | Do the fit check ([step 4](#4-do-the-fit-check)) and give it to the person who decides | they agreed to what stays by hand |
+| 5 | Write a script that makes the package folder: `system.json`, `blueprints.json`, `rules.json`. Start from the JSON of the recipes and replace names and numbers | `game_rule_engine.validate_document` accepts every rule, and the worked examples come out right with given dice ([Testing](#testing)) |
+| 6 | `python scripts/install_game_system.py <folder> --world "<name>"` | it says how many rules are in play and no `PROBLEMS`; a second run changes nothing |
+| 7 | Enter the example character, open its sheet, click a skill, take damage, heal | every calculated value is the book's, and the sheet lists no layout problem |
+| 8 | Add the [Play Table document](GAME_SYSTEM_RECIPES.md#the-play-table-document): states, statuses, opposed rolls, turn order | at a table a token offers the words, and an opposed roll waits for the other side and falls once |
+| 9 | Widen it, one part at a time ([step 7](#7-widen-it-one-slice-at-a-time)) | each part is playable and has worked examples of its own |
+| 10 | `python scripts/export_game_system.py <new folder> --world "<name>" --name "<game> Rule Set v1" --character "<name>"` | it installs into a second, empty world, and the [checklist](#checklist) holds |
+
+**Versions.** The version is part of the ruleset's name. A mistake is corrected within a version: change the world, export again; the installer asks before it replaces something. Give out a new version when people have to
+change their characters or habits, with a note of what changed. A world that plays by v1 keeps that ruleset and is asked whether it plays by v2 from now on. The blueprint has no versions side by side: there
+is one of it in each world.
+
 ## What a system consists of
 
 | Part | What it holds | Format | First version needs it |
@@ -85,7 +112,7 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | Dice that are a value (`3D6` of a weapon) | data. Dice of different sides can't be added into one value |
 | Bonuses and penalties that last a while | data, a list that the rolls add up. Nothing ends by itself: somebody removes the entry |
 | Damage, armour that wears out, ammunition | data |
-| Opposed rolls | data. A player can roll a rule that writes on somebody else's sheet only at the [Play Table](../Architecture/PLAY_TABLE.md#opposed-rolls), where the other side accepts |
+| Opposed rolls | data, a rule that calls the plain roll for each side ([recipe](GAME_SYSTEM_RECIPES.md#opposed-check-two-sides-roll-the-same-rule)). A player can roll a rule that writes on somebody else's sheet only at the [Play Table](../Architecture/PLAY_TABLE.md#opposed-rolls), where the other side accepts |
 | Experience: ticks, points to spend | data, as a rule or a procedure. The `improve` step rolls above a value to raise it |
 | Tables with ranges, tables that lead to tables | data in creation and procedures (`table`). Rules have no tables: use `if` for a small one |
 | Levels or classes that change many values | data, as a procedure. A type has only one, so everything guided for a character shares it: begin it with a choice of what to do |
@@ -165,13 +192,18 @@ rules.json         Game Rules → Rule packs → export
 characters/*.json  the sheet → Export, one file for each example character (optional)
 ```
 
-`ruleset` in `system.json` names the ruleset; without it that is the system's `name`. Install it into a world:
+`ruleset` in `system.json` names the ruleset; without it that is the system's `name`. Let a script write the folder from the world
+where the system was built, and another one install it elsewhere:
 
 ```bash
+python scripts/export_game_system.py <new folder> --world "<name>" --name "Rust and Rain Rule Set v1" --character "Mo"
 python scripts/install_game_system.py <folder>
 ```
 
-The script signs in, asks for the world, adds what is missing, publishes the rules and puts them in play, and imports the characters. It asks before it replaces something. Run it again after
+The export takes the blueprints with all their documents and the rules **that are in play**. It names the rules that it leaves out and those that were changed after they were put in play. Shrecknet and
+ShreckWorld must not be older where the package is installed than where it was made.
+
+The installer signs in, asks for the world, adds what is missing, publishes the rules and puts them in play, and imports the characters. It asks before it replaces something. Run it again after
 an update of the package. `--world NAME --yes` runs it without questions, with a token in `SHRECKNET_TOKEN`.
 
 Before you give a package away, install it **into an empty world**, from the folder as the other person gets it, and play for a few minutes. That finds what only existed in your own world. Write a short page

@@ -1,7 +1,7 @@
 # Game system recipes
 
 Working JSON for the mechanics that most tabletop games share. The examples form one small invented game, *Rust and Rain*: a
-blueprint, a sheet and seven rules. Copy what fits and change the names and numbers.
+blueprint, a sheet, eight rules and what the table needs. Copy what fits and change the names and numbers.
 
 `shreckworld/tests/test_game_system_recipes.py` reads the JSON from this page, imports it into an empty world and rolls every rule with
 given dice. A marked block that stops working fails that test, so keep the `<!-- recipe: ... -->` comments above the blocks.
@@ -22,6 +22,8 @@ Related pages: [Adding a game system](ADDING_A_GAME_SYSTEM.md) (the whole way, s
 | Pay experience to raise a skill | [Raise a Skill](#raise-a-skill-paying-with-experience) |
 | Percentile dice, roll under, degrees of success | [Percentile Check](#percentile-check-roll-under-with-degrees) |
 | Advantage and disadvantage | [Advantage Check](#advantage-check-two-dice-one-counts) |
+| Two sides roll against each other | [Opposed Check](#opposed-check-two-sides-roll-the-same-rule) |
+| Words for wounds and conditions, who goes first | [The Play Table document](#the-play-table-document) |
 | Roll equal to or under, on a d20 | The templates of `GET /api/v1/game-engine/rule-templates` |
 
 ## The blueprint
@@ -322,5 +324,62 @@ die is thrown only when it is needed.
     {"key": "success", "label": "Success", "when": {"gte": [{"var": "result"}, {"var": "target"}]}},
     {"key": "failure", "label": "Failure"}
   ]
+}
+```
+
+## Opposed Check: two sides roll the same rule
+
+Don't write the roll a second time. A `call` step runs the rule that the game has already, once for each side, with that side's modifiers, conditions and
+effects; this rule only compares. `rule` is the called rule's **name** in a package and its id in a world: export and installer translate it.
+
+- Give the asker's own number the key `modifier`, so that it takes the sheet's modifier box.
+- Label the outcomes as the asker sees them. `{"outcome": ["mine", "critical"]}` asks how a call ended, where the called rule has such outcomes.
+- A called rule's effects are applied too: in a game with experience ticks, both sheets get theirs.
+
+A player's click must not ask for an opponent every time, so keep the plain check as the sheet's `roll`. At the Play Table the button "Against somebody" uses this rule.
+
+<!-- recipe: rule "Opposed Check" -->
+```json
+{
+  "format": "shreck-rule/1",
+  "inputs": [
+    {"key": "character", "kind": "object", "label": "Character"},
+    {"key": "character_skill", "kind": "property", "label": "Skill", "object": "character", "semantic_type": "Skill"},
+    {"key": "modifier", "kind": "number", "label": "Modifier", "default": 0, "min": -20, "max": 20},
+    {"key": "opponent", "kind": "object", "label": "Opponent"},
+    {"key": "opponent_skill", "kind": "property", "label": "Opponent's skill", "object": "opponent", "semantic_type": "Skill"},
+    {"key": "opponent_modifier", "kind": "number", "label": "Opponent's modifier", "default": 0, "min": -20, "max": 20}
+  ],
+  "steps": [
+    {"id": "mine", "op": "call", "rule": "Skill Check",
+     "inputs": {"character": "character", "skill": "character_skill", "modifier": {"var": "modifier"}}},
+    {"id": "theirs", "op": "call", "rule": "Skill Check",
+     "inputs": {"character": "opponent", "skill": "opponent_skill", "modifier": {"var": "opponent_modifier"}}}
+  ],
+  "outcomes": [
+    {"key": "win", "label": "Win", "when": {"gt": [{"var": "mine.result"}, {"var": "theirs.result"}]}},
+    {"key": "tie", "label": "Tie", "when": {"eq": [{"var": "mine.result"}, {"var": "theirs.result"}]}},
+    {"key": "loss", "label": "Loss"}
+  ]
+}
+```
+
+## The Play Table document
+
+It belongs on the type of the players' characters, as `play_table` ([format](../Architecture/PLAY_TABLE.md#statuses)). `states` say how badly somebody is hurt, from well to dead; `statuses` are everything else that a
+token can have. `opposed` names the rules in which somebody else answers, and in `other` the inputs that the other side fills in. `order` is the initiative: dice plus a value of the sheet.
+
+<!-- recipe: play table -->
+```json
+{
+  "format": "shreck-play-table/1",
+  "states": [
+    {"name": "Unhurt", "colour": "#4caf6a"}, {"name": "Hurt", "colour": "#e3a03b"}, {"name": "Down", "colour": "#c0243a"}
+  ],
+  "statuses": [
+    {"name": "Prone", "colour": "#b5793a"}, {"name": "In cover", "colour": "#5f8a4a"}, {"name": "Out of shots", "colour": "#a9adb5"}
+  ],
+  "opposed": [{"rule": "Opposed Check", "other": ["opponent", "opponent_skill", "opponent_modifier"]}],
+  "order": {"dice": "1d10", "value": "Reflexes"}
 }
 ```

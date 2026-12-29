@@ -12,7 +12,7 @@ Needs Python 3.10+ and nothing else, an administrator account, and running Shrec
 
 Everything is matched by name. What the world lacks is added; before anything that the world already has is replaced the script asks
 (--yes answers every question with yes). Running it again is safe. A token in SHRECKNET_TOKEN is used instead of a sign-in.
-How to make a package: Documentation/Engineering/ADDING_A_GAME_SYSTEM.md
+How to make a package: scripts/export_game_system.py and Documentation/Engineering/ADDING_A_GAME_SYSTEM.md
 """
 from __future__ import annotations
 
@@ -50,6 +50,11 @@ class Http:
 
     def __call__(self, method: str, path: str, body: Any = None, query: dict | None = None,
                  upload: tuple[Path, dict[str, str]] | None = None) -> Any:
+        text = self.fetch(method, path, body, query, upload)
+        return json.loads(text) if text else None
+
+    def fetch(self, method: str, path: str, body: Any = None, query: dict | None = None,
+              upload: tuple[Path, dict[str, str]] | None = None) -> bytes:
         headers, data = {"Accept": "application/json"}, None
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -67,8 +72,7 @@ class Http:
         url = self.base + path + ("?" + urllib.parse.urlencode(query) if query else "")
         try:
             with urllib.request.urlopen(urllib.request.Request(url, data, headers, method=method), timeout=120) as reply:
-                text = reply.read()
-                return json.loads(text) if text else None
+                return reply.read()
         except urllib.error.HTTPError as error:
             raise Stop(f"\nStopped: {method} {path} answered {error.code}: {error.read().decode(errors='replace')[:600]}") from error
         except urllib.error.URLError as error:
@@ -253,7 +257,15 @@ def _calls(document: dict, ids: dict[str, str]) -> dict:
     return {**document, "steps": steps} if "steps" in document else document
 
 
-def _choose(worlds: list[dict], name: str | None) -> dict:
+def sign_in(net: Http) -> None:
+    """Takes the token of SHRECKNET_TOKEN, or asks for an account."""
+    net.token = os.environ.get("SHRECKNET_TOKEN")
+    if not net.token:
+        user = input("Shrecknet user name (administrator): ").strip()
+        net.token = net("POST", "/auth/token", {"username": user, "password": getpass.getpass("Password: ")})["access_token"]
+
+
+def choose_world(worlds: list[dict], name: str | None) -> dict:
     worlds = [world for world in worlds if world["active_ontology_id"]]
     if not worlds:
         raise Stop("There is no world yet. Create one in ShreckOS first.")
@@ -279,11 +291,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--shreckworld", default="http://localhost:8121")
     args = parser.parse_args(argv)
     package = Package(args.package)
-    net = Http(args.shrecknet, os.environ.get("SHRECKNET_TOKEN"))
-    if not net.token:
-        user = input("Shrecknet user name (administrator): ").strip()
-        net.token = net("POST", "/auth/token", {"username": user, "password": getpass.getpass("Password: ")})["access_token"]
-    world = _choose(net("GET", "/worlds"), args.world)
+    net = Http(args.shrecknet)
+    sign_in(net)
+    world = choose_world(net("GET", "/worlds"), args.world)
     print(f"{package.name} -> {world['name']}")
 
     def ask(question: str) -> bool:

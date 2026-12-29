@@ -9,6 +9,7 @@ on:
       - "shrecknet/tests/test_knowledge_graph_formulas.py"
       - "Documentation/Engineering/GAME_SYSTEM_RECIPES.md"
       - "scripts/install_game_system.py"
+      - "scripts/export_game_system.py"
       - "shreckworld/app/services/ontology_bundles.py"
       - "shreckworld/app/schemas/ontology_bundles.py"
       - "shreckworld/app/schemas/sheet_layout.py"
@@ -61,8 +62,8 @@ jobs:
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
           python -m pip install -e ./shreckrules --no-deps
-      - name: Compile the installer
-        run: python -m compileall -q scripts/install_game_system.py
+      - name: Compile the installer and the exporter
+        run: python -m compileall -q scripts/install_game_system.py scripts/export_game_system.py
       - name: The documented recipes roll, and a package installs into an empty world
         working-directory: shreckworld
         run: python -m pytest tests/test_game_system_recipes.py -q

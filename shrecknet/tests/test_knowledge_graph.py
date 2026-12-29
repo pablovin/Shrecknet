@@ -398,7 +398,7 @@ async def test_a_game_master_changes_the_values_and_portrait_of_any_object_and_n
     assert updated.node_avatar_url == "/media/a.webp"
     for change in ({"alias": "Mordred"}, {"text": "..."},
                    {"remove_property_ids": [SWORD]}, {"drop_retired_values": True}):
-        with pytest.raises(KGForbidden, match="only the values and the portrait"):
+        with pytest.raises(KGForbidden, match="only the values, the portrait"):
             await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=3, **change),
                                         actor=GAME_MASTER, token="t")
     with pytest.raises(KGForbidden):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from contextlib import contextmanager
+from threading import RLock
 from typing import Any, Callable
 
 from fastapi import HTTPException
@@ -140,26 +141,31 @@ def _values(kind: str, row: Any) -> dict:
     return {name: getattr(row, name) for name in KEPT.get(kind) or row.__table__.columns.keys()}
 
 
+# The changes of this process queue here. SQLite would let them ask again and again, with a pause in between.
+_QUEUE = RLock()
+
+
 @contextmanager
 def _change(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id: int | None = None, *, undoable: bool = True):
     """One change of the stage, alone: whoever comes at the same moment waits, so that no change is lost."""
     table_id = table.id
-    # Written first, because that is what makes SQLite lock; everything read afterwards is up to date.
-    if not session.execute(update(PlayTable).where(PlayTable.table_id == table_id).values(revision=PlayTable.revision + 1)).rowcount:
-        raise HTTPException(409, "Choose a Game Master first")
-    session.expire_all()
-    try:
-        state, scene, leads = _look_at(session, table, principal, scene_id)
-        step = _Step(session, state, scene, leads)
-        prepared = scene is not None and scene.id != state.scene_id
-        changed = scene.id if scene else None
-        yield step
-        if undoable and step.changes:
-            _keep(session, table_id, None if step.lays else changed, step.changes)
-        session.commit()
-    except BaseException:
-        session.rollback()
-        raise
+    with _QUEUE:
+        # Written first, because that is what makes SQLite lock; everything read afterwards is up to date.
+        if not session.execute(update(PlayTable).where(PlayTable.table_id == table_id).values(revision=PlayTable.revision + 1)).rowcount:
+            raise HTTPException(409, "Choose a Game Master first")
+        session.expire_all()
+        try:
+            state, scene, leads = _look_at(session, table, principal, scene_id)
+            step = _Step(session, state, scene, leads)
+            prepared = scene is not None and scene.id != state.scene_id
+            changed = scene.id if scene else None
+            yield step
+            if undoable and step.changes:
+                _keep(session, table_id, None if step.lays else changed, step.changes)
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
     if not prepared:
         live_tables.tell(table_id, "stage")
     if prepared or step.lists:

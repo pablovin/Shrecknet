@@ -301,3 +301,36 @@ def test_an_older_table_gets_its_new_columns(monkeypatch, tmp_path):
     with engine.connect() as connection:
         assert connection.execute(text("SELECT revision FROM play_tables")).scalar() == 0
         assert connection.execute(text("SELECT shared, user_id FROM play_scenes")).one() == (0, None)
+
+
+def test_eight_players_move_at_the_same_moment_and_nothing_is_lost(stage):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.api.deps import ShrecknetPrincipal
+    from app.db.session import session_factory
+    from app.models.shrecktables import Table
+
+    ids = [stage.token(f"Rider {n}", x=25 + n * 50, y=25) for n in range(8)]
+    leader = ShrecknetPrincipal(user_id="1", role="player")
+
+    def ride(token):
+        for step in range(1, 4):
+            with session_factory()() as session:
+                play_stage.move_token(session, session.get(Table, stage.id), token, TokenMove(x=25 + ids.index(token) * 50, y=25 + step * 50), leader)
+
+    before = stage.read()["revision"]
+    with ThreadPoolExecutor(8) as riders:
+        list(riders.map(ride, ids))
+    after = stage.read()
+    assert after["revision"] == before + 24
+    assert {token["y"] for token in after["tokens"] if token["id"] in ids} == {175}
+
+
+def test_the_engine_is_made_once_and_keeps_no_connection(stage):
+    from sqlalchemy.pool import NullPool
+
+    from app.db.session import session_factory
+
+    first, second = session_factory().kw["bind"], session_factory().kw["bind"]
+    assert first is second
+    assert isinstance(first.pool, NullPool)

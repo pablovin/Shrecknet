@@ -321,7 +321,7 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
 
     `record` holds the rule identity and play context (rule_id, rule_name, rule_revision,
     rule_digest, actor_id, mode, and for live play world_id, version_id, definition_id,
-    idempotency_key, gm_only). A run that reads a `gm_only` object is itself `gm_only`, because the record
+    idempotency_key, gm_only, table_id). A run that reads a `gm_only` object is itself `gm_only`, because the record
     names it. Effects are stored `pending` for live runs (the caller writes them next) and
     `simulated` for sandbox runs, which never write (GAME_ENGINE_PLAY.md, decision 12).
     """
@@ -337,7 +337,7 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
     if any(obj.get("gm_only") for obj in resolved.objects.values()):
         record["gm_only"] = True
     execution = GameExecution(
-        ontology_id=ontology_id, rule_document=document, table_id=None, session_id=None,
+        ontology_id=ontology_id, rule_document=document, session_id=None,
         object_id=resolved.primary["id"], object_alias=resolved.primary["alias"], created_at=now(),
         **record, **result,
     )

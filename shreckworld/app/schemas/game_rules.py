@@ -140,6 +140,7 @@ class LiveRunCreate(RunInputsCreate):
     # the stored record back without a new roll or new writes (GAME_ENGINE_PLAY.md, decision 11).
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
     gm_only: bool = Field(default=False, description="Only Game Masters and who rolls see this roll.")
+    table_id: int | None = Field(default=None, ge=1, description="The ShreckTable where it is rolled, whose log then shows it (PLAY_TABLE.md).")
 
 
 class SandboxRunCreate(RunInputsCreate):

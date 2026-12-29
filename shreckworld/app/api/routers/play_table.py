@@ -9,12 +9,13 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
+from app.api.routers.game_rules import read_kg_object
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenUpdate)
-from app.schemas.play_table import GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
+from app.schemas.play_table import CharacterWrite, GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
 from app.services import play_library, play_pictures, play_stage
 from app.services import play_table as service
 
@@ -35,6 +36,14 @@ def choose_game_master(table_id: int, payload: GameMasterWrite, principal: Shrec
                        session: Session = Depends(get_db)):
     table = member_table(session, table_id, principal)
     service.choose_game_master(session, table, payload.user_id, principal)
+    return service.room(session, table, principal)
+
+
+@router.put("/characters/{user_id}", response_model=RoomRead)
+def choose_character(table_id: int, user_id: str, payload: CharacterWrite, token: str = Depends(oauth2_scheme),
+                     principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    service.choose_character(session, table, user_id, payload.object_id, principal, token, read_kg_object)
     return service.room(session, table, principal)
 
 

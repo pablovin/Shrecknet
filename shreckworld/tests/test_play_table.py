@@ -52,6 +52,9 @@ def table(api, monkeypatch):  # noqa: F811
         def choose(self, user_id):
             return client.put(self.url + "/game-master", headers=headers, json={"user_id": user_id})
 
+        def play(self, user_id, object_id):
+            return client.put(f"{self.url}/characters/{user_id}", headers=headers, json={"object_id": object_id})
+
         def older(self, before):
             return client.get(self.url + "/messages", headers=headers, params={"before": before})
     return Play()
@@ -88,6 +91,30 @@ def test_the_game_master_changes_from_session_to_session(table):
         assert not table.read().json()["is_game_master"] and table.choose("2").status_code == 403
     assert table.choose("3").status_code == 200  # nothing changes and nothing is noted
     assert [(m["kind"], m["user_id"]) for m in table.read().json()["messages"]] == [("gm", "2"), ("gm", "3")]
+
+
+def test_everybody_sees_whom_a_member_plays(table, monkeypatch):
+    asked = []
+
+    def read_object(ontology_id, object_id, _token):
+        asked.append((ontology_id, object_id))
+        if object_id == "nobody":
+            raise HTTPException(404, "Object not found")
+    monkeypatch.setattr("app.integrations.knowledge_graph.read_object", read_object)
+
+    def seats():
+        return {seat["user_id"]: seat["object_id"] for seat in table.read().json()["seats"]}
+    with signed_in("2"):
+        assert table.play("2", "obj-percival").json()["seats"][1]["object_id"] == "obj-percival"
+        assert table.play("3", "obj-gawain").status_code == 403  # not for somebody else
+        assert table.play("2", "nobody").status_code == 404
+    assert table.play("3", "obj-gawain").status_code == 200  # the Game Master may
+    assert table.play("9", "obj-gawain").status_code == 422 and table.play("3", "").status_code == 422
+    assert asked == [(7, "obj-percival"), (7, "nobody"), (7, "obj-gawain")]
+    with signed_in("3"):
+        assert seats() == {"1": None, "2": "obj-percival", "3": "obj-gawain"}
+        assert table.play("3", "obj-kay").status_code == 200 and table.play("3", None).status_code == 200
+        assert seats()["3"] is None and table.play("3", None).status_code == 200
 
 
 def test_only_members_come_to_the_table(table):

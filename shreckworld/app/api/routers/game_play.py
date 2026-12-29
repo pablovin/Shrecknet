@@ -7,17 +7,18 @@ Documentation/Architecture/GAME_ENGINE_PLAY.md.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
 from app.api.routers.game_rules import read_kg_object
+from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db
 from app.integrations import knowledge_graph
 from app.integrations.worlds import WorldScope, resolve_world
 from app.schemas.game_rules import ExecutionDecision, ExecutionPage, ExecutionRead, InputOptionsCreate, InputOptionsRead, LiveRunCreate, \
     PlayableRulesRead, TableDice
-from app.services import dice_colours
+from app.services import dice_colours, play_table
 from app.services import game_play as service
 
 def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
@@ -51,10 +52,15 @@ def input_options(definition_id: str, payload: InputOptionsCreate, world: WorldS
 def live_run(definition_id: str, payload: LiveRunCreate, response: Response, world: WorldScope = Depends(member_world),
              token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(get_current_user),
              session: Session = Depends(get_db)):
+    table = None if payload.table_id is None else member_table(session, payload.table_id, principal)
+    if table is not None and table.ontology_id != world.active_ontology_id:
+        raise HTTPException(422, "This table plays in another world")
     execution, created = service.live_run(session, world, definition_id, payload, principal, token, read_kg_object,
                                           write_object=write_kg_values)
     if not created:
         response.status_code = status.HTTP_200_OK
+    if table is not None and execution.table_id == str(table.id):
+        play_table.log_run(session, table, execution)
     return execution
 
 

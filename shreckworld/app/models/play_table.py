@@ -27,6 +27,16 @@ class PlayTable(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class PlayCharacter(Base):
+    """Whom a member plays at this table: an object of the world's Knowledge Graph with a character sheet."""
+
+    __tablename__ = "play_characters"
+
+    table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    object_id: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class PlayMessage(Base):
     """One line of the table's log: something said, a roll or a note of the table itself. Never changed or deleted."""
 
@@ -42,6 +52,8 @@ class PlayMessage(Base):
     # A roll: [{"sides", "sign", "rolls"}], a flat number with 0 sides, and what it adds up to.
     dice: Mapped[list | None] = mapped_column(JSON)
     total: Mapped[int | None] = mapped_column(Integer)
+    # A roll from a character sheet: schemas/play_table.py, `SheetRun`.
+    run: Mapped[dict | None] = mapped_column(JSON)
     # Only who wrote it and who was Game Master then see it: whoever runs the next session learns nothing from it.
     gm_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     gm_user_id: Mapped[str | None] = mapped_column(String(64))

@@ -16,7 +16,7 @@ Business rules (Documentation/Architecture/GAME_ENGINE_RULES.md):
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +31,7 @@ from app.models.game_engine import (
     GameBinding, GameDefinition, GameExecution, GameRule, GameRuleset, GameRulesetVersion,
 )
 from app.schemas.game_engine import DefinitionCreate
-from app.schemas.game_rules import RuleRead, RuleUpdate, RuleWrite, SandboxRunCreate
+from app.schemas.game_rules import ExecutionRead, RuleRead, RuleUpdate, RuleWrite, SandboxRunCreate
 from app.services import game_engine as registry
 from app.services import game_rule_engine as engine
 from app.services import ontology_studio as studio
@@ -316,7 +316,7 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
 
 def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], resolved: RunInputs,
                 called: dict[str, dict[str, Any]], roll: Callable[[int], int], fixed: dict[str, list[int]] | None,
-                **record: Any) -> GameExecution:
+                unknown: Set[str] = frozenset(), **record: Any) -> GameExecution:
     """Run a document and append its execution record; a failed run (422) is not logged.
 
     `record` holds the rule identity and play context (rule_id, rule_name, rule_revision,
@@ -324,6 +324,7 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
     idempotency_key, gm_only, table_id). A run that reads a `gm_only` object is itself `gm_only`, because the record
     names it. Effects are stored `pending` for live runs (the caller writes them next) and
     `simulated` for sandbox runs, which never write (GAME_ENGINE_PLAY.md, decision 12).
+    `unknown` holds the ids of objects that the players may not know of; they are marked `hidden` in the record (`record_for`).
     """
     try:
         result = engine.run(document, world_blueprint(session, ontology_id), resolved.objects, resolved.properties,
@@ -336,6 +337,9 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
                 effect["status"] = "simulated"
     if any(obj.get("gm_only") for obj in resolved.objects.values()):
         record["gm_only"] = True
+    for given in result["inputs"].values():
+        if given.get("object_id") in unknown:
+            given["hidden"] = True
     execution = GameExecution(
         ontology_id=ontology_id, rule_document=document, session_id=None,
         object_id=resolved.primary["id"], object_alias=resolved.primary["alias"], created_at=now(),
@@ -345,6 +349,20 @@ def run_and_log(session: Session, ontology_id: int, document: dict[str, Any], re
     session.commit()
     session.refresh(execution)
     return execution
+
+
+def record_for(execution: GameExecution, viewer: ShrecknetPrincipal) -> ExecutionRead:
+    """The record as this user may read it: of an opposed roll against somebody whom players may not know of, only their own side."""
+    record = ExecutionRead.model_validate(execution)
+    hidden = {given["object_id"] for given in record.inputs.values() if given.get("hidden")}
+    if not hidden or viewer.role in GAME_MASTER_ROLES:
+        return record
+    own = {key for key, given in record.inputs.items() if given.get("object_id") == record.object_id}
+    return record.model_copy(update={
+        "inputs": {key: given for key, given in record.inputs.items() if key in own or given.get("object") in own},
+        # These don't say whose they are, or mix both sides.
+        "values_read": [], "variables": {}, "trace": [],
+        "effects": [effect for effect in record.effects if effect.get("object_id") == record.object_id]})
 
 
 def sandbox_run(session: Session, ontology_id: int, rule_id: str, payload: SandboxRunCreate,

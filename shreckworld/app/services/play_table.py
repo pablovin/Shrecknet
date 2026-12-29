@@ -74,6 +74,7 @@ def choose_game_master(session: Session, table: Table, user_id: str, principal: 
     live_tables.tell(table.id, "room")
     live_tables.tell(table.id, "stage")  # the new one sees what is hidden, the old one no longer
     live_tables.tell(table.id, "library")
+    live_tables.tell(table.id, "requests")
     _tell_message(message)
 
 
@@ -146,8 +147,11 @@ def send(session: Session, table: Table, payload: MessageWrite, principal: Shrec
     return message, True
 
 
-def log_run(session: Session, table: Table, execution: GameExecution) -> None:
-    """Tell the table about a roll from a character sheet. The record's id is the key of the line, so repeating a request adds none."""
+def log_run(session: Session, table: Table, execution: GameExecution, against: str | None = None) -> None:
+    """Tell the table about a roll from a character sheet. The record's id is the key of the line, so repeating a request adds none.
+
+    `against` names the other side of an opposed roll.
+    """
     table_id = table.id
     if _sent(session, table_id, execution.actor_id, execution.id):
         return
@@ -162,7 +166,7 @@ def log_run(session: Session, table: Table, execution: GameExecution) -> None:
     message = PlayMessage(
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
-             "outcome": execution.outcome, "target": target if ours and type(target) is int else None},
+             "outcome": execution.outcome, "against": against, "target": target if ours and type(target) is int else None},
         gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
         idempotency_key=execution.id)
     session.add(message)
@@ -192,7 +196,7 @@ async def stream(table_id: int, user_id: str, after: int | None, views: dict[str
                  read_missed: Callable[[int], list[MessageRead] | None], still_allowed: Callable[[], object]) -> AsyncIterator[str]:
     """What happens at the table, for one user, until the page closes or its user may not see the table any more.
 
-    `views` are the parts that are sent whole, as JSON for this user, whenever they change: `room`, `stage` and `library`. `message` is one line
+    `views` are the parts that are sent whole, as JSON for this user, whenever they change: `room`, `stage`, `library` and `requests`. `message` is one line
     of the log, `signal` something that is only seen for a moment, and `reload` asks the page to read the table again.
     The functions read the database with a session of their own; they run in a thread.
     """

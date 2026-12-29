@@ -9,14 +9,17 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
+from app.api.routers.game_play import write_kg_values
 from app.api.routers.game_rules import read_kg_object
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
+from app.integrations.worlds import resolve_world
 from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenStatuses, TokenUpdate)
-from app.schemas.play_table import CharacterWrite, GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
-from app.services import play_library, play_pictures, play_stage
+from app.schemas.play_table import (CharacterWrite, GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
+                                    RollRequestCreate, RollRequestsRead, RoomRead)
+from app.services import play_library, play_pictures, play_requests, play_stage
 from app.services import play_table as service
 
 router = APIRouter(prefix="/api/v1/shrecktables/tables/{table_id}/play", tags=["Play Table"])
@@ -28,7 +31,7 @@ def read_play_table(table_id: int, principal: ShrecknetPrincipal = Depends(get_c
     table = member_table(session, table_id, principal)
     rows, older = service.messages(session, table.id, principal.user_id)
     return {**service.room(session, table, principal), "messages": rows, "has_older": older,
-            "stage": play_stage.read(session, table, principal), "library": play_library.read(session, table, principal)}
+            "stage": play_stage.read(session, table, principal), "library": play_library.read(session, table, principal), **play_requests.read(session, table, principal)}
 
 
 @router.put("/game-master", response_model=RoomRead)
@@ -65,6 +68,29 @@ def send_message(table_id: int, payload: MessageWrite, response: Response,
     return message
 
 
+@router.post("/requests", response_model=RollRequestsRead, status_code=status.HTTP_201_CREATED)
+def ask_for_a_roll(table_id: int, payload: RollRequestCreate, token: str = Depends(oauth2_scheme),
+                   principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_requests.ask(session, table, resolve_world(payload.world_id, token), payload, principal, token, read_kg_object)
+    return play_requests.read(session, table, principal)
+
+
+@router.post("/requests/{request_id}/answer", response_model=RollRequestsRead)
+def accept_a_roll(table_id: int, request_id: str, payload: RollAnswer, token: str = Depends(oauth2_scheme),
+                  principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_requests.answer(session, table, request_id, payload, principal, token, read_kg_object, write_kg_values, lambda asked: get_current_user(asked))
+    return play_requests.read(session, table, principal)
+
+
+@router.delete("/requests/{request_id}", response_model=RollRequestsRead)
+def withdraw_a_roll(table_id: int, request_id: str, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_requests.withdraw(session, table, request_id, principal)
+    return play_requests.read(session, table, principal)
+
+
 @router.get("/events", response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}}})
 def events(table_id: int, after: int | None = Query(default=None, ge=0, description="The last message that the page has."),
                  last_event_id: int | None = Header(default=None, alias="Last-Event-ID"), token: str = Depends(oauth2_scheme),
@@ -83,6 +109,10 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
         with session_factory()() as own:
             return play_library.read(own, member_table(own, table_id, principal), principal).model_dump_json()
 
+    def read_requests() -> str:
+        with session_factory()() as own:
+            return RollRequestsRead.model_validate(play_requests.read(own, member_table(own, table_id, principal), principal)).model_dump_json()
+
     def read_missed(since: int) -> list[MessageRead] | None:
         with session_factory()() as own:
             rows = service.missed(own, table_id, principal.user_id, since)
@@ -90,7 +120,7 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
 
     return StreamingResponse(
         service.stream(table_id, principal.user_id, after if after is not None else last_event_id,
-                       {"room": read_room, "stage": read_stage, "library": read_library}, read_missed,
+                       {"room": read_room, "stage": read_stage, "library": read_library, "requests": read_requests}, read_missed,
                        # Raises when the token ran out or was revoked; the page then connects again with a new one.
                        lambda: get_current_user(token)),
         media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

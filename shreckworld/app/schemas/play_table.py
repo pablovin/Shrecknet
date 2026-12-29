@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.schemas.game_rules import RunInputsCreate
 from app.schemas.play_library import LibraryRead
 from app.schemas.play_stage import StageRead
 
@@ -45,7 +46,40 @@ class SheetRun(BaseModel):
     character: str
     rule: str
     outcome: RunOutcome
+    against: str | None = Field(default=None, description="The other side of an opposed roll, when it has a sheet.")
     target: int | None = Field(description="What it was rolled against, when the rule has a step `target`; null for whom no member plays here.")
+
+
+class RollRequestCreate(RunInputsCreate):
+    """`inputs` are those of the asking side only."""
+    world_id: str = Field(min_length=1, max_length=64)
+    definition_id: str = Field(min_length=1, max_length=36)
+    version_id: str = Field(min_length=1, max_length=36, description="The rules in play that the page saw.")
+    to_user_id: str | None = Field(default=None, min_length=1, max_length=64, description="The member who answers; null for the Game Master.")
+    gm_only: bool = False
+
+
+class RollAnswer(RunInputsCreate):
+    """`inputs` are those that the request asks for."""
+
+
+class RollRequestRead(BaseModel):
+    id: str
+    user_id: str = Field(description="Who asks.")
+    to_user_id: str | None = Field(description="Who answers; null for the Game Master.")
+    can_answer: bool
+    refused: bool = Field(description="Only its author still sees it.")
+    world_id: str
+    definition_id: str
+    rule: str
+    character: str
+    text: str = Field(description="What is rolled, such as the name of a skill.")
+    gm_only: bool
+    inputs: list[dict[str, Any]] = Field(description="The inputs of the rule that the other side fills in, as in the rule's document.")
+
+
+class RollRequestsRead(BaseModel):
+    requests: list[RollRequestRead] = Field(description="Opposed rolls that wait for an answer, oldest first: those that this user asked for or may answer.")
 
 
 class MessageRead(BaseModel):
@@ -82,7 +116,7 @@ class RoomRead(BaseModel):
     seats: list[SeatRead]
 
 
-class PlayTableRead(RoomRead):
+class PlayTableRead(RoomRead, RollRequestsRead):
     stage: StageRead
     library: LibraryRead
     messages: list[MessageRead] = Field(description="The latest, oldest first.")

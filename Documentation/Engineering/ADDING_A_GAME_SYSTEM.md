@@ -24,7 +24,7 @@ from a rulebook in Python or TypeScript is a mistake. When something can't be sa
 | **Procedure document** | A guided sequence for a stored object: a rest, a level, a year | [Procedures](../Architecture/PROCEDURES.md) | no |
 | **Contest document** | Bouts of two fighters and tournaments | [Contests](../Architecture/CONTESTS.md) | no |
 | **Hunt document** | A group follows a quarry along a track | [Hunts](../Architecture/HUNTS.md) | no |
-| **Play Table document** | The states and statuses that tokens at the table can have | [Play Table](../Architecture/PLAY_TABLE.md#statuses) | no |
+| **Play Table document** | The states and statuses that tokens at the table can have, and which rules are opposed rolls that the other side has to accept | [Statuses](../Architecture/PLAY_TABLE.md#statuses), [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls) | no |
 
 The blueprint and all documents belong to a **world**. The characters are [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) ("Ledger" in ShreckOS)
 that follow the blueprint. The rules belong to the world too, but only a **published ruleset version that the world has selected** can be rolled
@@ -85,7 +85,7 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | Dice that are a value (`3D6` of a weapon) | data. Dice of different sides can't be added into one value |
 | Bonuses and penalties that last a while | data, a list that the rolls add up. Nothing ends by itself: somebody removes the entry |
 | Damage, armour that wears out, ammunition | data |
-| Opposed rolls | data, but a player can't roll a rule that writes on somebody else's sheet |
+| Opposed rolls | data. A player can roll a rule that writes on somebody else's sheet only at the [Play Table](../Architecture/PLAY_TABLE.md#opposed-rolls), where the other side accepts |
 | Experience: ticks, points to spend | data, as a rule or a procedure. The `improve` step rolls above a value to raise it |
 | Tables with ranges, tables that lead to tables | data in creation and procedures (`table`). Rules have no tables: use `if` for a small one |
 | Levels or classes that change many values | data, as a procedure. A type has only one, so everything guided for a character shares it: begin it with a choice of what to do |

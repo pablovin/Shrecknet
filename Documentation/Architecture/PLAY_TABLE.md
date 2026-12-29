@@ -1,7 +1,7 @@
 # Play Table
 
 Status: the room is built (who sits at the table, the live log, dice by hand, the Game Master of the session), the stage (maps,
-tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, and character sheets that roll at the table. Statuses, opposed rolls and the turn order are not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
+tokens, fog, shapes, undo), the preparation of scenes, NPCs and pictures, character sheets that roll at the table, statuses and opposed rolls. The turn order is not built yet. This page is the canonical design. In ShreckOS it is called "At the table".
 
 Related pages: [Play Table API](../API/PLAY_TABLE_API.md) (endpoints and events), [ShreckTables](SHRECKTABLES_CONSOLIDATION.md) (the tables
 themselves), [Game Engine play](GAME_ENGINE_PLAY.md) (rolls from a character sheet, dice colours).
@@ -21,10 +21,11 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps and pictures to show. They aren't public media: ShreckWorld checks who asks. |
 | **Log** | `play_messages` in ShreckWorld | Append-only: something said (`chat`), dice (`roll`), a new Game Master (`gm`). Nothing changes or deletes a line; they go only with the table. |
 | **Who is here** | The memory of the API process | Never stored. |
+| **Opposed rolls that wait** | The memory of the API process | Never stored, see [Opposed rolls](#opposed-rolls). |
 
 Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the stream), `services/play_live.py` (who is here, passing events on),
 `services/play_dice.py` (dice by hand), `services/play_stage.py` (the stage), `services/play_fog.py` (its raster), `services/play_pictures.py`
-(storing pictures), `services/play_library.py` (what is prepared), `services/play_rights.py` (who prepares and sees it), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`, `schemas/play_library.py`. The page is
+(storing pictures), `services/play_library.py` (what is prepared), `services/play_rights.py` (who prepares and sees it), `services/play_requests.py` (opposed rolls), `api/routers/play_table.py` (transport), `models/play_table.py`, `schemas/play_table.py`, `schemas/play_stage.py`, `schemas/play_library.py`, `schemas/play_document.py`. The page is
 `shreckos/src/features/play-table` in ShreckRPG.
 
 ## Who may do what
@@ -41,6 +42,8 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Move a token | The Game Master, and the player it belongs to |
 | Draw a shape, point at something | Everybody at the table |
 | Remove a shape | Who drew it and the Game Master |
+| Ask for an opposed roll | Who may roll for that character, see [Opposed rolls](#opposed-rolls) |
+| Accept or refuse one | The Game Master now, or the member whom the asker named |
 | See a secret line | Who wrote it and who was Game Master **at that moment** |
 
 The Game Master changes from session to session. That is why a secret belongs to a person and not to the role: whoever runs the next session
@@ -124,11 +127,13 @@ They change no value and no roll.
 {
   "format": "shreck-play-table/1",
   "states": [{"name": "Unhurt", "colour": "#4caf6a"}, {"name": "Dying", "colour": "#c0392b"}],
-  "statuses": [{"name": "Prone", "colour": "#d9a03a"}, {"name": "Blinded"}]
+  "statuses": [{"name": "Prone", "colour": "#d9a03a"}, {"name": "Blinded"}],
+  "opposed": [{"rule": "Opposed Roll", "other": ["opponent", "opponent_skill"]}]
 }
 ```
 
 At most 8 states and 60 statuses, each name at most 40 characters and once in its list whatever the case; `colour` (`#rrggbb`) is optional; the document has at most 20,000 characters.
+`opposed` is for [opposed rolls](#opposed-rolls). All three lists are optional.
 The table offers the documents of all types of its world together, because a status can be put on anybody. The document is only an offer: a token stores the plain
 word, so any other word is allowed and a token keeps its words when the document changes. How a document is stored, removed, exported and imported:
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#play-table-document). In a world without one, ShreckOS offers four general states and no statuses.
@@ -180,11 +185,36 @@ rolled against). Its author must be able to open the table, and the table must p
 - `total` is null when a rule rolled several times, because the rolls don't add up.
 - Rolls without `table_id`, for example from the Character Sheets window, don't appear at any table.
 
+## Opposed rolls
+
+In an opposed roll two sides roll and the rule compares them. At the table nobody rolls for the other side: **one side asks, the other fills in its own part and accepts, and then the dice of both fall together**, for everybody.
+
+**Which rules are opposed** stands in the [`play_table` document](#statuses): `opposed` lists the `rule` by its name and in `other` the keys of the inputs that the other side fills in, usually an
+object and one of its properties, or a number for somebody without a sheet. At most 40 rules, each once. The rule's primary object belongs to the asker and can't be in `other`. When several types of the world name the same rule, the first one counts. A rule without an entry rolls at once.
+The document decides only how the page asks: an ordinary [live run](GAME_ENGINE_PLAY.md#live-run) of the same rule stays possible, so a Game Master can play both sides alone.
+
+**The way of a request** (`services/play_requests.py`):
+
+1. *Ask.* The asker sends their own inputs. They are checked as for a live run: the version in play, the right to roll for that character, every input. The request then stands at the table.
+2. *Who answers:* the Game Master at the moment of the answer, or the member whom the asker named. Only the two sides are told that a request waits.
+3. *Accept.* The inputs of `other`, and no others, come from who answers. The rule runs **once** with both parts. It is the asker's roll: the record has their id and the table shows their dice colour. The id of the request is the key of the run, so it can't fall twice. The line of the log names the other side in `run.against`, see below.
+   When the run is refused, for example because a value is missing, the request keeps waiting.
+4. *Refuse.* The asker sees that it was refused and puts it away. The asker can also take a waiting request back.
+
+**Rights.** Each side's sheets are read and written with that side's own access token. The Game Master can put a [`gm_only`](../API/KNOWLEDGE_GRAPH_API.md#access) enemy against a player who may not read it, and nobody gains a right by asking or by answering.
+A roll with a hidden sheet on either side is secret as always. A request that is secret already when it is asked can only go to the Game Master.
+A rule may change the sheets of both sides, when each side may change the one that it brought. Otherwise the answer is refused with `403`, and the request keeps waiting.
+
+**What players learn of the other side.** The dice and the outcome. An enemy with a token on the table is called by the name of that token, not of its sheet. When no player sees the token, or it has none and its sheet is `gm_only`, the line leaves the name empty.
+The record of the roll belongs to the asker, who could read it. For everybody without the role `gm` or `admin`, a record against a hidden sheet or an unseen token therefore holds the asker's side only: no name, value, variable or trace of the other one (`game_rules.record_for`).
+
+**In memory only.** A request holds the asker's access token, so it is never stored. It is gone after 15 minutes, after a restart of ShreckWorld, and when that token is no longer valid at the answer (`409`: ask again). ShreckOS asks with a fresh token. Everybody can have 10 requests waiting.
+
 ## Operation
 
 - The tables are created at the start (`create_schema`), which also adds the newer columns to older `play_tables`, `play_scenes`, `play_tokens`, `play_pictures`, `play_undos` and `play_messages`. To roll back, deploy the older version:
   what it doesn't know stays unused (`play_messages.run`, `play_characters`, the statuses of tokens; it shows rolls from sheets without the character). It refuses blueprint bundles of version 8. The media root of ShreckWorld belongs in the backup, because the maps are there.
-- **One process.** Who is here and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
+- **One process.** Who is here, the opposed rolls that wait (with the access tokens of who asked) and the passing on of events live in the memory of ShreckWorld's API, which runs as one Uvicorn process. With
   more than one, pages in another process would see changes only after they connect again; `play_live.py` then has to pass events through Redis.
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The
   response carries `X-Accel-Buffering: no`.

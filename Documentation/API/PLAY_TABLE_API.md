@@ -7,11 +7,14 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 
 | Method and path | Purpose | Answer |
 | --- | --- | --- |
-| `GET /play` | The room, the latest 100 messages, the stage and the library | `200` table |
+| `GET /play` | The room, the latest 100 messages, the stage, the library and the opposed rolls that wait | `200` table |
 | `PUT /play/game-master` | Choose who runs the game | `200` room |
 | `PUT /play/characters/{user_id}` | Choose whom a member plays | `200` room |
 | `GET /play/messages?before={id}` | Up to 100 messages older than `before` | `200` page |
 | `POST /play/messages` | Say something or roll | `201` message; `200` with the stored one for a known `idempotency_key` |
+| `POST /play/requests` | Ask for an opposed roll | `201` requests |
+| `POST /play/requests/{request_id}/answer` | Accept it, and the dice fall | `200` requests |
+| `DELETE /play/requests/{request_id}` | Take one's own back or put it away; refuse somebody's | `200` requests |
 | `GET /play/events?after={id}` | What happens from now on | `200` `text/event-stream` |
 | `GET /play/stage` | The stage | `200` stage |
 | `POST /play/pictures` | Upload a picture (multipart, `file`) | `201` picture |
@@ -53,7 +56,7 @@ Without it, or with the id of the scene on the table, they are about the table. 
 then the guests who are here now; `role` is `gm`, `player` or `guest` and is the role on the table, not who runs the game tonight. `colour` is the
 colour of the user's dice, or null. `object_id` is the character whom the user plays here, an object of the world's Knowledge Graph, or null; reading it may still be refused.
 
-`GET /play` returns the room with `messages`, `has_older`, `stage` and `library`; a page of older messages has only these two. Messages come oldest first.
+`GET /play` returns the room with `messages`, `has_older`, `stage`, `library` and `requests`; a page of older messages has only `messages` and `has_older`. Messages come oldest first.
 
 ## Message
 
@@ -74,11 +77,30 @@ colour of the user's dice, or null. `object_id` is the character whom the user p
 A roll from a character sheet has the name of what was rolled in `text` (or of the rule), and
 
 ```json
-"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15}
+"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "against": null}
 ```
 
-`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none.
+`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null: the name of its token or its sheet, and empty when players may [not know who it is](../Architecture/PLAY_TABLE.md#opposed-rolls).
 Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
+
+## Opposed rolls
+
+What they are and who may do what: [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls). Every answer and event is the whole list for one user, `{"requests": [...]}`, empty for whoever is neither side:
+
+```json
+{"id": "c41d...", "user_id": "42", "to_user_id": null, "can_answer": true, "refused": false, "world_id": "w-3", "definition_id": "7f0e...",
+ "rule": "Opposed Roll", "character": "Sir Percival", "text": "Sword", "gm_only": false, "inputs": [{"key": "opponent", "kind": "object", "label": "Opponent"}]}
+```
+
+`user_id` asked; `to_user_id` answers, null for the Game Master now. `inputs` are the rule's inputs that the other side fills in, as in the rule's document. A refused one is only shown to who asked.
+
+| Request | Body |
+| --- | --- |
+| `POST /requests` | `world_id`, `definition_id`, `version_id`, `inputs` (the asker's part) as for a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run); optional `to_user_id`, `gm_only` |
+| `POST /requests/{id}/answer` | `inputs` (the other side's part) |
+
+Errors, besides those of a live run: `403` for asking for a character whom one may not roll for, `404` for a request that is gone or that this user may not answer, `409` when there is no Game Master to ask, when 10 of one's requests wait, when it was answered already
+and when the asker's token ran out, `422` for a rule that isn't in `opposed`, for a `to_user_id` who is no other member, for a secret roll that is asked of a player and for inputs of the other side's part that aren't in `inputs`.
 
 ## Choosing a character
 
@@ -173,6 +195,7 @@ Errors: `403` for who may not prepare, share, delete or reveal, `404` for what t
 | `room` | The room | Sent after connecting and whenever it changes: always the whole room |
 | `stage` | The stage | Sent after connecting and whenever it changes: always the whole stage, as this user may see it |
 | `library` | The library | Sent after connecting and whenever it changes: always whole, as this user may see it |
+| `requests` | `{"requests": [...]}` | Sent after connecting and whenever one is asked, answered or taken back: always the whole list for this user |
 | `signal` | `{"kind", "user_id", "x", "y", "token_id"}` | Somebody points (`point`) or drags a token (`drag`); show it for a moment |
 | `reload` | `{}` | Too much was missed: read `GET /play` again |
 

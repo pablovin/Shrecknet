@@ -110,9 +110,9 @@ What they are and who may do what: [Opposed rolls](../Architecture/PLAY_TABLE.md
 | Request | Body |
 | --- | --- |
 | `POST /requests` | `world_id`, `definition_id`, `version_id`, `inputs` (the asker's part) as for a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run); optional `to_user_id`, `gm_only` |
-| `POST /requests/{id}/answer` | `inputs` (the other side's part) |
+| `POST /requests/{id}/answer` | `inputs` (the other side's part); optional `gm_only`, only for the Game Master: the roll is then secret, only for the two sides |
 
-Errors, besides those of a live run: `403` for asking for a character whom one may not roll for, `404` for a request that is gone or that this user may not answer, `409` when there is no Game Master to ask, when 10 of one's requests wait, when it was answered already
+Errors, besides those of a live run: `403` for asking for a character whom one may not roll for and for `gm_only` in an answer of somebody else than the Game Master, `404` for a request that is gone or that this user may not answer, `409` when there is no Game Master to ask, when 10 of one's requests wait, when it was answered already
 and when the asker's token ran out, `422` for a rule that isn't in `opposed`, for a `to_user_id` who is no other member, for a secret roll that is asked of a player and for inputs of the other side's part that aren't in `inputs`.
 
 ## Choosing a character

@@ -269,7 +269,7 @@ steps (creation, winter), contests and hunts are not in it; the last two show th
 request). Such a roll is seen by Game Masters, administrators and who made it. The server leaves it out of `GET /dice`, `GET /objects/{id}/executions` and the
 rules' own execution log for everybody else, the owner of the character and world builders included. What the roll changed stands on the sheet like any other
 change, because the sheet is everybody's. A roll that reads a hidden object (`gm_only` in the
-[Knowledge Graph](../API/KNOWLEDGE_GRAPH_API.md#access)) is always one of these, whatever the request says, because the log names the object. Rolls from before the object was hidden stay as they were. A roll can't be shown or hidden afterwards. Contests, hunts and guided steps have no such choice: their rolls are the event itself.
+[Knowledge Graph](../API/KNOWLEDGE_GRAPH_API.md#access)) is always one of these, whatever the request says, because the log names the object. At a Play Table everybody still sees the dice and the outcome of an [opposed roll](PLAY_TABLE.md#opposed-rolls) against such an object, without its name; the record stays secret. Rolls from before the object was hidden stay as they were. A roll can't be shown or hidden afterwards. Contests, hunts and guided steps have no such choice: their rolls are the event itself.
 
 ### 15. Dice colours
 

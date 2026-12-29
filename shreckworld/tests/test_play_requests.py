@@ -66,8 +66,9 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
             return self.send("POST", user, "/requests", {"world_id": "world-7", "definition_id": self.rule, "version_id": version_id,
                                                          "inputs": {"character": "obj-percival", "character_skill": ids["Sword"], "character_modifier": 0}, **more}, role)
 
-        def accept(self, user, request, opponent="obj-gawain", role="player", **more):
-            return self.send("POST", user, f"/requests/{request}/answer", {"inputs": {"opponent": opponent, "opponent_skill": ids["Sword"], **more}}, role)
+        def accept(self, user, request, opponent="obj-gawain", role="player", hide=None, **more):
+            chosen = {} if hide is None else {"gm_only": hide}
+            return self.send("POST", user, f"/requests/{request}/answer", {"inputs": {"opponent": opponent, "opponent_skill": ids["Sword"], **more}, **chosen}, role)
 
         def waiting(self, user):
             return self.send("GET", user, "").json()["requests"]
@@ -123,14 +124,16 @@ def test_another_player_can_be_the_other_side(duel):
     assert duel.log("2")[0]["run"]["outcome"]["key"] == "opponent_wins"
 
 
-def test_an_enemy_that_the_player_may_not_know_makes_the_roll_secret(duel):
+def test_everybody_sees_a_roll_against_an_unknown_enemy_but_not_who_it_is(duel):
     duel.objects["obj-gawain"]["gm_only"] = True
     request = duel.ask().json()["requests"][0]["id"]
     duel.dice.extend([3, 14])
     assert duel.accept("2", request).status_code == 200
-    assert len(duel.log("3")) == len(duel.log("2")) == 1 and duel.log("4") == []
-    # Nothing tells the player who it was: not the log, and not the record of the player's own roll.
-    assert duel.log("3")[0]["run"]["against"] == ""
+    line, = duel.log("4")
+    assert line == duel.log("3")[0] == duel.log("2")[0] and [one["rolls"] for one in line["dice"]] == [[3], [14]]
+    assert (line["gm_only"], line["run"]["against"], line["run"]["outcome"]["key"]) == (False, "", "opponent_wins")
+    # Nothing tells the players who it was: not the log, and not the record, which only who rolled may read.
+    assert "gawain" not in json.dumps(line).lower() and duel.records("4") == []
     record, = duel.records("3")
     assert set(record["inputs"]) == {"character", "character_skill"} and [one["rolls"] for one in record["dice"]] == [[3], [14]]
     assert (record["values_read"], record["variables"], record["trace"]) == ([], {}, [])
@@ -150,6 +153,37 @@ def test_an_enemy_is_called_as_its_token(duel, hidden, told):
     duel.dice.extend([3, 14])
     assert duel.accept("2", duel.ask().json()["requests"][0]["id"]).status_code == 200
     assert duel.log("3")[0]["run"]["against"] == told and "gawain" not in json.dumps(duel.records("3")).lower()
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_game_master_can_hide_the_roll_from_the_others(duel, known):
+    duel.objects["obj-gawain"]["gm_only"] = not known
+    request = duel.ask().json()["requests"][0]["id"]
+    duel.dice.extend([3, 14])
+    assert duel.accept("2", request, hide=True).status_code == 200
+    assert [one["gm_only"] for one in duel.log("3") + duel.log("2")] == [True, True]
+    assert duel.log("4") == [] and duel.records("4") == [] and len(duel.records("3")) == 1
+
+
+def test_a_player_who_answers_can_t_hide_the_roll(duel):
+    request = duel.ask(to_user_id="4").json()["requests"][0]["id"]
+    refused = duel.accept("4", request, hide=True)
+    assert (refused.status_code, refused.json()["detail"]) == (403, "Only the Game Master can hide this roll") and duel.log("3") == []
+    duel.dice.extend([3, 14])
+    assert duel.accept("4", request, hide=False).status_code == 200 and len(duel.log("5")) == 1  # it can still be answered
+
+
+def test_a_secret_question_stays_secret(duel):
+    duel.dice.extend([3, 14])
+    assert duel.accept("2", duel.ask(gm_only=True).json()["requests"][0]["id"], hide=False).status_code == 200
+    assert len(duel.log("3")) == len(duel.log("2")) == 1 and duel.log("4") == []
+
+
+def test_a_roll_of_the_game_master_alone_with_an_unknown_sheet_stays_secret(duel):
+    duel.objects["obj-gawain"]["gm_only"] = True
+    duel.dice.extend([3, 14])
+    assert duel.accept("2", duel.ask(user="2", role="gm").json()["requests"][0]["id"], role="gm").status_code == 200
+    assert len(duel.log("2")) == 1 and duel.log("4") == []
 
 
 def test_a_secret_roll_is_only_for_the_game_master(duel):

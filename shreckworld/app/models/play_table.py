@@ -89,6 +89,24 @@ class PlayScene(Base):
     fog: Mapped[list | None] = mapped_column(JSON)
 
 
+class PlayNpc(Base):
+    """Somebody or something that a Game Master has prepared, to be put on a map once or many times."""
+
+    __tablename__ = "play_npcs"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    table_id: Mapped[int] = mapped_column(ForeignKey("shrecktables.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    name: Mapped[str] = mapped_column(String(70), nullable=False)
+    picture_id: Mapped[str | None] = mapped_column(ForeignKey("play_pictures.id", ondelete="SET NULL"))
+    colour: Mapped[str | None] = mapped_column(String(7))
+    size: Mapped[float] = mapped_column(Float, default=1, nullable=False)
+    # Values, rolls, notes and the character sheet: schemas/play_stage.py, `TokenCard`.
+    card: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
 class PlayToken(Base):
     """A piece on a battle map. One with a user belongs to that player, who may move it; the others are the Game Master's."""
 
@@ -104,6 +122,10 @@ class PlayToken(Base):
     x: Mapped[float] = mapped_column(Float, nullable=False)  # of its middle
     y: Mapped[float] = mapped_column(Float, nullable=False)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # No foreign key: an undo may bring back a token whose picture is gone.
+    picture_id: Mapped[str | None] = mapped_column(String(36))
+    # A copy of its NPC's, so that each one of many has its own values. Only the Game Master sees it.
+    card: Mapped[dict | None] = mapped_column(JSON)
     # The way of the last move, for the movement of a turn. It is sent to nobody: it could show what lies under the fog.
     path: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 

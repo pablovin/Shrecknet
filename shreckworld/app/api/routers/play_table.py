@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
-from app.schemas.play_library import LibraryRead, PictureReveal, PictureUpdate, SceneShare
+from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
 from app.schemas.play_stage import (FogStroke, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenUpdate)
 from app.schemas.play_table import GameMasterWrite, MessagePage, MessageRead, MessageWrite, PlayTableRead, RoomRead
@@ -204,6 +204,27 @@ def share_scene(table_id: int, scene_id: int, payload: SceneShare, principal: Sh
 def delete_scene(table_id: int, scene_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     table = member_table(session, table_id, principal)
     play_stage.delete_scene(session, table, scene_id, principal)
+    return play_library.read(session, table, principal)
+
+
+@router.post("/npcs", response_model=LibraryRead, status_code=status.HTTP_201_CREATED)
+def add_npc(table_id: int, payload: NpcCreate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.add_npc(session, table, payload, principal)
+    return play_library.read(session, table, principal)
+
+
+@router.patch("/npcs/{npc_id}", response_model=LibraryRead)
+def update_npc(table_id: int, npc_id: int, payload: NpcUpdate, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.update_npc(session, table, npc_id, payload, principal)
+    return play_library.read(session, table, principal)
+
+
+@router.delete("/npcs/{npc_id}", response_model=LibraryRead)
+def delete_npc(table_id: int, npc_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.delete_npc(session, table, npc_id, principal)
     return play_library.read(session, table, principal)
 
 

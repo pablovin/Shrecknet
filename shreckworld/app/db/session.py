@@ -61,6 +61,7 @@ def create_schema() -> None:
             "play_scenes": {"user_id": "VARCHAR(64)", "shared": "BOOLEAN NOT NULL DEFAULT 0"},
             "play_pictures": {"shared": "BOOLEAN NOT NULL DEFAULT 0", "revealed": "BIGINT"},
             "play_undos": {"scene_id": "INTEGER"},
+            "play_tokens": {"picture_id": "VARCHAR(36)", "card": "JSON"},
         }.items():
             if table in inspector.get_table_names():
                 columns = {column["name"] for column in inspector.get_columns(table)}

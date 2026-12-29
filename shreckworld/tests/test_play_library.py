@@ -69,7 +69,7 @@ def test_what_one_prepares_is_private_until_it_is_shared(stage, prepared):  # no
     assert prepared.scenes() == ["Plain"] and prepared.pictures() == []
     # An administrator sees everything, a player learns nothing.
     assert prepared.scenes(role="admin") == ["Plain", "Cave"] and prepared.pictures(role="admin") == ["Letter"]
-    assert prepared.library("2") == {"can_prepare": False, "scenes": [], "pictures": [], "revealed": []}
+    assert prepared.library("2") == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": []}
     for user in ("1", "2"):
         prepared.on(cave, "GET", "/stage", user, expect=404)
         prepared.on(cave, "POST", "/fog", user, json={"cover": True}, expect=404)
@@ -204,7 +204,7 @@ def test_everybody_hears_of_a_revealed_picture_at_once(stage, prepared, table): 
         assert (await _until(other, "library"))["scenes"] == []
         await asyncio.to_thread(prepared.scene, "Cave", "4")
         assert [scene["name"] for scene in (await _until(other, "library"))["scenes"]] == ["Cave"]
-        assert (await _until(player, "library")) == {"can_prepare": False, "scenes": [], "pictures": [], "revealed": []}
+        assert (await _until(player, "library")) == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": []}
         await asyncio.to_thread(prepared.reveal, letter)
         assert [one["name"] for one in (await _until(player, "library"))["revealed"]] == ["Letter"]
         await player.aclose()

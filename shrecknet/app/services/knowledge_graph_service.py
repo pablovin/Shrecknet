@@ -161,7 +161,7 @@ class KnowledgeGraphService:
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
         if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url", "gm_only"}:
-            raise KGForbidden("A Game Master can change only the values, the portrait and the "GM only" mark of someone else's object")
+            raise KGForbidden("A Game Master can change only the values, the portrait and the 'GM only' mark of someone else's object")
 
     @staticmethod
     def _encode(values: dict[str, Any]) -> str:

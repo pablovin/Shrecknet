@@ -46,7 +46,9 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
             raise HTTPException(404, "Object not found in this world")
         read_by.append((object_id, token))
         led.append((object_id, table_id))
-        return KnowledgeGraphObject.model_validate(found)
+        # Shrecknet answers for who asks: Gawain isn't the asker's.
+        may = found.get("can_change_values", False) and (object_id != "obj-gawain" or token != ASKER)
+        return KnowledgeGraphObject.model_validate({**found, "can_change_values": may})
 
     monkeypatch.setattr("app.api.routers.play_table.read_kg_object", read)
     monkeypatch.setattr("app.api.routers.play_table.get_current_user", lambda token: ShrecknetPrincipal(user_id="0", role="player"))

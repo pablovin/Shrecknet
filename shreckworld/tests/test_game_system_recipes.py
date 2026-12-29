@@ -1,15 +1,16 @@
-"""The JSON of Documentation/Engineering/GAME_SYSTEM_RECIPES.md works, and scripts/install_game_system.py puts it into an empty world."""
+"""The JSON of Documentation/Engineering/GAME_SYSTEM_RECIPES.md works, and scripts/install_game_system.py and export_game_system.py carry it from world to world."""
 from __future__ import annotations
 
 import copy
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
-from app.services import game_rule_engine as engine
+from app.services import game_rule_engine as engine, ontology_studio
 from shreckrules.formulas import evaluate_formula
 from test_upload_metadata_api import api  # noqa: F401  (fixture)
 
@@ -24,9 +25,18 @@ BUNDLE = RECIPES["blueprints"]
 RULES = {name[len('rule "'):-1]: document for name, document in RECIPES.items() if name.startswith("rule ")}
 VALUES = {"Reflexes": 6, "Body": 5, "Shooting": 4, "Climbing": 0, "Health": 20, "Armour": 7, "Experience": 60, "Conditions": []}
 
-_spec = importlib.util.spec_from_file_location("install_game_system", ROOT / "scripts" / "install_game_system.py")
-installer = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(installer)
+PLAY_TABLE = RECIPES["play table"]
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)  # the exporter imports the installer by its name
+    spec.loader.exec_module(module)
+    return module
+
+
+installer = _script("install_game_system")
+exporter = _script("export_game_system")
 
 
 # ------------------------------------------------------------------------------ the rules, with given dice
@@ -39,7 +49,7 @@ def blueprint() -> engine.Blueprint:
                            "inverse_name": r["inverse_name"]} for r in BUNDLE["relationships"]]})
 
 
-def roll(rule: str, dice=(), chosen=None, numbers=None, weapon=None, **changed):
+def roll(rule: str, dice=(), chosen=None, numbers=None, weapon=None, opponent=None, **changed):
     """Runs a rule for a character with VALUES; returns (outcome key, variables, what it writes by property and slot)."""
     typed = {**VALUES, **changed}
     values = {name: {"current_value": value} for name, value in typed.items()}
@@ -53,8 +63,15 @@ def roll(rule: str, dice=(), chosen=None, numbers=None, weapon=None, **changed):
     if weapon:
         objects["weapon"] = {"id": "w", "entity_id": "Weapon", "alias": "Rifle", "revision": 1, "links": [],
                              "values": {name: {"current_value": value} for name, value in weapon.items()}}
+    if opponent:  # the same values, except the given ones
+        theirs = copy.deepcopy(values)
+        for name, value in opponent.items():
+            theirs[name]["total"] = value
+        objects["opponent"] = {**objects["character"], "id": "o", "alias": "Vex", "values": theirs}
+    called = {name: {"id": name, "name": name, "revision": 1, "digest": engine.digest(document), "document": document}
+              for name, document in RULES.items()}
     queue = list(dice)
-    result = engine.run(RULES[rule], blueprint(), objects, chosen or {}, lambda sides: queue.pop(0), numbers=numbers)
+    result = engine.run(RULES[rule], blueprint(), objects, chosen or {}, lambda sides: queue.pop(0), numbers=numbers, rules=called)
     assert not queue, "dice that were never thrown"
     return result["outcome"]["key"], result["variables"], result["effects"]
 
@@ -65,12 +82,13 @@ def written(effects) -> dict:
 
 
 def test_the_page_has_the_recipes():
-    assert set(RULES) == {"Skill Check", "Weapon Damage", "Take a Hit", "Shoot", "Raise a Skill", "Percentile Check", "Advantage Check"}
+    assert set(RULES) == {"Skill Check", "Weapon Damage", "Take a Hit", "Shoot", "Raise a Skill", "Percentile Check", "Advantage Check",
+                          "Opposed Check"}
 
 
 @pytest.mark.parametrize("name", RULES)
 def test_every_rule_is_valid_and_fits_the_blueprint(name):
-    engine.validate_document(RULES[name])
+    engine.validate_document(RULES[name], load_rule=lambda called: {"name": called, "document": RULES[called]})
     assert engine.document_warnings(RULES[name], blueprint()) == []
 
 
@@ -136,6 +154,23 @@ def test_advantage_throws_a_second_die_only_when_needed(choice, dice, die):
     assert roll("Advantage Check", dice, {"skill": "Shooting"}, choice)[1]["die"] == die
 
 
+@pytest.mark.parametrize(("dice", "numbers", "outcome", "results"), [
+    ((5, 6), {}, "win", (15, 13)), ((5, 8), {}, "tie", (15, 15)), ((5, 9), {}, "loss", (15, 16)),
+    ((5, 9), {"modifier": 2}, "win", (17, 16)), ((5, 6), {"opponent_modifier": 3}, "loss", (15, 16)),
+    ((10, 1, 9), {}, "win", (21, 16)),  # the called check throws its second die itself
+])
+def test_opposed_check_rolls_the_skill_check_for_both(dice, numbers, outcome, results):
+    key, variables, _ = roll("Opposed Check", dice, {"character_skill": "Shooting", "opponent_skill": "Shooting"}, numbers, opponent={"Shooting": 7})
+    assert (key, (variables["mine.result"], variables["theirs.result"])) == (outcome, results)
+
+
+def test_the_play_table_names_only_what_the_page_has():
+    ontology_studio.validate_play_table(PLAY_TABLE)
+    for opposed in PLAY_TABLE["opposed"]:
+        assert set(opposed["other"]) < {item["key"] for item in RULES[opposed["rule"]]["inputs"]}
+    assert PLAY_TABLE["order"]["value"] in {p["name"] for p in BUNDLE["blueprints"][0]["properties"]}
+
+
 def test_the_sheet_names_only_what_the_page_has():
     drifter = BUNDLE["blueprints"][0]
     text = json.dumps(drifter["sheet_layout"])
@@ -171,9 +206,14 @@ def services(api, monkeypatch):  # noqa: F811
 
     stored: list[str] = []
 
+    files: dict[str, dict] = {}  # what was imported, by name
+
     def shrecknet(method, path, body=None, query=None, upload=None):
+        if method == "GET" and path.endswith("/export"):
+            return files[path.split("/")[-2]]
         if method == "GET":
-            return {"items": [{"alias": alias} for alias in stored if query["search"] in alias]}
+            return {"items": [{"alias": alias, "id": alias} for alias in stored if query["search"] in alias]}
+        files[body["file"]["objects"][0]["alias"]] = body["file"]
         names = [item["alias"] for item in body["file"]["objects"]]
         if not body["dry_run"]:
             assert body["preview"] == "seen"
@@ -191,7 +231,9 @@ def folder(tmp_path) -> Path:
         file.write_text(json.dumps(value), encoding="utf-8")
 
     write("system.json", {"format": "shreck-game-system/1", "name": "Rust and Rain"})
-    write("blueprints.json", BUNDLE)
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["format_version"], bundle["blueprints"][0]["play_table"] = 8, PLAY_TABLE
+    write("blueprints.json", bundle)
     write("rules.json", {"format": "shreck-rule-pack/1", "rules": [
         {"name": name, "description": "", "document": document} for name, document in RULES.items()]})
     write("characters/mo.json", {"format": "shrecknet.knowledge-graph-objects", "format_version": 1, "root": "o1", "links": [], "left_out": [],
@@ -213,7 +255,7 @@ def install(folder, services, answer=True):
 
 def test_installs_into_an_empty_world_and_changes_nothing_the_second_time(folder, services):
     said, asked = install(folder, services)
-    assert asked == [] and "7 of \"Rust and Rain\"" in said and "PROBLEMS" not in said and "Mo: imported" in said
+    assert asked == [] and "8 of \"Rust and Rain\"" in said and "PROBLEMS" not in said and "Mo: imported" in said
     graph = services[1]("GET", "/api/v1/ontology-studio/worlds/7/ontology")
     assert {e["name"] for e in graph["entities"]} == {"Drifter", "Weapon"}
     assert next(e for e in graph["entities"] if e["name"] == "Drifter")["sheet_layout"]["pages"]
@@ -258,6 +300,51 @@ def test_rules_that_call_rules_are_not_taken_for_changed_ones(folder, services):
     (folder / "rules.json").write_text(json.dumps(pack), encoding="utf-8")
     install(folder, services)
     assert install(folder, services)[1] == []
+
+
+def export(folder, services, api, **options):  # noqa: F811
+    client, headers, _ = api
+    said = []
+
+    def engine_bytes(method, path, body=None, query=None):
+        answer = client.request(method, path, headers=headers, params=query, **({"json": body} if body is not None else {}))
+        assert answer.status_code < 300, f"{method} {path}: {answer.status_code} {answer.text}"
+        return answer.content
+
+    world = {"id": "world-7", "name": "Dust", "active_ontology_id": 7}
+    package = exporter.Exporter(world, lambda *a, **k: json.dumps(services[0](*a, **k)).encode(), engine_bytes, said.append).run(
+        folder, "Rust and Rain Rule Set v2", characters=options.get("characters"))
+    return package, "\n".join(said)
+
+
+def test_an_exported_world_is_the_package_again(folder, services, api, tmp_path):  # noqa: F811
+    install(folder, services)
+    package, said = export(tmp_path / "out", services, api, characters=["Mo"])
+    assert "2 blueprints, 8 rules, 1 characters" in said and "left out" not in said and "CHANGED" not in said
+    assert package.ruleset == "Rust and Rain Rule Set v2"
+    assert {rule["name"]: rule["document"] for rule in package.rules} == RULES  # a called rule by its name again
+    assert next(b for b in package.blueprints if b["name"] == "Drifter")["play_table"]["opposed"] == PLAY_TABLE["opposed"]
+    # In the same world only the ruleset's name is new, and that is asked.
+    said, asked = install(tmp_path / "out", services)
+    assert len(asked) == 1 and "8 of \"Rust and Rain Rule Set v2\"" in said
+    with pytest.raises(SystemExit, match="has files already"):
+        export(tmp_path / "out", services, api)
+
+
+def test_the_export_names_what_nobody_has_played_with(folder, services, api, tmp_path):  # noqa: F811
+    with pytest.raises(SystemExit, match="no rules in play"):
+        export(tmp_path / "none", services, api)
+    assert not (tmp_path / "none").exists()
+    install(folder, services)
+    path = "/api/v1/game-engine/ontologies/7/rules"
+    shoot = next(rule for rule in services[1]("GET", path) if rule["name"] == "Shoot")
+    services[1]("POST", path, {"name": "Draft", "description": "", "document": shoot["document"]})
+    services[1]("PUT", f"{path}/{shoot['id']}", {"name": "Shoot", "description": "New", "document": {
+        **shoot["document"], "outcomes": shoot["document"]["outcomes"][1:]}, "expected_revision": shoot["revision"]})
+    package, said = export(tmp_path / "out", services, api)
+    assert "left out: Draft" in said and "saved version): Shoot" in said and len(package.rules) == 8
+    with pytest.raises(SystemExit, match="0 objects"):
+        export(tmp_path / "nobody", services, api, characters=["Nobody"])
 
 
 def test_a_broken_package_stops_before_anything_is_sent(tmp_path):

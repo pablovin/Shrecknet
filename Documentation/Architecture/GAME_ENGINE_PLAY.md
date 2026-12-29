@@ -121,6 +121,8 @@ skills, with the opponent chosen in the panel.
   **Game Master** may roll for it. The check is made on the run's primary object; other objects
   of the roll (an opponent, a horse) only need to be readable. A refused roll returns 403 and is
   not logged.
+- Who runs the game at a [Play Table](PLAY_TABLE.md#sheets-at-the-table) may roll for the sheets that are on it, without the role `gm`
+  (Shrecknet's `can_change_values` with the table's id). Such a roll waits for no approval.
 - This follows the Ledger rule "everyone sees all sheets; the owner and admins edit", extended
   to GMs, who run the table.
 
@@ -248,7 +250,7 @@ mark Sword's experience check" while testing the rule.
 
 A rule marks an effect with [`ask`](GAME_ENGINE_RULES.md) when somebody has to judge the situation, such as the experience check after a plain success. The
 table decides whether anybody is asked: with `approval` on (`PUT /calendar`), such an effect of a player's roll is stored as `waiting` and not written, and
-the record's `waiting` is true. Everything else that the roll changes is written at once. Without `approval`, for a Game Master's own roll, and where the
+the record's `waiting` is true. Everything else that the roll changes is written at once. Without `approval`, for a Game Master's own roll (of the site, or of the table where it is rolled), and where the
 sheet already says so (`unchanged`), nobody is asked.
 
 Game Masters and administrators see every live roll of the world (`GET /executions`) and decide (`POST /executions/{id}/decision`): `add: true` writes the
@@ -291,6 +293,9 @@ bearer token of a member who can open the world (Shrecknet resolves it with the 
 | GET | `/executions?waiting=false&limit=25&cursor=` | Every live roll of the world, or only those that wait for a decision. Game Masters and administrators (`403`). |
 | GET | `/dice` | `{items: [{id, actor_id, colour, dice}]}`: the dice of the live rolls of the last 30 seconds that the caller may see, at most 20, oldest first. |
 | POST | `/executions/{id}/decision` | `{add}`: write or skip what the roll asked for. Game Masters and administrators (`403`); `409` when nothing of it waits (any more), or when the sheet refused it, and then it still waits. |
+
+`playable-rules`, `input-options` and `/objects/{object_id}/executions` take an optional `?table_id=`: a ShreckTable that the caller leads now, whose sheets then count as in
+[Sheets on a Play Table](../API/KNOWLEDGE_GRAPH_API.md#sheets-on-a-play-table). `403`, `404` and `410` as in ShreckTables for a table that the caller may not open; one that somebody else leads changes nothing. A run names the table in its body.
 
 Outside the prefix, for the caller's own account:
 
@@ -410,7 +415,7 @@ record back with 200.
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token. |
-| 403 | With `table_id`: the caller may not open that table (`404` and `410` as in ShreckTables). The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
+| 403 | With `table_id`: the caller may not open that table (`404` and `410` as in ShreckTables). The caller is not the primary object's owner, a Game Master, an administrator or the leader of the table on which it is; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
 | 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
 | 422 | A `dice` field; a table that plays in another world; invalid inputs, objects, values or texts (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |

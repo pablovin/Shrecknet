@@ -43,6 +43,7 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Draw a shape, point at something | Everybody at the table |
 | Remove a shape | Who drew it and the Game Master |
 | Ask for an opposed roll | Who may roll for that character, see [Opposed rolls](#opposed-rolls) |
+| Read, change and roll the sheets that are on the table | The Game Master now, see [Sheets at the table](#sheets-at-the-table); everybody else as in the rest of the world |
 | Accept or refuse one | The Game Master now, or the member whom the asker named |
 | See a secret line | Who wrote it and who was Game Master **at that moment** |
 
@@ -153,7 +154,7 @@ A Game Master prepares scenes, NPCs and pictures ahead, also while another scene
   There is no game system in it: the values are only text for the Game Master. A quick NPC uses a few values, a full one its sheet.
   Putting one on a map **copies** all of it to each token, so that each of five wolves has its own hit points, whoever runs the game next has them at hand, and later changes of the NPC leave the map alone.
   ShreckWorld doesn't check `object_id`. The sheet stays an object of the Knowledge Graph with its own [access](../API/KNOWLEDGE_GRAPH_API.md#access): **every member of the world can read it unless it is marked `gm_only`**, and nothing here sets that mark by itself.
-  A marked sheet is read by the site role `gm`, administrators and its owner. Somebody who leads the table for one evening without that role gets a 404 for it.
+  A marked sheet is read by the site role `gm`, administrators and its owner, and by who leads the table [while it lies there](#sheets-at-the-table). While somebody without the role only prepares, they get a 404 for a marked sheet of somebody else.
 - **Revealing a picture** shows it to everybody and keeps it in everybody's list, until the Game Master of that moment takes it back. `revealed` is the time in milliseconds: a page opens a picture by itself when it is
   higher than all that it has seen, so showing it once more works too. A scene's map and an NPC's picture stand in those lists, not among the
   pictures. They are deleted with the last thing that uses them, unless they were revealed.
@@ -171,8 +172,12 @@ sentence by accident. An `idempotency_key` makes a repeated request return the f
 
 A member has at most one character at a table. ShreckWorld stores only its `object_id` and asks Shrecknet, with the token of who chooses, whether it exists and may be read.
 Everybody at the table gets the id with the seat. **It gives no right to the sheet:** who may read, change and roll is decided by the
-[Knowledge Graph](../API/KNOWLEDGE_GRAPH_API.md#access) and the [rules of live rolls](GAME_ENGINE_PLAY.md#3-the-owner-game-masters-and-administrators-roll-everyone-sees-the-rolls), which know
-the role on the site and not who runs this table tonight. The choice stays when a member leaves the table and comes back, and goes with the table.
+[Knowledge Graph](../API/KNOWLEDGE_GRAPH_API.md#access) and the [rules of live rolls](GAME_ENGINE_PLAY.md#3-the-owner-game-masters-and-administrators-roll-everyone-sees-the-rolls). The choice stays when a member leaves the table and comes back, and goes with the table.
+
+**The Game Master of the table** needs no role on the site. The table lends them the sheets that are on it: the members' characters and those of the tokens on the scene that lies there. They can read them although they are
+`gm_only`, change values and pictures, and roll for them; their rolls wait for nobody's approval. Requests say so with `table_id`, and Shrecknet asks ShreckWorld whether it is true (`play_table.lent_sheets`).
+The exact rights stand in [Sheets on a Play Table](../API/KNOWLEDGE_GRAPH_API.md#sheets-on-a-play-table). The right goes to the next Game Master with the role at the table. A sheet is only lent when a member of the table owns it.
+Not covered, on purpose: guided steps (creation, winter), the market, contests, hunts, and deciding about rolls that wait for approval still ask for the role on the site.
 
 **Rolling.** A live roll with `table_id` is an ordinary one that is also told at the table: `play_table.log_run` adds a line of kind `roll` with `run` (the character, the rule, the outcome and the number it was
 rolled against). Its author must be able to open the table, and the table must play in the world's ontology.
@@ -201,7 +206,7 @@ The document decides only how the page asks: an ordinary [live run](GAME_ENGINE_
    When the run is refused, for example because a value is missing, the request keeps waiting.
 4. *Refuse.* The asker sees that it was refused and puts it away. The asker can also take a waiting request back.
 
-**Rights.** Each side's sheets are read and written with that side's own access token. The Game Master can put a [`gm_only`](../API/KNOWLEDGE_GRAPH_API.md#access) enemy against a player who may not read it, and nobody gains a right by asking or by answering.
+**Rights.** Each side's sheets are read and written with that side's own access token. The Game Master can put a [`gm_only`](../API/KNOWLEDGE_GRAPH_API.md#access) enemy against a player who may not read it, and nobody gains a right by asking or by answering. The side of the Game Master now also counts what the table lends.
 A roll with a hidden sheet on either side is secret as always. A request that is secret already when it is asked can only go to the Game Master.
 A rule may change the sheets of both sides, when each side may change the one that it brought. Otherwise the answer is refused with `403`, and the request keeps waiting.
 

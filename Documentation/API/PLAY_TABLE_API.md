@@ -16,6 +16,7 @@ Every endpoint answers `401` without a valid token, and like the other ShreckTab
 | `POST /play/requests/{request_id}/answer` | Accept it, and the dice fall | `200` requests |
 | `DELETE /play/requests/{request_id}` | Take one's own back or put it away; refuse somebody's | `200` requests |
 | `GET /play/events?after={id}` | What happens from now on | `200` `text/event-stream` |
+| `GET /play/lent-sheets` | For Shrecknet: the sheets that the Game Master now may use | `200` lent sheets |
 | `GET /play/stage` | The stage | `200` stage |
 | `POST /play/pictures` | Upload a picture (multipart, `file`) | `201` picture |
 | `GET /play/pictures/{picture_id}` | The picture itself; `?small=true` for one of at most 320 pixels a side | `200` `image/webp` |
@@ -106,6 +107,16 @@ and when the asker's token ran out, `422` for a rule that isn't in `opposed`, fo
 
 `{"object_id": "9f3a..."}`, or null for nobody. `403` for choosing for somebody else without being able to choose the Game Master, `404` for an object that doesn't exist or that the caller
 may not know of, `422` when the user is no member of the table.
+
+## Sheets lent to the Game Master
+
+`GET /play/lent-sheets` is asked by Shrecknet with the caller's token, whenever a request to the [Knowledge Graph](KNOWLEDGE_GRAPH_API.md#sheets-on-a-play-table) names the table. Clients don't need it.
+
+```json
+{"ontology_id": 3, "sheets": ["9f3a..."], "members": ["41", "42"]}
+```
+
+`sheets` are the characters of the members and the `object_id` of the tokens on the scene that lies on the table. Shrecknet lends only those whose owner is one of `members`. Both lists are empty for everybody but the Game Master now, administrators included.
 
 ## Choosing the Game Master
 

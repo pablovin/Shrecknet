@@ -147,14 +147,23 @@ class KnowledgeGraphAPI:
     def _path(ontology_id: int, suffix: str = "") -> str:
         return f"/knowledge-graph/ontologies/{ontology_id}/objects{suffix}"
 
+    @staticmethod
+    def _table(table_id: int | None) -> dict[str, Any] | None:
+        return None if table_id is None else {"table_id": table_id}
+
     async def list(self, ontology_id: int, *, entity_id: str | None = None, search: str | None = None,
-                   skip: int = 0, limit: int = 50) -> KnowledgeGraphObjectPage:
-        """List object summaries of a world, optionally by blueprint entity type or name."""
+                   skip: int = 0, limit: int = 50, table_id: int | None = None) -> KnowledgeGraphObjectPage:
+        """List object summaries of a world, optionally by blueprint entity type or name.
+
+        `table_id` is a Play Table that the user leads: hidden sheets that are on it are then included.
+        """
         params: dict[str, Any] = {"skip": skip, "limit": limit}
         if entity_id:
             params["entity_id"] = entity_id
         if search:
             params["search"] = search
+        if table_id is not None:
+            params["table_id"] = table_id
         data = await self._client.raw_request("GET", self._path(ontology_id), params=params)
         return KnowledgeGraphObjectPage.model_validate(data)
 
@@ -172,20 +181,25 @@ class KnowledgeGraphAPI:
         data = await self._client.raw_request("POST", self._path(ontology_id), json=payload)
         return KnowledgeGraphObject.model_validate(data)
 
-    async def get(self, ontology_id: int, object_id: str) -> KnowledgeGraphObject:
-        """Fetch one object with values, links and blueprint drift warnings."""
-        data = await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}"))
+    async def get(self, ontology_id: int, object_id: str, *, table_id: int | None = None) -> KnowledgeGraphObject:
+        """Fetch one object with values, links and blueprint drift warnings.
+
+        `table_id` is a Play Table that the user leads: a hidden sheet that is on it can then be read.
+        """
+        data = await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}"), params=self._table(table_id))
         return KnowledgeGraphObject.model_validate(data)
 
     async def update(self, ontology_id: int, object_id: str, *, expected_revision: int,
                      alias: str | None = None, text: str | None = None, node_avatar_url: str | None = None,
                      values: ObjectValues | None = None,
                      remove_property_ids: list[str] | None = None,
-                     drop_retired_values: bool = False, gm_only: bool | None = None) -> KnowledgeGraphObject:
+                     drop_retired_values: bool = False, gm_only: bool | None = None,
+                     table_id: int | None = None) -> KnowledgeGraphObject:
         """Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
         Only what is given is sent: a Game Master may send `values`, `node_avatar_url` and `gm_only` and nothing else for
         someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
+        With `table_id`, a Play Table that the user leads, `values` and `node_avatar_url` of the sheets on it can be sent too.
         """
         payload: dict[str, Any] = {"expected_revision": expected_revision, "values": values or {}}
         if remove_property_ids:
@@ -200,16 +214,22 @@ class KnowledgeGraphAPI:
             payload["node_avatar_url"] = node_avatar_url or None
         if gm_only is not None:
             payload["gm_only"] = gm_only
-        data = await self._client.raw_request("PATCH", self._path(ontology_id, f"/{object_id}"), json=payload)
+        data = await self._client.raw_request("PATCH", self._path(ontology_id, f"/{object_id}"), json=payload,
+                                              params=self._table(table_id))
         return KnowledgeGraphObject.model_validate(data)
 
     async def set_picture(self, ontology_id: int, object_id: str, content: bytes, *, expected_revision: int,
-                          filename: str = "picture", property_id: str | None = None) -> KnowledgeGraphObject:
-        """Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property."""
+                          filename: str = "picture", property_id: str | None = None,
+                          table_id: int | None = None) -> KnowledgeGraphObject:
+        """Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property.
+
+        `table_id` counts as for `update()`.
+        """
         fields: dict[str, Any] = {"file": (filename, content), "expected_revision": (None, str(expected_revision))}
         if property_id is not None:
             fields["property_id"] = (None, property_id)
-        data = await self._client.raw_request("POST", self._path(ontology_id, f"/{object_id}/picture"), files=fields)
+        data = await self._client.raw_request("POST", self._path(ontology_id, f"/{object_id}/picture"), files=fields,
+                                              params=self._table(table_id))
         return KnowledgeGraphObject.model_validate(data)
 
     async def store_backdrop(self, ontology_id: int, content: bytes, *, filename: str = "picture") -> str:

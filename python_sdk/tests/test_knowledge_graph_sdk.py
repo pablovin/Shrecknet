@@ -103,7 +103,8 @@ async def test_pictures_are_uploaded_and_the_portrait_can_be_removed():
     sent = []
 
     async def request(method, path, **kwargs):
-        sent.append((method, path.removeprefix("/knowledge-graph/ontologies/3/objects"), kwargs))
+        sent.append((method, path.removeprefix("/knowledge-graph/ontologies/3/objects"),
+                     {key: value for key, value in kwargs.items() if value is not None}))
         return OBJECT
 
     api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
@@ -129,3 +130,23 @@ async def test_a_backdrop_belongs_to_no_object():
     api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
     assert await api.store_backdrop(3, b"png", filename="field.png") == "/media/knowledge-graph/world-3_a.webp"
     assert sent == [("POST", "/knowledge-graph/ontologies/3/backdrops", {"files": {"file": ("field.png", b"png")}})]
+
+
+@pytest.mark.asyncio
+async def test_the_table_is_named_only_when_given():
+    """Who leads a Play Table reads and changes the sheets on it."""
+    sent = []
+
+    async def request(method, path, **kwargs):
+        sent.append((method, kwargs["params"]))
+        return OBJECT if path.endswith(("knight", "picture")) else {"items": [], "total": 0, "blueprint_revision": 1}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    for table in ({}, {"table_id": 7}):
+        await api.get(3, "knight", **table)
+        await api.update(3, "knight", expected_revision=5, values={}, **table)
+        await api.set_picture(3, "knight", b"png", expected_revision=5, **table)
+        await api.list(3, **table)
+    page = {"skip": 0, "limit": 50}
+    assert sent == [("GET", None), ("PATCH", None), ("POST", None), ("GET", page),
+                    ("GET", {"table_id": 7}), ("PATCH", {"table_id": 7}), ("POST", {"table_id": 7}), ("GET", {**page, "table_id": 7})]

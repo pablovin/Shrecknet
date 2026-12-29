@@ -6,6 +6,7 @@ from io import BytesIO
 
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 
 from app.schemas.play_stage import Signal, TokenMove
 from app.services import play_stage
@@ -143,8 +144,9 @@ def test_players_move_only_their_own_token(stage):
                                ("POST", "/scenes", {"name": "Mine"}), ("PATCH", "/scene", {"name": "Mine"}), ("POST", "/undo", None),
                                ("POST", "/fog", {"cover": False})):
         stage.call(method, path, "2", json=body, expect=403)
-    with_nan = stage.call("PUT", f"/tokens/{own}/place", "2", content='{"x": NaN, "y": 1}', expect=422)
-    assert with_nan["detail"]
+    for broken in (float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            TokenMove(x=broken, y=1)
 
 
 def test_what_is_in_the_fog_is_not_sent_to_players(stage):

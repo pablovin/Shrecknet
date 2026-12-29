@@ -398,10 +398,11 @@ def set_turns(session: Session, table: Table, payload: TurnsWrite, principal: Sh
 
 
 def next_turn(session: Session, table: Table, payload: TurnEnd, principal: ShrecknetPrincipal) -> None:
-    """The Game Master may end every turn. Nothing happens when it is over already."""
+    """The Game Master may end every turn, a player that of their own token. Nothing happens when it is over already."""
     with _change(session, table, principal) as step:
-        step.only_leader()
         scene = step.map()
+        if not step.leads:
+            _token(session, scene, payload.token_id, principal.user_id, leads=False)
         if scene.turns is None:
             raise HTTPException(409, "Nobody takes turns now")
         if scene.turns["token_id"] == payload.token_id:

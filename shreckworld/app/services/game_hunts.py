@@ -28,7 +28,7 @@ from app.schemas.game_hunts import HuntCreate
 from app.schemas.hunt import HuntDocument, Quarry
 from app.services import contest_common as common
 from app.services import contest_engine
-from app.services import dice_colours
+from app.services import dice_colours, play_event_log
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
 from app.services.contest_engine import ContestError
@@ -236,7 +236,9 @@ def roll(call: common.Call, hunt_id: str, task_id: str, weapon: str | None = Non
             run = common.runner(call.session, call.world, _objects(call, row, index), die)
         return _act(call.session, row, lambda hunt: hunt.roll(index, run, die, call.principal.user_id, weapon))
 
-    return _again(call, hunt_id, act)
+    row = _again(call, hunt_id, act)
+    play_event_log.tell(call.session, "hunt", row, play_event_log.of_hunt(row, _hunt(row), _quarry(_document(row.document), row.quarry).label))
+    return row
 
 
 def _objects(call: common.Call, row: GameHunt, index: int) -> list[dict[str, Any]]:

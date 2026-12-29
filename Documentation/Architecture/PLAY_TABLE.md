@@ -38,8 +38,8 @@ Code in `shreckworld/app/`: `services/play_table.py` (the rules, the log, the st
 | Choose a character | Every member for themselves, and for others who may choose the Game Master |
 | Prepare scenes, NPCs and pictures | Who may choose the Game Master |
 | Show a picture to everybody and take it back | The Game Master now |
-| Lay a scene on the table, change it, add, change and remove tokens, paint fog, make the turn order, end a turn, undo | The Game Master now, and nobody else: administrators play too |
-| Move a token | The Game Master, and the player it belongs to |
+| Lay a scene on the table, change it, add, change and remove tokens, paint fog, make the turn order, end every turn, undo | The Game Master now, and nobody else: administrators play too |
+| Move a token, end its turn | The Game Master, and the player it belongs to |
 | Draw a shape, point at something | Everybody at the table |
 | Remove a shape | Who drew it and the Game Master |
 | Ask for an opposed roll | Who may roll for that character, see [Opposed rolls](#opposed-rolls) |
@@ -154,7 +154,7 @@ Taking turns is optional. The Game Master chooses who takes part, the server rol
   fall. Without a document it offers `1d20`.
 - **The order.** The best number goes first; on a tie the higher bonus, then as they were listed. Changing it later keeps every number, the round and whose turn it is, and only rolls for those who are new.
   When everybody is rolled for anew, it begins again with round 1.
-- **The next turn.** The Game Master ends any turn at any time. After the last one a new round begins. The request names the turn that ends, so a second click doesn't skip somebody.
+- **The next turn.** The Game Master ends any turn at any time, a player the turn of their own token. After the last one a new round begins. The request names the turn that ends, so a second click doesn't skip somebody.
 - **A token that leaves the map** leaves the order; if it was its turn, the next one plays.
 - **Movement.** While turns are taken, a token remembers the places where it was put down in this turn (`path`, at most 200). How far it moved is the sum of the straight lines between them, however it was dragged; to go around a corner one puts it
   down there. Put back on such a place, the way after it is taken back. With the next turn everybody's movement begins at nothing. Nobody is stopped: it only informs. The way of a member's token is told to everybody, that of an enemy to the Game Master alone, because
@@ -250,7 +250,9 @@ A [contest](CONTESTS.md) or a [hunt](HUNTS.md) is played at the table as it is e
 - **Nobody gains one by bringing it.** Only Game Masters of the site, administrators, and who made it can bring one that belongs to no table or to another one (`403`). It must be of the world in which the table plays (`422`).
 - **Sheets** are read and written with the caller's own token and what the table [lends](#sheets-at-the-table). For a fighter whose sheet isn't on the table, the Game Master without a role on the site can't choose, roll or take a loss; its player can.
 - Everybody in the world can still read every contest and hunt, so no hidden sheet can take part.
-- **Its rolls stand in its own log**, not in the table's: the dice fall for everybody who has it open.
+- **Its rolls stand in its own log and in the table's** (`services/play_event_log.py`), as long as it is on the table. A line of kind `roll` has the tournament or hunt in `run.event` (`kind`, `name`), the fighter or hunter, what was
+  rolled and what fell, also the dice of a blow. The dice themselves fall only for who has the tournament open. What the Game Master takes back stays in the table's log, and the die that is thrown once for both sides of a bout
+  stands only in the tournament. The line is written after the roll counts: if that fails, the roll stays and the line is missing.
 - A picture behind its page is stored by Shrecknet, which asks for the role on the site.
 
 ## Operation

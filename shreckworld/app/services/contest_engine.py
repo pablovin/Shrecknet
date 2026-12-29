@@ -124,7 +124,7 @@ def check_choice(now: Round, side: int, given: Mapping[str, str]) -> dict[str, s
 
 
 def roll_side(now: Round, side: int, run: RunRule) -> Mapping[str, Any]:
-    """This side's own roll. Both have chosen, because a choice can change the other side's roll."""
+    """This side's own roll, with the `skill` that it was made with. Both have chosen, because a choice can change the other side's roll."""
     if any(one["choice"] is None for one in now.sides):
         raise ContestError("Both sides choose before anybody rolls")
     if now.sides[side]["roll"] is not None:
@@ -134,7 +134,7 @@ def roll_side(now: Round, side: int, run: RunRule) -> Mapping[str, Any]:
         raise ContestError("The choices don't say which one skill is rolled")
     found = run(now.kind.roll.rule, now.inputs(now.kind.roll.inputs, side), side, skills[0])
     now.sides[side]["roll"] = dict(found["variables"])
-    return found
+    return {**found, "skill": skills[0]}
 
 
 def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, dict[str, Any]]:
@@ -143,14 +143,14 @@ def throw_shared(kind: Kind, roll: Callable[[int], int]) -> dict[str, dict[str, 
 
 
 def work_out(now: Round, run: RunRule) -> list[Mapping[str, Any]]:
-    """What the round does to both sides. Afterwards `sides` hold the results and the new state."""
+    """What the round does to both sides, each with the `rule` that said so. Afterwards `sides` hold the results and the new state."""
     if any(side["roll"] is None for side in now.sides):
         raise ContestError("Both sides roll before the round is worked out")
     found = []
     for side in SIDES:
         # Both read the round as the rolls left it: the first one's result can't change the second one's rule.
         result = next(one for one in now.kind.results if one.when is None or now.value(one.when, side) is True)
-        found.append(run(result.rule, now.inputs(result.inputs, side), side, None))
+        found.append({**run(result.rule, now.inputs(result.inputs, side), side, None), "rule": result.rule})
     for side in SIDES:
         now.sides[side]["result"] = dict(found[side]["variables"])
     after = [{state.key: now.value(state.next, side) for state in now.kind.state} for side in SIDES]

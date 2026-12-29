@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -25,6 +27,9 @@ from app.services.game_rules import ObjectReader, roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
 from app.services.play_rights import may_prepare
+
+if TYPE_CHECKING:
+    from app.services.play_event_log import Line
 
 LATEST = 100
 HEARTBEAT_SECONDS = 15
@@ -194,17 +199,11 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
     if _sent(session, table_id, execution.actor_id, execution.id):
         return
     rolled = next((given for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), {})
-    total = execution.dice[0]["total"] if len(execution.dice) == 1 else None
-    terms = [{"sides": dice["sides"], "sign": 1, "rolls": dice["rolls"]} for dice in execution.dice]
-    if total is not None and (bonus := execution.dice[0].get("bonus")):
-        terms.append({"sides": 0, "sign": 1 if bonus > 0 else -1, "rolls": [abs(bonus)]})
-    target = execution.variables.get("target")
-    # A number of an enemy is nobody's business; those of the members' characters are known to all.
-    ours = session.scalar(select(PlayCharacter.user_id).where(PlayCharacter.table_id == table_id, PlayCharacter.object_id == execution.object_id).limit(1))
+    terms, total = _terms(execution.dice)
     message = PlayMessage(
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
-             "outcome": execution.outcome, "against": against, "target": target if ours and type(target) is int else None},
+             "outcome": execution.outcome, "against": against, "target": _known_target(session, table_id, execution.object_id, execution.variables.get("target"))},
         gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
         idempotency_key=execution.id)
     session.add(message)
@@ -214,6 +213,37 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
         session.rollback()
         return
     _tell_message(message)
+
+
+def log_event(session: Session, table_id: int, event: dict[str, str], lines: Sequence[Line]) -> None:
+    """Tell the table about the rolls of the tournament or hunt that is on it. Everybody may see these."""
+    messages = []
+    for line in lines:
+        terms, total = _terms(line.dice)
+        messages.append(PlayMessage(
+            table_id=table_id, user_id=line.user_id or game_master_of(session, table_id) or "", kind="roll", text=line.text, dice=terms, total=total, gm_only=False,
+            run={"id": str(uuid4()), "object_id": line.object_id, "character": line.character, "rule": line.rule, "outcome": line.outcome or {"key": "none", "label": ""},
+                 "target": _known_target(session, table_id, line.object_id, line.target), "event": event}))
+    session.add_all(messages)
+    session.commit()
+    for message in messages:
+        _tell_message(message)
+
+
+def _terms(rolled: Sequence[Mapping[str, Any]]) -> tuple[list[dict], int | None]:
+    """Recorded dice as the log shows them. Several rolls don't add up, so they have no total."""
+    terms = [{"sides": dice["sides"], "sign": 1, "rolls": dice["rolls"]} for dice in rolled]
+    if len(rolled) != 1:
+        return terms, None
+    if bonus := rolled[0].get("bonus"):
+        terms.append({"sides": 0, "sign": 1 if bonus > 0 else -1, "rolls": [abs(bonus)]})
+    return terms, rolled[0]["total"]
+
+
+def _known_target(session: Session, table_id: int, object_id: str | None, target: Any) -> int | None:
+    """A number of an enemy is nobody's business; those of the members' characters are known to all."""
+    ours = object_id and session.scalar(select(PlayCharacter.user_id).where(PlayCharacter.table_id == table_id, PlayCharacter.object_id == object_id).limit(1))
+    return target if ours and type(target) is int else None
 
 
 def _sent(session: Session, table_id: int, user_id: str, key: str) -> PlayMessage | None:

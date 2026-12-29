@@ -1,6 +1,8 @@
 """Opposed rolls at the Play Table: one side asks, the other fills in its own and accepts (PLAY_TABLE.md, "Opposed rolls")."""
 from __future__ import annotations
 
+import copy
+
 import pytest
 from fastapi import HTTPException
 
@@ -10,6 +12,9 @@ from app.api.deps import ShrecknetPrincipal
 from app.services import play_requests
 
 ASKER, ANSWERER = "asker-token", "answerer-token"
+# When both succeed equally, both skills get their mark, so that each side's sheet is written.
+MARKING = copy.deepcopy(OPPOSED)
+MARKING["outcomes"][-1]["effects"] = [{"op": "set", "property": side, "slot": "improvement_mark", "value": True} for side in ("character_skill", "opponent_skill")]
 
 
 @pytest.fixture
@@ -20,7 +25,8 @@ def duel(world, kg_objects, monkeypatch):  # noqa: F811
     from app.models.shrecktables import Table, TableMember
     client, headers, ids, rolls = world
     play_requests._requests.clear()
-    version_id, definitions = _publish(client, headers, _create(client, headers), _create(client, headers, "Opposed Roll", OPPOSED))
+    kg_objects["obj-gawain"]["can_change_values"] = True
+    version_id, definitions = _publish(client, headers, _create(client, headers), _create(client, headers, "Opposed Roll", MARKING))
     with session_factory()() as session:
         here = Table(world_id="world-7", ontology_id=7, name="Winter Court", created_by="2")
         here.memberships = [TableMember(user_id="2", role="gm"), *(TableMember(user_id=user, role="player") for user in "345")]
@@ -156,3 +162,21 @@ def test_a_new_game_master_gets_what_waits(duel):
     request = duel.ask().json()["requests"][0]["id"]
     assert duel.send("PUT", "2", "/game-master", {"user_id": "5"}).status_code == 200
     assert duel.waiting("2") == [] and [one["id"] for one in duel.waiting("5")] == [request]
+
+
+def test_each_side_writes_its_own_sheet(duel, monkeypatch):
+    written = []
+
+    def write(_, object_id, token, revision, values):
+        from app.integrations.knowledge_graph import KnowledgeGraphObject
+        written.append((object_id, token, values[duel.sword]["improvement_mark"]))
+        return KnowledgeGraphObject.model_validate({**duel.objects[object_id], "revision": revision + 1})
+    monkeypatch.setattr("app.api.routers.play_table.write_kg_values", write)
+    request = duel.ask(to_user_id="4").json()["requests"][0]["id"]
+    duel.objects["obj-gawain"]["can_change_values"] = False
+    refused = duel.accept("4", request)  # who answers may not change this sheet
+    assert (refused.status_code, written) == (403, []) and len(duel.waiting("4")) == 1
+    duel.objects["obj-gawain"]["can_change_values"] = True
+    duel.dice.extend([9, 9])
+    assert duel.accept("4", request).status_code == 200
+    assert written == [("obj-percival", ASKER, True), ("obj-gawain", ANSWERER, True)]

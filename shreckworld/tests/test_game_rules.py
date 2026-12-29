@@ -1532,6 +1532,61 @@ def test_a_roll_for_game_masters_is_hidden_from_the_others(world):
     assert [item["id"] for item in client.get(f"{BASE}/executions?mode=live", headers=headers).json()["items"]] == [public["id"]]
 
 
+def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
+    from app.db.session import session_factory
+    from app.models.shrecktables import Table, TableMember
+    client, headers, ids, rolls = world
+    version_id, definitions = _publish(client, headers, _create(client, headers))
+    url = f"{PLAY}/rules/{definitions['Unopposed Roll']}/runs"
+    with session_factory()() as session:
+        here, elsewhere = (Table(world_id="world-7", ontology_id=ontology, name="Winter Court", created_by="2") for ontology in (7, 8))
+        here.memberships = [TableMember(user_id="2", role="gm"), TableMember(user_id="3", role="player"), TableMember(user_id="4", role="player")]
+        elsewhere.memberships = [TableMember(user_id="3", role="player")]
+        session.add_all([here, elsewhere])
+        session.commit()
+        table, other = here.id, elsewhere.id
+    play = f"/api/v1/shrecktables/tables/{table}/play"
+
+    def roll(die, obj="obj-percival", **more):
+        rolls.append(die)
+        body = {"inputs": {"character": obj, "characteristic": ids["STR"]}, "version_id": version_id, "table_id": table, **more}
+        return client.post(url, headers=headers, json=body)
+
+    def log(user):
+        _as("player", user)
+        return client.get(play, headers=headers).json()["messages"]
+
+    _as("player", "2")
+    assert client.put(f"{play}/game-master", headers=headers, json={"user_id": "4"}).status_code == 200
+    _as("player", "3")
+    first = roll(12, idempotency_key="one-click-one-roll")
+    assert first.status_code == 201 and first.json()["table_id"] == str(table)
+    again = client.post(url, headers=headers, json={"inputs": {"character": "obj-percival", "characteristic": ids["STR"]}, "version_id": version_id,
+                                                    "table_id": table, "idempotency_key": "one-click-one-roll"})
+    assert (again.status_code, again.json()["id"]) == (200, first.json()["id"])
+    line = log("2")[-1]
+    assert (line["kind"], line["user_id"], line["text"], line["total"], line["gm_only"]) == ("roll", "3", "STR", 12, False)
+    assert line["dice"] == [{"sides": 20, "sign": 1, "rolls": [12]}]
+    assert line["run"] == {"id": first.json()["id"], "object_id": "obj-percival", "character": "Sir Percival", "rule": "Unopposed Roll",
+                           "outcome": {"key": "critical", "label": "Critical"}, "target": 12}
+    assert len([one for one in log("2") if one["kind"] == "roll"]) == 1
+
+    # A secret one is for who rolled and the Game Master of this moment; a hidden character makes every roll secret.
+    _as("player", "3")
+    secret = roll(4, gm_only=True).json()["id"]
+    kg_objects["obj-percival"]["gm_only"] = True
+    hidden = roll(5).json()["id"]
+    shown = {user: [one["run"]["id"] for one in log(user) if one["run"]] for user in ("2", "3", "4")}
+    assert shown == {"2": [first.json()["id"]], "3": [first.json()["id"], secret, hidden], "4": [first.json()["id"], secret, hidden]}
+
+    # Nothing is rolled for a table of another world, or by somebody who doesn't sit there.
+    _as("player", "3")
+    before = len(rolls)
+    assert roll(6, table_id=other).status_code == 422 and roll(6, table_id=999).status_code == 404
+    _as("gm", "9")
+    assert roll(6).status_code == 403 and len(rolls) == before + 3
+
+
 def test_a_roll_that_reads_a_hidden_object_is_hidden(world, kg_objects):
     """The record names the object, so the roll is secret without being asked to be."""
     client, headers, ids, rolls = world

@@ -16,11 +16,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal
-from app.models.play_table import PlayMessage, PlayTable
+from app.models.game_engine import GameExecution
+from app.models.play_table import PlayCharacter, PlayMessage, PlayTable
 from app.models.shrecktables import Table
 from app.schemas.play_table import MessageRead, MessageWrite, RoomRead
 from app.services import dice_colours
-from app.services.game_rules import roll_die
+from app.services.game_rules import ObjectReader, roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
 from app.services.play_rights import may_prepare
@@ -41,11 +42,12 @@ def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
     members = {member.user_id: member.role for member in table.memberships}
     guests = sorted(online - members.keys())
     colours = dice_colours.of(session, [*members, *guests])
+    characters = dict(session.execute(select(PlayCharacter.user_id, PlayCharacter.object_id).where(PlayCharacter.table_id == table.id)).all())
     return {
         "table_id": table.id, "gm_user_id": gm_user_id, "is_game_master": principal.user_id == gm_user_id,
         "can_choose_game_master": may_prepare(table, gm_user_id, principal),
         "seats": [{"user_id": user_id, "role": members.get(user_id, "guest"), "online": user_id in online,
-                   "colour": colours.get(user_id)} for user_id in [*members, *guests]],
+                   "colour": colours.get(user_id), "object_id": characters.get(user_id)} for user_id in [*members, *guests]],
     }
 
 
@@ -73,6 +75,24 @@ def choose_game_master(session: Session, table: Table, user_id: str, principal: 
     live_tables.tell(table.id, "stage")  # the new one sees what is hidden, the old one no longer
     live_tables.tell(table.id, "library")
     _tell_message(message)
+
+
+def choose_character(session: Session, table: Table, user_id: str, object_id: str | None, principal: ShrecknetPrincipal,
+                     token: str, read_object: ObjectReader) -> None:
+    """Whom a member plays: chosen by themselves or by who prepares. It gives no right to the sheet, which Shrecknet decides."""
+    if user_id != principal.user_id and not may_prepare(table, game_master_of(session, table.id), principal):
+        raise HTTPException(403, "Only a Game Master of this table can choose for somebody else")
+    if all(member.user_id != user_id for member in table.memberships):
+        raise HTTPException(422, "Only a member of the table can have a character")
+    row = session.get(PlayCharacter, (table.id, user_id))
+    if object_id is None:
+        if row is not None:
+            session.delete(row)
+    else:
+        read_object(table.ontology_id, object_id, token)  # refuses what doesn't exist or this user may not know of
+        session.merge(PlayCharacter(table_id=table.id, user_id=user_id, object_id=object_id))
+    session.commit()
+    live_tables.tell(table.id, "room")
 
 
 def _visible(user_id: str):
@@ -124,6 +144,32 @@ def send(session: Session, table: Table, payload: MessageWrite, principal: Shrec
         return stored, False
     _tell_message(message)
     return message, True
+
+
+def log_run(session: Session, table: Table, execution: GameExecution) -> None:
+    """Tell the table about a roll from a character sheet. The record's id is the key of the line, so repeating a request adds none."""
+    table_id = table.id
+    if _sent(session, table_id, execution.actor_id, execution.id):
+        return
+    rolled = next((given for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), {})
+    total = execution.dice[0]["total"] if len(execution.dice) == 1 else None
+    terms = [{"sides": dice["sides"], "sign": 1, "rolls": dice["rolls"]} for dice in execution.dice]
+    if total is not None and (bonus := execution.dice[0].get("bonus")):
+        terms.append({"sides": 0, "sign": 1 if bonus > 0 else -1, "rolls": [abs(bonus)]})
+    target = execution.variables.get("target")
+    message = PlayMessage(
+        table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
+        run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
+             "outcome": execution.outcome, "target": target if type(target) is int else None},
+        gm_only=bool(execution.gm_only), gm_user_id=game_master_of(session, table_id) if execution.gm_only else None,
+        idempotency_key=execution.id)
+    session.add(message)
+    try:
+        session.commit()
+    except IntegrityError:  # a repeated request was faster
+        session.rollback()
+        return
+    _tell_message(message)
 
 
 def _sent(session: Session, table_id: int, user_id: str, key: str) -> PlayMessage | None:

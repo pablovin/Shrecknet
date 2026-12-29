@@ -364,7 +364,8 @@ POST /api/v1/game-engine/worlds/<world id>/rules/<definition id>/runs
 
 `inputs` follows the sandbox (an object id per object and linked input, a property id per
 property input chosen by semantic type, an entry id per entry input, a number per number input that has no
-default, optionally `true` or `false` per boolean input, a text per text input that has no default and is not optional). The response is the execution
+default, optionally `true` or `false` per boolean input, a text per text input that has no default and is not optional). `table_id` (optional, a number) is the ShreckTable
+where it is rolled: the record keeps it and the table's log tells of the roll ([Play Table](PLAY_TABLE.md#sheets-at-the-table)). The response is the execution
 record of the rules page with `mode: "live"` and
 
 ```json
@@ -408,10 +409,10 @@ record back with 200.
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token. |
-| 403 | The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
+| 403 | With `table_id`: the caller may not open that table (`404` and `410` as in ShreckTables). The caller is not the primary object's owner, a Game Master or an administrator; the rule can write to an object whose values the caller may not change (decision 9); no access to the world. |
 | 404 | The rule is not in the world's active version ("Rule not in play in this world"); the object is not in the world. |
 | 409 | No version is in play; `version_id` is not the active version ("The rules in play changed. Reload and roll again."); the world has no single active ontology; `idempotency_key` already used for another rule. |
-| 422 | A `dice` field; invalid inputs, objects, values or texts (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
+| 422 | A `dice` field; a table that plays in another world; invalid inputs, objects, values or texts (as in the sandbox); a called rule missing from the version or no longer matching; an effect's slot that the property does not have or that is not a number or true/false slot, or that a formula calculates. |
 | 503 | Shrecknet unavailable. |
 
 A write that fails after the roll is not an HTTP error: the run answers 201 and the effect's
@@ -492,8 +493,8 @@ to a ShreckWorld without them, decide what waits: an older one shows such effect
 
 ## Later slices
 
-- Next: rolls inside a ShreckTable session (`table_id`/`session_id`), the GM's multi-player
-  procedures that pause for input (milestone 7), opening a sheet from the ShreckTable roster, and
+- Next: the GM's multi-player
+  procedures that pause for input (milestone 7), and
   AI companions rolling under the same permissions.
 - Much later, at a ShreckTable: a plain success notifies the Game Master, who decides whether it merits
   an experience check ([Character sheets](CHARACTER_SHEETS.md), decision 11).

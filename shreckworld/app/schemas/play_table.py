@@ -18,6 +18,10 @@ class GameMasterWrite(_Strict):
     user_id: str = Field(min_length=1, max_length=64, description="A member of the table.")
 
 
+class CharacterWrite(_Strict):
+    object_id: str | None = Field(min_length=1, max_length=64, description="An object of the world's Knowledge Graph; null for nobody.")
+
+
 class MessageWrite(_Strict):
     text: str = Field(min_length=1, max_length=2000, description="Something said, or `/r` and dice: `/r 2d6+3`.")
     gm_only: bool = Field(default=False, description="Only who sends it and the Game Master see it.")
@@ -30,6 +34,20 @@ class RolledTerm(BaseModel):
     rolls: list[int]
 
 
+class RunOutcome(BaseModel):
+    key: str
+    label: str
+
+
+class SheetRun(BaseModel):
+    id: str = Field(description="Of the execution record of the roll.")
+    object_id: str | None
+    character: str
+    rule: str
+    outcome: RunOutcome
+    target: int | None = Field(description="What it was rolled against, when the rule has a step `target`.")
+
+
 class MessageRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -39,6 +57,7 @@ class MessageRead(BaseModel):
     text: str
     dice: list[RolledTerm] | None
     total: int | None
+    run: SheetRun | None = Field(description="Only for a roll from a character sheet; `text` is then what was rolled.")
     gm_only: bool
     created_at: datetime
 
@@ -52,6 +71,7 @@ class SeatRead(BaseModel):
     role: Literal["gm", "player", "guest"] = Field(description="On the table; a guest is an administrator who is looking in.")
     online: bool
     colour: str | None = Field(description="Of the user's dice.")
+    object_id: str | None = Field(description="Whom the user plays here: an object of the world's Knowledge Graph.")
 
 
 class RoomRead(BaseModel):

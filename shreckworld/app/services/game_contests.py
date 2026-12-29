@@ -31,7 +31,7 @@ from app.schemas.contest import ContestDocument, Kind
 from app.schemas.game_contests import ContestCreate, ContestUpdate, FighterWrite
 from app.services import contest_common as common
 from app.services import contest_engine as engine
-from app.services import dice_colours
+from app.services import dice_colours, play_event_log
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
 from app.services.contest_engine import ContestError, Round
@@ -397,7 +397,10 @@ def choose(call: BoutCall, number: int, side: int, choices: Mapping[str, str]) -
 
 
 def roll(call: BoutCall, number: int, side: int, die: Callable[[int], int] = rules.roll_die) -> GameContest:
+    fallen: list[dict[str, Any]] = []  # for the table's log
+
     def act(row: GameContest, kind: Kind, bout: dict[str, Any]) -> None:
+        fallen.clear()  # a lost race is played again
         _require_round(bout, number, "rolling")
         call.require_side(row, bout, side)
         now_ = _round(row, kind, bout)
@@ -407,15 +410,20 @@ def roll(call: BoutCall, number: int, side: int, die: Callable[[int], int] = rul
         found = engine.roll_side(now_, side, run)
         bout.setdefault("dice", [None, None])[side] = found["dice"]
         bout.setdefault("rolled_by", [None, None])[side] = call.principal.user_id
+        fallen.append({"fighter": bout["fighters"][side], "by": call.principal.user_id, "text": found["skill"], "rule": kind.roll.rule, "found": found})
         if any(one["roll"] is None for one in bout["sides"]):
             return
         shared = engine.throw_shared(kind, die)
         now_.shared = {key: thrown["total"] for key, thrown in shared.items()}
         results = engine.work_out(now_, run)
+        fallen.extend({"fighter": bout["fighters"][one], "by": bout["rolled_by"][one], "text": result["rule"], "rule": result["rule"], "found": result}
+                      for one, result in enumerate(results))
         npcs = [bool(row.fighters[index]["npc"]) for index in bout["fighters"]]
         _close_round(bout, now_, before, results, npcs, list(shared.values()))
 
-    return call.change(act)
+    row = call.change(act)
+    play_event_log.tell(call.session, "contest", row, play_event_log.of_bout(row, fallen))
+    return row
 
 
 def _weakened(blueprint: rule_engine.Blueprint, objects: list[dict[str, Any]], kind: Kind, row: GameContest,

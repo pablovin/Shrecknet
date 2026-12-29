@@ -51,14 +51,20 @@ class RunOutcome(BaseModel):
     label: str
 
 
+class EventRef(BaseModel):
+    kind: Literal["contest", "hunt"]
+    name: str
+
+
 class SheetRun(BaseModel):
-    id: str = Field(description="Of the execution record of the roll.")
+    id: str = Field(description="Of the execution record of the roll; for one of a tournament or hunt only an id of its own.")
     object_id: str | None
     character: str
     rule: str
     outcome: RunOutcome
     against: str | None = Field(default=None, description="The other side of an opposed roll, when it has a sheet.")
     target: int | None = Field(description="What it was rolled against, when the rule has a step `target`; null for whom no member plays here.")
+    event: EventRef | None = Field(default=None, description="The tournament or hunt in which it was rolled.")
 
 
 class RollRequestCreate(RunInputsCreate):
@@ -102,7 +108,7 @@ class MessageRead(BaseModel):
     text: str
     dice: list[RolledTerm] | None
     total: int | None
-    run: SheetRun | None = Field(description="Only for a roll from a character sheet; `text` is then what was rolled.")
+    run: SheetRun | None = Field(description="Only for a roll from a character sheet or in a tournament or hunt; `text` is then what was rolled.")
     gm_only: bool
     created_at: datetime
 

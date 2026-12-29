@@ -118,6 +118,37 @@ def test_who_leads_runs_the_tournament_of_the_table_without_a_role(court):
     assert court.game("5", "POST", f"{bout}/decide", round=2, winner=0)["champion"] == 0
 
 
+def test_the_rolls_of_the_tournament_on_the_table_stand_in_its_log(court):
+    contest = court.contest()
+    path = f"contests/{contest['id']}"
+
+    def rolls():
+        return [line for line in court.play("4", "GET")["messages"] if line["kind"] == "roll"]
+
+    def fight(number, *dice):
+        for side in (0, 1):
+            court.game("5", "POST", f"{path}/bouts/1-1/choice", round=number, side=side, choices={"how": "plain"})
+        for who, side, fallen in (("3", 0, dice[:1]), ("5", 1, dice[1:])):
+            court.dice[:] = fallen
+            court.game(who, "POST", f"{path}/bouts/1-1/roll", round=number, side=side)
+
+    court.game("5", "POST", f"{path}/start", expected_revision=1, order=[0, 1])
+    fight(1, 12, 5, 1)
+    assert rolls() == []  # it isn't on the table yet
+    court.play("5", "PUT", "/activity", kind="contest", id=contest["id"])
+    fight(2, 12, 5, 2)
+    own, other, blow = rolls()
+    assert [(line["user_id"], line["text"], line["total"], line["gm_only"]) for line in (own, other, blow)] == [
+        ("3", "Sword", 12, False), ("5", "Sword", 5, False), ("5", "Duel Blow", 2, False)]
+    assert own["run"]["event"] == {"kind": "contest", "name": "Spring"}
+    assert (own["run"]["outcome"]["label"], blow["run"]["outcome"]["label"]) == ("Rolled", "Hit")
+    assert own["run"]["character"] != other["run"]["character"] == blow["run"]["character"]
+    # Taken off the table, it is quiet again.
+    court.play("5", "DELETE", "/activity")
+    fight(3, 12, 5, 1)
+    assert len(rolls()) == 3
+
+
 def test_the_right_goes_to_the_next_game_master_of_the_table(court):
     contest = court.contest()
     path = f"contests/{contest['id']}"
@@ -138,6 +169,8 @@ def test_a_hunt_is_run_in_the_same_way(court):
     court.dice[:] = [5]
     task = apart["hunters"][1]["tasks"][0]["id"]
     assert court.game("5", "POST", f"{path}/roll", task=task)["log"][0]["by"] == "5"
+    line = court.play("3", "GET")["messages"][-1]
+    assert (line["user_id"], line["text"], line["total"], line["run"]["outcome"]["label"], line["run"]["event"]) == ("5", "Find it", 5, "Found", {"kind": "hunt", "name": "Winter hunt"})
     court.game("3", "DELETE", f"{path}?expected_revision=3", 403)
     court.game("5", "DELETE", f"{path}?expected_revision=3", 204)
     # What was abandoned is on no table.

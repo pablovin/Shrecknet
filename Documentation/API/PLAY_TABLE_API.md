@@ -87,11 +87,14 @@ colour of the user's dice, or null. `object_id` is the character whom the user p
 A roll from a character sheet has the name of what was rolled in `text` (or of the rule), and
 
 ```json
-"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "against": null}
+"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "against": null, "event": null}
 ```
 
 `id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null: the name of its token or its sheet, and empty when players may [not know who it is](../Architecture/PLAY_TABLE.md#opposed-rolls).
 Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
+
+`event` is `{"kind": "contest" or "hunt", "name"}` for a roll in the [tournament or hunt](../Architecture/PLAY_TABLE.md#tournaments-and-hunts) that is on the table, made by the endpoints of contests and hunts. `id` is then only an id of its own,
+`object_id` is null for somebody without a sheet, and the outcome is `{"key": "none", "label": ""}` for dice without one, such as damage in a hunt.
 
 ## Opposed rolls
 
@@ -185,7 +188,7 @@ with the stage after it; ignore one with a lower `revision` than the one you hav
 | `PUT /tokens/{id}/place` | `x`, `y`. An older `path` is accepted and not used |
 | `PUT /tokens/{id}/statuses` | `state` (null for none) and `statuses` (at most 12), both required; each word at most 40 characters. Only the Game Master and the player whose token it is |
 | `PUT /turns` | `entries`: 1 to 200 times `token_id` with either `score` (whole number, its place) or `bonus` (added to the roll, default 0); `dice` (as after `/r`, null for none), `lowest_first`. The whole order each time |
-| `POST /turns/next` | `token_id`: whose turn ends. Nothing changes when it is somebody else's turn already |
+| `POST /turns/next` | `token_id`: whose turn ends. The Game Master ends every turn, a player only that of their own token (`403`). Nothing changes when it is somebody else's turn already |
 | `POST /shapes` | `kind` (`circle`, `cone`, `line`), `x`, `y`, `to_x`, `to_y` |
 | `POST /fog` | `cover` (false wipes away), `points` (at most 400; null for the whole map), `radius` |
 | `POST /signals` | `kind` (`point`, `drag`), `x`, `y`, and `token_id` for a drag |

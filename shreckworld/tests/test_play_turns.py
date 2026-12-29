@@ -66,7 +66,7 @@ def test_a_rules_system_says_how_the_order_is_made():
         PlayTableDocument(format="shreck-play-table/1", order={"dice": "a sword"})
 
 
-def test_only_the_game_master_makes_the_order_and_ends_a_turn(stage):  # noqa: F811
+def test_the_game_master_makes_the_order_and_ends_every_turn_a_player_their_own(stage):  # noqa: F811
     ben, wolf = stage.token("Ben", "2", x=425, y=525), stage.token("Wolf", x=825, y=525)
     entries = [{"token_id": ben, "score": 5}, {"token_id": wolf, "score": 12}]
     stage.call("PUT", "/turns", "2", expect=403, json={"entries": entries})
@@ -79,7 +79,10 @@ def test_only_the_game_master_makes_the_order_and_ends_a_turn(stage):  # noqa: F
     assert stage.call("POST", "/turns/next", json={"token_id": wolf})["turns"]["token_id"] == ben
     # A second click that meant the same turn doesn't skip anybody.
     assert stage.call("POST", "/turns/next", json={"token_id": wolf})["turns"]["token_id"] == ben
-    assert stage.call("POST", "/turns/next", json={"token_id": ben})["turns"]["round"] == 2
+    # A player ends the turn of their own token, once, and nobody else's.
+    stage.call("POST", "/turns/next", "3", expect=403, json={"token_id": ben})
+    assert stage.call("POST", "/turns/next", "2", json={"token_id": ben})["turns"]["round"] == 2
+    assert stage.call("POST", "/turns/next", "2", json={"token_id": ben})["turns"]["token_id"] == wolf
     stage.call("DELETE", "/turns", "2", expect=403)
     assert stage.call("DELETE", "/turns")["turns"] is None
     # Every step can be undone.

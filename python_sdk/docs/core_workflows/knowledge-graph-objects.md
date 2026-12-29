@@ -89,6 +89,13 @@ bandit = await sdk.knowledge_graph.create(3, entity_id=knight_id, alias="Black A
 await sdk.knowledge_graph.update(3, bandit.id, expected_revision=bandit.revision, gm_only=False)
 ```
 
+Whoever runs a Play Table now can use the sheets that are on it, hidden ones too, without the role `gm`. Name the table:
+
+```python
+knight = await sdk.knowledge_graph.get(3, knight_id, table_id=7)
+await sdk.knowledge_graph.update(3, knight.id, expected_revision=knight.revision, values=values, table_id=7)
+```
+
 Take a character with everything that belongs to it to another world. An import always starts with a preview:
 
 ```python

@@ -1594,6 +1594,47 @@ def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
     assert roll(6).status_code == 403 and len(rolls) == before + 3
 
 
+def test_who_leads_the_table_plays_what_it_lends(world, kg_objects, monkeypatch):
+    """Shrecknet decides (`can_change_values`); here it is asked with the table, and only for who leads it."""
+    from app.db.session import session_factory
+    from app.integrations.knowledge_graph import KnowledgeGraphObject
+    from app.models.shrecktables import Table, TableMember
+    client, headers, ids, rolls = world
+    version_id, definitions = _publish(client, headers, _create(client, headers))
+    with session_factory()() as session:
+        here = Table(world_id="world-7", ontology_id=7, name="Winter Court", created_by="2")
+        here.memberships = [TableMember(user_id=user, role="player") for user in "34"]
+        session.add(here)
+        session.commit()
+        table = here.id
+    kg_objects["obj-gawain"]["gm_only"] = True
+
+    def read(_, object_id, _token, table_id=None):
+        from fastapi import HTTPException
+        if table_id is None:
+            raise HTTPException(404, "Object not found in this world")
+        return KnowledgeGraphObject.model_validate({**kg_objects[object_id], "can_change_values": True})
+    monkeypatch.setattr("app.integrations.knowledge_graph.read_object", read)
+    _as("admin", "1")
+    assert client.put(f"/api/v1/shrecktables/tables/{table}/play/game-master", headers=headers, json={"user_id": "4"}).status_code == 200
+    rule, sheet, at = f"{PLAY}/rules/{definitions['Unopposed Roll']}", f"{PLAY}/objects/obj-gawain", f"?table_id={table}"
+
+    def answers(query, die=None):
+        rolls.extend([die] if die else [])
+        body = {"inputs": {"character": "obj-gawain", "characteristic": ids["STR"]}, "version_id": version_id, **({"table_id": table} if query else {})}
+        return [client.get(f"{sheet}/playable-rules{query}", headers=headers), client.get(f"{sheet}/executions{query}", headers=headers),
+                client.post(f"{rule}/input-options{query}", headers=headers, json={"inputs": {"character": "obj-gawain"}}), client.post(f"{rule}/runs", headers=headers, json=body)]
+    _as("player", "3")
+    assert [one.status_code for one in answers(at)] == [404] * 4
+    _as("player", "4")
+    assert [one.status_code for one in answers("")] == [404] * 4
+    led = answers(at, 7)
+    assert [one.status_code for one in led] == [200, 200, 200, 201], [one.text for one in led]
+    assert led[0].json()["can_roll"] and led[3].json()["gm_only"]
+    _as("player", "9")
+    assert client.get(f"{sheet}/playable-rules{at}", headers=headers).status_code == 403
+
+
 def test_a_roll_that_reads_a_hidden_object_is_hidden(world, kg_objects):
     """The record names the object, so the roll is secret without being asked to be."""
     client, headers, ids, rolls = world

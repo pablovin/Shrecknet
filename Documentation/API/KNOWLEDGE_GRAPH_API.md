@@ -179,7 +179,7 @@ converters or rename-by-mapping, are out of scope.
   - Formulas count only what the reader may see, so a value that follows a link to a hidden object can differ between readers.
   - A relationship with the cardinality `one` stays taken by a link to a hidden object: a second link returns 409.
   - Its [pictures](#pictures) are files without a login, as all are. Their addresses can't be guessed, but whoever learned one can open it.
-- The `gm` role of the site counts here. Shrecknet doesn't know who leads a [Play Table](../Architecture/PLAY_TABLE.md) for one evening.
+- The `gm` role of the site counts here. Who leads a [Play Table](../Architecture/PLAY_TABLE.md) for one evening needs no role: see [below](#sheets-on-a-play-table).
 - Any signed-in user can create an object and becomes its `owner_id`.
   Game Masters and admins can also create objects **for** another user, with the batch and import routes.
 - Only the owner or an admin can edit or delete an object, or add and remove
@@ -195,6 +195,18 @@ converters or rename-by-mapping, are out of scope.
   and admins. This is what lets them [buy and sell](../Architecture/MARKET.md) for a player's character.
 - `ai_generation_allowed` on blueprint definitions is advisory. Every write here
   is a human edit. A future object-creating agent must respect the flag.
+
+### Sheets on a Play Table
+
+Every endpoint takes an optional `?table_id=`, the ShreckTable at which the caller runs the game. Shrecknet asks ShreckWorld with the caller's own token
+([`GET /play/lent-sheets`](PLAY_TABLE_API.md#sheets-lent-to-the-game-master)) and for this one request lends the sheets that are on that table: the members' characters and those of the tokens on its scene.
+
+- **Lent means** that the caller reads the object although it is `gm_only`, and may change its **values** and **pictures** (`can_change_values` is true, `can_edit` stays false) and, in a batch, what a Game Master of the site may.
+  The `gm_only` mark, name, text, own links and deletion stay with the owner and admins, the mark also with Game Masters of the site: who leads for one evening doesn't decide what everybody may see.
+- **Only a sheet that a member of the table owns** (`owner_id`) is lent, and only in the world in which the table plays. Without that rule anybody could write any id on a token of a table of their own.
+- What a lent sheet links to isn't lent with it: a hidden horse stays hidden, and formulas don't count it.
+- A table that the caller doesn't lead, or may not open, lends nothing. The request then goes on with the caller's usual rights and isn't an error. `503` when ShreckWorld can't be asked.
+- Nothing is stored. The right ends when somebody else becomes Game Master, or when the token or its scene leaves the table.
 
 ## API
 
@@ -397,7 +409,7 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
 | 404 | Unknown world, object, target object or link, or one that is hidden from the caller (`gm_only`) |
 | 409 | Stale `expected_revision`, duplicate link, link cardinality exceeded, an idempotency key used for another request, or an import whose preview is missing or no longer holds |
 | 422 | Invalid body, an entity type, property or relationship not in the current blueprint, or invalid values (`detail.errors[]` holds `{property_id, slot, message}`) |
-| 503 | ShreckWorld is unreachable or returned an invalid blueprint |
+| 503 | ShreckWorld is unreachable or returned an invalid blueprint, or with `table_id` an invalid answer about the table |
 
 ## Operations
 

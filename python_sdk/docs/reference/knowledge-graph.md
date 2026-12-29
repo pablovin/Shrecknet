@@ -4,9 +4,11 @@ Blueprint-built objects (`/knowledge-graph/ontologies/{ontology_id}`); values ar
 
 ## Methods
 
-### `list(self, ontology_id, *, entity_id=None, search=None, skip=0, limit=50)`
+### `list(self, ontology_id, *, entity_id=None, search=None, skip=0, limit=50, table_id=None)`
 
 List object summaries of a world, optionally by blueprint entity type or name.
+
+`table_id` is a Play Table that the user leads: hidden sheets that are on it are then included.
 
 ### `create(self, ontology_id, *, entity_id, alias, text='', node_avatar_url=None, values=None, gm_only=False)`
 
@@ -14,20 +16,25 @@ Create an object of a blueprint entity type; values are `{property_id: {slot: va
 
 With `gm_only` nobody but Game Masters, admins and its owner can see it.
 
-### `get(self, ontology_id, object_id)`
+### `get(self, ontology_id, object_id, *, table_id=None)`
 
 Fetch one object with values, links and blueprint drift warnings.
 
-### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False, gm_only=None)`
+`table_id` is a Play Table that the user leads: a hidden sheet that is on it can then be read.
+
+### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False, gm_only=None, table_id=None)`
 
 Edit an object; each `values` entry replaces that property's stored entry wholesale.
 
 Only what is given is sent: a Game Master may send `values`, `node_avatar_url` and `gm_only` and nothing else for
 someone else's object. `node_avatar_url` is the portrait's address; an empty string removes the portrait.
+With `table_id`, a Play Table that the user leads, `values` and `node_avatar_url` of the sheets on it can be sent too.
 
-### `set_picture(self, ontology_id, object_id, content, *, expected_revision, filename='picture', property_id=None)`
+### `set_picture(self, ontology_id, object_id, content, *, expected_revision, filename='picture', property_id=None, table_id=None)`
 
 Upload a picture (PNG, JPEG, WebP, GIF or BMP) as the portrait, or as the value of an image property.
+
+`table_id` counts as for `update()`.
 
 ### `store_backdrop(self, ontology_id, content, *, filename='picture')`
 

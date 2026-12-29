@@ -13,7 +13,7 @@ they didn't exist. Writes don't check that again: the service reads what it chan
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -46,15 +46,36 @@ class LinkRejected(Exception):
 
 
 @dataclass(frozen=True)
+class TableSheets:
+    """What a Play Table lends to who leads it now: the `sheets` that are on it, as long as a member of the table owns them."""
+    sheets: frozenset[str] = frozenset()
+    members: frozenset[int] = frozenset()
+
+    def lends(self, obj: Mapping[str, Any]) -> bool:
+        return obj["id"] in self.sheets and obj.get("owner_id") in self.members
+
+
+NO_TABLE = TableSheets()
+
+
+@dataclass(frozen=True)
 class Viewer:
-    """Whom a read is for. A `gm_only` object exists only for its owner and for who `sees_all`."""
+    """Whom a read is for. A `gm_only` object exists only for its owner, for who `sees_all`, and for the leader of a table on which it is."""
     user_id: int
     sees_all: bool
+    table: TableSheets = NO_TABLE
+
+    @property
+    def params(self) -> dict[str, Any]:
+        """What `_visible` needs in every query."""
+        return {"viewer_id": self.user_id, "sees_all": self.sees_all,
+                "table_sheets": list(self.table.sheets), "table_members": list(self.table.members)}
 
 
 def _visible(node: str) -> str:
-    """The Cypher condition that `$viewer_id` and `$sees_all` may see this node."""
-    return f"(NOT coalesce({node}.gm_only, false) OR $sees_all OR coalesce({node}.owner_id = $viewer_id, false))"
+    """The Cypher condition that the viewer of `Viewer.params` may see this node."""
+    return (f"(NOT coalesce({node}.gm_only, false) OR $sees_all OR coalesce({node}.owner_id = $viewer_id, false)"
+            f" OR coalesce({node}.entity_instance_id IN $table_sheets AND {node}.owner_id IN $table_members, false))")
 
 
 @dataclass(frozen=True)
@@ -125,7 +146,7 @@ class KnowledgeGraphStore:
         result = await self.session.run(
             f"""MATCH (o:KGObject {{entity_instance_id:$id, ontology_id:$ontology_id}}) WHERE {_visible("o")}
             RETURN {_OBJECT_FIELDS}""",
-            id=object_id, ontology_id=ontology_id, viewer_id=viewer.user_id, sees_all=viewer.sees_all)
+            id=object_id, ontology_id=ontology_id, **viewer.params)
         row = await result.single()
         return _object(row) if row else None
 
@@ -133,8 +154,7 @@ class KnowledgeGraphStore:
         """The objects that exist for this viewer among `object_ids`, by id."""
         result = await self.session.run(
             f"""MATCH (o:KGObject {{ontology_id:$ontology_id}}) WHERE o.entity_instance_id IN $ids AND {_visible("o")}
-            RETURN {_OBJECT_FIELDS}""", ids=object_ids, ontology_id=ontology_id, viewer_id=viewer.user_id,
-            sees_all=viewer.sees_all)
+            RETURN {_OBJECT_FIELDS}""", ids=object_ids, ontology_id=ontology_id, **viewer.params)
         return {row["id"]: _object(row) async for row in result}
 
     async def named(self, ontology_id: int, wanted: Iterable[tuple[str, str]],
@@ -147,7 +167,7 @@ class KnowledgeGraphStore:
             WHERE o.entity_definition_id = pair.entity_id AND {_visible("o")}
             RETURN pair.entity_id AS entity_id, pair.name AS name, o.entity_instance_id AS id, o.alias AS alias,
                    o.owner_id AS owner_id ORDER BY o.created_at, o.entity_instance_id""",
-            pairs=pairs, ontology_id=ontology_id, viewer_id=viewer.user_id, sees_all=viewer.sees_all)
+            pairs=pairs, ontology_id=ontology_id, **viewer.params)
         found: dict[tuple[str, str], list[dict[str, Any]]] = {}
         async for row in result:
             found.setdefault((row["entity_id"], row["name"]), []).append(
@@ -160,8 +180,7 @@ class KnowledgeGraphStore:
             AND ($entity_id IS NULL OR o.entity_definition_id = $entity_id)
             AND ($search = '' OR o.normalized_name CONTAINS $search)
             AND {_visible("o")}"""
-        params = {"ontology_id": ontology_id, "entity_id": entity_id, "search": search,
-                  "viewer_id": viewer.user_id, "sees_all": viewer.sees_all}
+        params = {"ontology_id": ontology_id, "entity_id": entity_id, "search": search, **viewer.params}
         total = await (await self.session.run(
             f"MATCH (o:KGObject) WHERE {where} RETURN count(o) AS total", **params)).single()
         result = await self.session.run(
@@ -188,8 +207,7 @@ class KnowledgeGraphStore:
                    CASE WHEN startNode(r) = o THEN 'outgoing' ELSE 'incoming' END AS direction,
                    other.entity_instance_id AS object_id, other.alias AS object_alias,
                    other.entity_definition_id AS object_entity_id
-            ORDER BY direction DESC, r.name, other.alias, r.id""", id=object_id, ontology_id=ontology_id,
-            viewer_id=viewer.user_id, sees_all=viewer.sees_all)
+            ORDER BY direction DESC, r.name, other.alias, r.id""", id=object_id, ontology_id=ontology_id, **viewer.params)
         return [dict(row) async for row in result]
 
     async def create(self, node: dict[str, Any]) -> dict[str, Any]:

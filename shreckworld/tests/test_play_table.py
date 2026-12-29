@@ -57,7 +57,9 @@ def table(api, monkeypatch):  # noqa: F811
 
         def older(self, before):
             return client.get(self.url + "/messages", headers=headers, params={"before": before})
-    return Play()
+    play = Play()
+    play.client, play.headers = client, headers
+    return play
 
 
 def test_dice_are_read_and_added():
@@ -115,6 +117,28 @@ def test_everybody_sees_whom_a_member_plays(table, monkeypatch):
         assert seats() == {"1": None, "2": "obj-percival", "3": "obj-gawain"}
         assert table.play("3", "obj-kay").status_code == 200 and table.play("3", None).status_code == 200
         assert seats()["3"] is None and table.play("3", None).status_code == 200
+
+
+def test_the_table_lends_its_sheets_to_who_leads_it(table, monkeypatch):
+    monkeypatch.setattr("app.integrations.knowledge_graph.read_object", lambda *_: None)
+
+    def lent(user="1"):
+        with signed_in(user):
+            return table.client.get(f"{table.url}/lent-sheets", headers=table.headers).json()
+    nothing = {"ontology_id": 7, "sheets": [], "members": []}
+    assert table.play("2", "obj-percival").status_code == 200 and lent() == nothing  # nobody leads yet
+    assert table.choose("3").status_code == 200
+    with signed_in("3"):
+        for name in ("The ford", "The cave"):
+            assert table.client.post(f"{table.url}/scenes", headers=table.headers, json={"name": name, "lay": name == "The ford"}).status_code == 201
+        token = table.client.post(f"{table.url}/tokens", headers=table.headers, json={"name": "Raider"}).json()["tokens"][0]["id"]
+        card = {"values": [], "rolls": [], "notes": "", "object_id": "obj-raider"}
+        assert table.client.patch(f"{table.url}/tokens/{token}", headers=table.headers, json={"card": card}).status_code == 200
+    # Not for an administrator who doesn't lead, nor for a player.
+    assert lent("3") == {"ontology_id": 7, "sheets": ["obj-percival", "obj-raider"], "members": ["1", "2", "3"]}
+    assert lent("1") == lent("2") == nothing
+    with signed_in("8"):
+        assert table.client.get(f"{table.url}/lent-sheets", headers=table.headers).status_code == 403
 
 
 def test_only_members_come_to_the_table(table):

@@ -7,6 +7,8 @@ Documentation/Architecture/GAME_ENGINE_PLAY.md.
 """
 from __future__ import annotations
 
+from functools import partial
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
@@ -23,9 +25,9 @@ from app.services import game_play as service
 from app.services import game_rules as rules
 
 def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revision: int,
-                    values: dict[str, dict]) -> knowledge_graph.KnowledgeGraphObject:
+                    values: dict[str, dict], **table: int) -> knowledge_graph.KnowledgeGraphObject:
     # Looked up at call time so tests can replace the integration.
-    return knowledge_graph.write_values(ontology_id, object_id, token, expected_revision, values)
+    return knowledge_graph.write_values(ontology_id, object_id, token, expected_revision, values, **table)
 
 
 router = APIRouter(prefix="/api/v1/game-engine/worlds/{world_id}", tags=["ShreckWorld game engine play"])
@@ -36,16 +38,21 @@ def member_world(world_id: str, token: str = Depends(oauth2_scheme),
     return resolve_world(world_id, token)
 
 
+def led_table(table_id: int | None = Query(default=None, ge=1, description="A Play Table that the caller leads: its sheets can be used too."),
+              principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)) -> dict[str, int]:
+    return {} if table_id is None else play_table.led_by(session, member_table(session, table_id, principal).id, principal.user_id)
+
+
 @router.get("/objects/{object_id}/playable-rules", response_model=PlayableRulesRead)
 def playable_rules(object_id: str, world: WorldScope = Depends(member_world), token: str = Depends(oauth2_scheme),
-                   principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    return service.playable_rules(session, world, object_id, principal, token, read_kg_object)
+                   table: dict[str, int] = Depends(led_table), principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    return service.playable_rules(session, world, object_id, principal, token, partial(read_kg_object, **table))
 
 
 @router.post("/rules/{definition_id}/input-options", response_model=InputOptionsRead)
 def input_options(definition_id: str, payload: InputOptionsCreate, world: WorldScope = Depends(member_world),
-                  token: str = Depends(oauth2_scheme), session: Session = Depends(get_db)):
-    return service.live_input_options(session, world, definition_id, payload.inputs, token, read_kg_object)
+                  table: dict[str, int] = Depends(led_table), token: str = Depends(oauth2_scheme), session: Session = Depends(get_db)):
+    return service.live_input_options(session, world, definition_id, payload.inputs, token, partial(read_kg_object, **table))
 
 
 @router.post("/rules/{definition_id}/runs", response_model=ExecutionRead, status_code=status.HTTP_201_CREATED,
@@ -56,8 +63,9 @@ def live_run(definition_id: str, payload: LiveRunCreate, response: Response, wor
     table = None if payload.table_id is None else member_table(session, payload.table_id, principal)
     if table is not None and table.ontology_id != world.active_ontology_id:
         raise HTTPException(422, "This table plays in another world")
-    execution, created = service.live_run(session, world, definition_id, payload, principal, token, read_kg_object,
-                                          write_object=write_kg_values)
+    led = play_table.led_by(session, table.id, principal.user_id) if table is not None else {}
+    execution, created = service.live_run(session, world, definition_id, payload, principal, token, partial(read_kg_object, **led),
+                                          write_object=partial(write_kg_values, **led), leads=bool(led))
     if not created:
         response.status_code = status.HTTP_200_OK
     if table is not None and execution.table_id == str(table.id):
@@ -91,6 +99,6 @@ def decide(execution_id: str, payload: ExecutionDecision, world: WorldScope = De
 @router.get("/objects/{object_id}/executions", response_model=ExecutionPage)
 def object_rolls(object_id: str, world: WorldScope = Depends(member_world), token: str = Depends(oauth2_scheme),
                  limit: int = Query(default=25, ge=1, le=100), cursor: str | None = Query(default=None, max_length=200),
-                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
-    rows, next_cursor = service.object_rolls(session, world, object_id, principal, token, read_kg_object, limit, cursor)
+                 table: dict[str, int] = Depends(led_table), principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    rows, next_cursor = service.object_rolls(session, world, object_id, principal, token, partial(read_kg_object, **table), limit, cursor)
     return {"items": [rules.record_for(row, principal) for row in rows], "next_cursor": next_cursor}

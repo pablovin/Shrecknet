@@ -890,6 +890,12 @@ options, else the only option, else `null`; its properties are offered once it i
 Keys that are not `object` or `linked` inputs return 422. Both forms return this shape; the
 `GET` form fills every object input with `object_id`.
 
+Both forms also return `object_types`, `{object input key: [entity type ids]}`: the types whose objects fit
+the input, because the input accepts them and they have every property that the rule needs on it (each one
+found by name that isn't `optional`, and one of each semantic type). Subtypes are listed by themselves. An
+input that takes every type is left out. A client can offer only objects of these types
+(`GET /objects?entity_id=…&entity_id=…`).
+
 Both forms also return `entries`, one item per `entry` input with the entries that can be chosen now:
 
 ```json

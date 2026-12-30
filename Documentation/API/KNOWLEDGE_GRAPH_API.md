@@ -215,7 +215,7 @@ token. Request bodies reject unknown fields (HTTP 422).
 
 | Method | Route suffix | Purpose |
 | --- | --- | --- |
-| GET | `/objects?entity_id=&search=&skip=0&limit=50` | Page of object summaries (`limit` ≤ 200) with `drift_count` |
+| GET | `/objects?entity_id=&search=&skip=0&limit=50` | Page of object summaries (`limit` ≤ 200) with `drift_count`. `entity_id` may be repeated, up to 100 times: objects of any of these types (exactly these, not their subtypes) |
 | POST | `/objects` | Create an object (201) |
 | POST | `/objects/batch` | Create several objects and links in one transaction (201), see [below](#several-objects-at-once) |
 | POST | `/objects/import` | Preview or create the objects of an exported file, see [below](#export-and-import) |

@@ -216,9 +216,9 @@ class FakeStore:
                                                    "owner_id": node["owner_id"]})
         return found
 
-    async def list(self, ontology_id, *, entity_id, search, skip, limit, viewer):
+    async def list(self, ontology_id, *, entity_ids, search, skip, limit, viewer):
         rows = [n for n in self.nodes.values() if n["ontology_id"] == ontology_id and self._visible(n, viewer)
-                and (entity_id is None or n["entity_definition_id"] == entity_id) and search in n["normalized_name"]]
+                and (entity_ids is None or n["entity_definition_id"] in entity_ids) and search in n["normalized_name"]]
         rows.sort(key=lambda n: (n["normalized_name"], n["entity_instance_id"]))
         out = []
         for n in rows[skip:skip + limit]:
@@ -790,7 +790,9 @@ async def test_a_released_thing_waits_for_its_deletion_unless_something_links_to
     loose = await service.get_object(7, sword.id, actor=OWNER, token="t")
     let_go = datetime.fromisoformat(loose.let_go_at)
     assert datetime.fromisoformat(loose.deleted_after) == let_go + timedelta(days=90)
-    listed = (await service.list_objects(7, actor=OWNER, token="t", entity_id=WEAPON)).items
+    listed = (await service.list_objects(7, actor=OWNER, token="t", entity_ids=[WEAPON])).items
+    both = await service.list_objects(7, actor=OWNER, token="t", entity_ids=[WEAPON, KNIGHT])
+    assert both.total > len(listed) and {item.entity_id for item in both.items} == {WEAPON, KNIGHT}
     assert [item.let_go_at for item in listed] == [loose.let_go_at]
     assert await delete_let_go_objects(store, 90, let_go + timedelta(days=89)) == []
     assert await delete_let_go_objects(store, 0, let_go + timedelta(days=9999)) == []            # 0 days: never
@@ -1138,7 +1140,7 @@ async def test_every_read_of_the_store_asks_for_the_mark():
     await store.get_many(7, ["a"], viewer)
     await store.named(7, [(KNIGHT, "x")], viewer)
     await store.links(7, "a", viewer)
-    await store.list(7, entity_id=None, search="", skip=0, limit=5, viewer=viewer)
+    await store.list(7, entity_ids=None, search="", skip=0, limit=5, viewer=viewer)
     assert len(asked) == 6
     for query, params in asked:
         assert ".gm_only, false) OR $sees_all" in query and "{_visible" not in query

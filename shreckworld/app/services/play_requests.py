@@ -56,6 +56,9 @@ class _Request:
     fields: list[dict[str, Any]]
     rule: str
     character: str
+    # A sheet that players don't know, of the Game Master who asks a player: they read the name of its token, and the record stays secret.
+    hidden: bool
+    primary: str
     text: str
     id: str = field(default_factory=lambda: str(uuid4()))
     at: float = field(default_factory=monotonic)
@@ -81,11 +84,13 @@ def _waiting(table_id: int) -> list[_Request]:
 def read(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict[str, Any]:
     """Only for the two sides: who asked and who may answer."""
     gm_user_id, me = play_table.game_master_of(session, table.id), principal.user_id
+    shown_as = _unseen(session, table.id)[1]
     with _lock:
         found = [(one, one.answered_by(me, gm_user_id)) for one in _waiting(table.id)]
     return {"requests": [
         {"id": one.id, "user_id": one.principal.user_id, "to_user_id": one.to, "can_answer": answers and not one.refused, "refused": one.refused,
-         "world_id": one.world.id, "definition_id": one.definition_id, "rule": one.rule, "character": one.character, "text": one.text,
+         "world_id": one.world.id, "definition_id": one.definition_id, "rule": one.rule,
+         "character": shown_as.get(one.primary, "") if one.hidden and one.principal.user_id != me else one.character, "text": one.text,
          "gm_only": one.gm_only, "inputs": one.fields}
         for one, answers in found if one.principal.user_id == me or answers and not one.refused]}
 
@@ -121,14 +126,18 @@ def ask(session: Session, table: Table, world: WorldScope, payload: RollRequestC
     resolved = rules.read_run_inputs(table.ontology_id, ours, payload.inputs, token, partial(read_object, **play_table.led_by(session, table.id, principal.user_id)))
     if not game_play.can_roll(principal, resolved.primary):
         raise HTTPException(403, f"Only the owner of {resolved.primary['alias']}, a Game Master or an administrator can roll for it")
-    secret = payload.gm_only or any(obj.get("gm_only") for obj in resolved.objects.values())
-    if secret and payload.to_user_id not in (None, gm_user_id):
+    to_player = payload.to_user_id not in (None, gm_user_id)
+    unknown = any(obj.get("gm_only") for obj in resolved.objects.values())
+    hidden = to_player and (unknown or str(resolved.primary["id"]) in _unseen(session, table.id)[0])
+    secret = payload.gm_only or unknown and not to_player
+    if secret and to_player:
         raise HTTPException(422, "Only the Game Master can answer a secret roll")
     names = rules.world_blueprint(session, table.ontology_id).properties
     chosen = next((names[pid].get("name") for pid in resolved.properties.values() if pid in names), None)
     request = _Request(table_id=table.id, world=world, definition_id=payload.definition_id, version_id=payload.version_id, principal=principal, token=token,
                        to=payload.to_user_id, gm_only=secret, given=dict(payload.inputs), objects={str(obj["id"]) for obj in resolved.objects.values()},
-                       fields=fields, rule=entry["name"], character=resolved.primary["alias"], text=chosen or entry["name"])
+                       fields=fields, rule=entry["name"], character=resolved.primary["alias"], hidden=hidden,
+                       primary=str(resolved.primary["id"]), text=chosen or entry["name"])
     with _lock:
         if sum(one.principal.user_id == principal.user_id for one in _waiting(table.id)) >= MOST_WAITING:
             raise HTTPException(409, "Too many of your rolls wait for an answer")
@@ -208,7 +217,7 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
         theirs = {str(value) for key, value in payload.inputs.items() if allowed[key] in engine.OBJECT_KINDS}
         execution, _ = game_play.live_run(
             session, request.world, request.definition_id,
-            LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=secret, table_id=table_id),
+            LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=secret or request.hidden, table_id=table_id),
             request.principal, request.token, read_side, roll,
             write_side, unknown=unknown, leads=bool(asker))
         done = True
@@ -216,7 +225,8 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
                         if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)
         # A hidden enemy makes the record secret, because it names them. The line doesn't, so a roll between two people stays public.
         alone = request.principal.user_id == principal.user_id
-        play_table.log_run(session, table, execution, against=against, gm_only=None if alone else secret)
+        play_table.log_run(session, table, execution, against=against, gm_only=None if alone else secret,
+                           called=shown_as.get(request.primary, "") if request.hidden else None)
     finally:
         with _lock:
             request.rolling = False

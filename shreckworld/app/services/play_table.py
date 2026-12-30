@@ -190,10 +190,12 @@ def send(session: Session, table: Table, payload: MessageWrite, principal: Shrec
     return message, True
 
 
-def log_run(session: Session, table: Table, execution: GameExecution, against: str | None = None, gm_only: bool | None = None) -> None:
+def log_run(session: Session, table: Table, execution: GameExecution, against: str | None = None, gm_only: bool | None = None,
+            called: str | None = None) -> None:
     """Tell the table about a roll from a character sheet. The record's id is the key of the line, so repeating a request adds none.
 
     `against` names the other side of an opposed roll. `gm_only` makes the line secret or not; without it the line is as secret as the record.
+    `called` replaces the name of a sheet that players don't know.
     """
     table_id, secret = table.id, bool(execution.gm_only) if gm_only is None else gm_only
     if _sent(session, table_id, execution.actor_id, execution.id):
@@ -202,7 +204,8 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
     terms, total = _terms(execution.dice)
     message = PlayMessage(
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
-        run={"id": execution.id, "object_id": execution.object_id, "character": execution.object_alias or "", "rule": execution.rule_name,
+        run={"id": execution.id, "object_id": execution.object_id if called is None else None,
+             "character": (execution.object_alias or "") if called is None else called, "rule": execution.rule_name,
              "outcome": execution.outcome, "against": against, "target": _known_number(session, table_id, execution.object_id, execution.variables.get("target")),
              "result": _known_number(session, table_id, execution.object_id, execution.variables.get("result"))},
         gm_only=secret, gm_user_id=game_master_of(session, table_id) if secret else None,

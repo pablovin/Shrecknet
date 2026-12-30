@@ -192,6 +192,27 @@ def test_a_secret_roll_is_only_for_the_game_master(duel):
     assert duel.ask(gm_only=True).status_code == 201
 
 
+@pytest.mark.parametrize("seen, told", [(True, "The black knight"), (False, "")])
+def test_an_unknown_enemy_can_ask_a_player(duel, seen, told):
+    duel.objects["obj-percival"]["gm_only"] = True
+    assert duel.send("POST", "2", "/scenes", {"name": "The ford"}).status_code == 201
+    token = duel.send("POST", "2", "/tokens", {"name": "The black knight", "hidden": not seen}).json()["tokens"][0]["id"]
+    card = {"values": [], "rolls": [], "notes": "", "object_id": "obj-percival"}
+    assert duel.send("PATCH", "2", f"/tokens/{token}", {"card": card}).status_code == 200
+    assert duel.ask(user="2", role="gm", to_user_id="4", gm_only=True).status_code == 422  # hidden on purpose
+    asked = duel.ask(user="2", role="gm", to_user_id="4")
+    assert asked.status_code == 201 and asked.json()["requests"][0]["character"] == "Sir Percival", asked.text
+    request, = duel.waiting("4")
+    assert (request["character"], request["gm_only"], request["can_answer"]) == (told, False, True) and "percival" not in json.dumps(request).lower()
+    duel.dice.extend([3, 14])
+    assert duel.accept("4", request["id"]).status_code == 200
+    line, = duel.log("5")
+    assert (line["gm_only"], line["run"]["character"], line["run"]["against"], line["run"]["object_id"]) == (False, told, "Sir Gawain", None)
+    assert [one["rolls"] for one in line["dice"]] == [[3], [14]] and "percival" not in json.dumps(line).lower()
+    # The record names the sheet, so it stays with Game Masters.
+    assert duel.records("4") == [] and "Percival" in json.dumps(duel.records("2", "gm"))
+
+
 def test_refusing_and_taking_back(duel):
     first = duel.ask().json()["requests"][0]["id"]
     assert duel.send("DELETE", "5", f"/requests/{first}").status_code == 404

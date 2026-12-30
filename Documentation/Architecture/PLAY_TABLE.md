@@ -239,13 +239,14 @@ The document decides only how the page asks: an ordinary [live run](GAME_ENGINE_
 **Who sees the roll.** Everybody at the table, also when the other side is a hidden sheet: the line has the dice of both and the outcome, not the name (below). It is secret, so only for the two sides, when
 
 - the Game Master answers with `gm_only: true` (ShreckOS: **Hide this roll from the other players**, off at first). Nobody else can, `403`;
-- it was asked as a secret one: with `gm_only`, or with a hidden sheet of the asker. Such a request can only go to the Game Master;
+- it was asked as a secret one: with `gm_only`, which can only go to the Game Master, or with a hidden sheet of the asker that the Game Master answers;
 - the Game Master asked and answered alone, with a hidden sheet.
 
 The record of the run, unlike the line, is secret whenever a hidden sheet took part, because it names that sheet.
 A rule may change the sheets of both sides, when each side may change the one that it brought. Otherwise the answer is refused with `403`, and the request keeps waiting.
 
 **What players learn of the other side.** The dice and the outcome. An enemy with a token on the table is called by the name of that token, not of its sheet. When no player sees the token, or it has none and its sheet is `gm_only`, the line leaves the name empty.
+The same holds when the Game Master asks a player with a hidden sheet, for example because a guard attacks: the request and the line call the guard by the name of its token, and `run.object_id` is `null`.
 The record of the roll belongs to the asker, who could read it. For everybody without the role `gm` or `admin`, a record against a hidden sheet or an unseen token therefore holds the asker's side only: no name, value, variable or trace of the other one (`game_rules.record_for`).
 
 **In memory only.** A request holds the asker's access token, so it is never stored. It is gone after 15 minutes, after a restart of ShreckWorld, and when that token is no longer valid at the answer (`409`: ask again). ShreckOS asks with a fresh token. Everybody can have 10 requests waiting.

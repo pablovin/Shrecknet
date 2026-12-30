@@ -175,7 +175,7 @@ A complete small one, for an invented game:
 | `record` | Where the object says how it was made (decision 8): a `list` property, its text `field`, other `values` of the entry. |
 
 Keys follow `^[a-z][a-z0-9_]{0,39}$` and are unique in their kind; a step's key is unique in the whole document. Unknown fields are
-refused. Exactly one form field fills the object's name. A document has at most 200,000 characters.
+refused. Exactly one form field fills the object's name. A document has at most 500,000 characters.
 
 ### Steps
 
@@ -185,7 +185,7 @@ of them isn't met.
 
 | `kind` | The player | Own fields |
 | --- | --- | --- |
-| `choice` | chooses one option, or rolls for it | `options`, `optional`, `dice`, `dice_methods` |
+| `choice` | chooses one option, or rolls for it | `options`, `optional`, `dice`, `dice_methods`, `free` |
 | `form` | types texts, numbers and check boxes | `fields` |
 | `numbers` | spends points on properties, or rolls each of them | `properties`, `points` or `dice`, `limits`, `up_to`, `two_sided`, `entries` |
 | `pick` | picks some properties, each set to a value or raised by one | `properties`, `count`, `set` or `add`, `least`, `limits`, `two_sided`, `entries` |
@@ -197,7 +197,8 @@ of them isn't met.
 
 **`choice`**: each option has `key`, `label`, `text` and its changes. With `dice`, each option says in `on: [low, high]` which results mean
 it; every result must belong to exactly one option. `dice_methods` limits the dice to some methods; with the others the player
-chooses. An option with `game_master: true` is for Game Masters only. Once chosen it wins over the dice. An option with `needs` (`when`, `message`) can be
+chooses. With `free: true` the player may always choose in place of rolling, for games that say so: what is chosen counts until the
+step is rolled (again), which takes the choice back. An option with `game_master: true` is for Game Masters only. Once chosen it wins over the dice. An option with `needs` (`when`, `message`) can be
 chosen only while that is true. One with `agree: true` is listed in `agreed` when it is chosen, and nobody has to wait for the answer.
 
 **`form`**: a field has `key`, `label`, `type` (`text`, the default, `integer` or `boolean`) and one target: a `property`, a `var`
@@ -242,6 +243,7 @@ Options, table results, outcomes and `apply` steps change the new object. They a
 | --- | --- |
 | `vars` | Keeps numbers (an expression) or texts (as they are written) for later steps. They are not stored in the object. |
 | `set` | Sets properties (`current_value`) to a number, true/false, a text or an expression. |
+| `slots` | Sets other slots of a property than its current value: `{"Hit Points": {"maximum": 30}}`. A slot with a formula is Shrecknet's to fill. |
 | `add` | Adds to properties, an empty one counting as 0. With `cap`, never above it, and never lowering a value that was above it already. |
 | `clear` | Leaves properties without a value: `["Nickname"]`. |
 | `entries` | Adds entries to list properties: `{"list": "Log", "values": {"year": 1, "event": "Built"}}`. |
@@ -290,7 +292,7 @@ One answer for each step, by its key. `table`, `roll`, `apply` and `numbers` wit
 
 ```json
 {
-  "name": "Ada", "text": "", "values": {"Oil": 50, "Power": 6, "Speed": 5}, "entries": {},
+  "name": "Ada", "text": "", "values": {"Oil": 50, "Power": 6, "Speed": 5}, "slots": {}, "entries": {},
   "objects": [{"key": "shovel", "entity": "Tool", "name": "Ada's shovel", "relationship": "carries",
                "direction": "outgoing", "text": "", "values": {"Weight": 7}}],
   "steps": [{"key": "parts", "page": "body", "kind": "numbers", "status": "open", "rollable": false, "rolled": false,

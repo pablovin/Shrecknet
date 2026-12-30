@@ -126,7 +126,7 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | Something that involves several characters at once | engine or by hand, except in contests and hunts |
 
 The limits are in each format's page. The ones that are met first: a rule has 20 inputs, 50 steps, 20 outcomes, 10 effects for each outcome and 32,000 characters; expressions nest 12
-levels deep; a layout has 6 pages and 64,000 characters; a creation document 200,000 and a procedure 1,000,000 characters.
+levels deep; a layout has 6 pages and 64,000 characters; a creation document and a market 500,000 each, and a procedure 1,000,000 characters.
 
 The result is a list for the person who decides: what will work, what needs the engine and how much that is, what stays by hand.
 

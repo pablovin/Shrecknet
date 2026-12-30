@@ -296,6 +296,8 @@ class ProcedureDocument(Strict):
                 continue
             if step.methods or getattr(step, "dice_methods", None):
                 raise ValueError(f"the step {step.key} names methods, which a procedure doesn't have")
+            if isinstance(step, ChoiceStep) and step.free:
+                raise ValueError(f"the step {step.key} is 'free', but the dice of a procedure stand")
             if isinstance(step, TableStep) and depth(step.table) > MAX_TABLE_DEPTH:
                 raise ValueError(f"the step {step.key} has tables more than {MAX_TABLE_DEPTH} deep")
             if isinstance(step, FormStep) and any(field.object for field in step.fields):
@@ -310,6 +312,8 @@ class ProcedureDocument(Strict):
         tests = [test.key for step in steps if isinstance(step, TestsStep) for test in step.tests]
         unique("test", tests)
         content = self.model_dump(exclude_none=True)
+        if any(_walk(content["pages"], "slots")):
+            raise ValueError("'slots' is for new objects: a procedure changes current values")
         each = [item for items in _lists(content["pages"], "each") for item in items]
         _all_known("group", [item["group"] for item in each if "group" in item], groups)
         _all_known("test", [item["test"] for item in each if "test" in item], set(tests))

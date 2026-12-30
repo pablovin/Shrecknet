@@ -355,6 +355,28 @@ def test_every_roll_is_kept_and_counted(world, ids):
                                 "Started over once. To be agreed with the Game Master: Oil 9 (standard 0).")
 
 
+def test_rolling_takes_back_what_was_chosen_freely_and_slots_reach_the_object(world, ids, monkeypatch):
+    call, graph, dice = world
+    document = copy.deepcopy(DOCUMENT)
+    job = document["pages"][0]["steps"][3]
+    job.update(dice="1D6", free=True)
+    job["options"][0].update(on=[1, 6], slots={"Oil": {"current_value": 9}, "Arm": {"wings": 1}})
+    from app.models.ontology_studio import OntologyEntity
+    monkeypatch.setattr("app.services.game_creations._types", lambda *_: [
+        OntologyEntity(id=ids["Robot"], name="Robot", creation=document)])
+    draft = fill(call, begin(call, ids), who={"fields": {"name": "Bolt"}}, job={"option": "cook"})
+    assert draft["draft"]["values"]["Job"] == "Cook" and draft["rolls"] == {}
+    assert graph.dry[-1]["objects"][0]["values"][ids["Oil"]] == {"current_value": 9}
+    assert any("Arm: wings" in problem["message"] for problem in draft["draft"]["problems"])
+    dice.append(3)
+    draft = call("POST", f"/{draft['id']}/rolls", expected_revision=draft["revision"], step="job")
+    assert "job" not in draft["answers"] and draft["draft"]["values"]["Job"] == "Cook"
+    draft = fill(call, draft, job={"option": "cook"})
+    dice.append(4)
+    draft = call("POST", f"/{draft['id']}/rolls", expected_revision=draft["revision"], step="job")
+    assert (draft["rerolls"], draft["rerolls_needed"]) == (1, 0)
+
+
 def test_abandoned_drafts_stay_visible_to_game_masters_only(world, ids):
     call, _, _ = world
     draft = begin(call, ids)

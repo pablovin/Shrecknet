@@ -19,7 +19,7 @@ from app.schemas.steps import (
 )
 
 CREATION_FORMAT = "shreck-creation/1"
-MAX_CREATION_CHARS = 200_000
+MAX_CREATION_CHARS = 500_000
 
 
 class Method(Strict):

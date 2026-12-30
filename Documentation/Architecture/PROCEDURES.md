@@ -294,7 +294,7 @@ Not possible in a procedure: `methods` and `dice_methods`, `kit`, a form field f
 
 ### Changes
 
-The [changes of character creation](CHARACTER_CREATION.md#changes) without `objects`. A procedure can also use:
+The [changes of character creation](CHARACTER_CREATION.md#changes) without `objects` and `slots`. A procedure can also use:
 
 | Field | Does |
 | --- | --- |

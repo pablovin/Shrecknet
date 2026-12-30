@@ -17,7 +17,7 @@ from app.schemas.sheet_layout import Units
 from shreckrules import expressions as ex
 
 MARKET_FORMAT = "shreck-market/1"
-MAX_MARKET_CHARS = 200_000
+MAX_MARKET_CHARS = 500_000
 MAX_PRICE = 1_000_000_000
 
 Price = Annotated[int, Field(ge=0, le=MAX_PRICE)]

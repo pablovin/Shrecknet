@@ -283,6 +283,8 @@ class Draft:
     name: str = ""
     text: str = ""
     values: dict[str, Any] = field(default_factory=dict)
+    # Slots other than the current value, by property.
+    slots: dict[str, dict[str, Any]] = field(default_factory=dict)
     entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     objects: list[dict[str, Any]] = field(default_factory=list)
     vars: dict[str, Any] = field(default_factory=dict)
@@ -457,6 +459,9 @@ class Evaluation:
             self.draft.vars[name] = self.value(expr) if isinstance(expr, str) or self.text(expr) is not None else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
+        for name, slots in changes.slots.items():
+            self.draft.slots.setdefault(self.known(name), {}).update(
+                {slot: whole(self.value(value)) for slot, value in slots.items()})
         cap = None if changes.cap is None else self.number(changes.cap)
         for name, expr in changes.add.items():
             before = self.get(name, 0)
@@ -582,7 +587,9 @@ class Evaluation:
 
     def do_choice(self, step: doc.ChoiceStep, answer: Any) -> None:
         option = next((option for option in step.options if option.key == answer.get("option")), None)
-        if self.view["rollable"] and (option is None or not option.game_master):
+        if step.free and step.key == self.rolling:
+            option = None  # new dice take the place of what was chosen
+        if self.view["rollable"] and (option is None or not (step.free or option.game_master)):
             total = self.throw(step.dice)
             option = next(option for option in step.options if option.on and option.on[0] <= total <= option.on[1])
         missing = {item.key: item.needs.message for item in step.options

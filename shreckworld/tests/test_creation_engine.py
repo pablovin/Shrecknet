@@ -151,6 +151,24 @@ def test_a_choice_is_chosen_or_rolled():
     assert evaluate(doc, {"kind": {"option": "king"}}, {"kind": [6]}, "rolled")["values"]["Job"] == "King"
 
 
+def test_a_free_choice_may_be_rolled_or_chosen():
+    doc = document({**CHOICE, "free": True})
+    assert messages(evaluate(doc, method="rolled")) == ["Roll the dice"]
+    chosen = evaluate(doc, {"kind": {"option": "cook"}}, {"kind": [6]}, "rolled")
+    assert chosen["values"]["Job"] == "Cook" and chosen["problems"] == [] and step(chosen, "kind")["rollable"]
+    assert evaluate(doc, {"kind": {"option": "cook"}}, method="rolled")["problems"] == []  # without any dice
+    # New dice are thrown although something was chosen.
+    assert engine.roll_step(doc, "rolled", {**NAMED, "kind": {"option": "cook"}}, {}, "kind", dice(6)) == [6]
+    with pytest.raises(ValidationError, match="'free' needs 'dice'"):
+        document({"key": "a", "kind": "choice", "free": True, "options": [{"key": "b", "label": "B"}]})
+
+
+def test_changes_fill_other_slots_than_the_current_value():
+    doc = document({"key": "a", "kind": "apply", "set": {"Armor": 4}, "slots": {"armor": {"maximum": {"add": [{"property": "Armor"}, 1]}}}})
+    result = evaluate(doc)
+    assert result["values"] == {"Armor": 4} and result["slots"] == {"Armor": {"maximum": 5}}
+
+
 def test_only_a_game_master_chooses_a_game_masters_option():
     doc = document(CHOICE)
     with pytest.raises(engine.GameMasterOnly, match="King"):

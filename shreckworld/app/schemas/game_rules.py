@@ -221,6 +221,8 @@ class InputOptionsRead(Strict):
     # The primary (first) object input, null until it is chosen.
     object: InputOptionObject | None
     objects: dict[str, InputOptionObject]
+    # Object input key -> the entity types that fit; an input that takes every type is left out.
+    object_types: dict[str, list[str]] = {}
     linked: list[LinkedInputOptions]
     inputs: list[PropertyInputOptions]
     entries: list[EntryInputOptions]

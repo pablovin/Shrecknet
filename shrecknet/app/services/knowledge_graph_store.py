@@ -174,13 +174,13 @@ class KnowledgeGraphStore:
                 {"id": row["id"], "alias": row["alias"], "owner_id": row["owner_id"]})
         return found
 
-    async def list(self, ontology_id: int, *, entity_id: str | None, search: str,
+    async def list(self, ontology_id: int, *, entity_ids: list[str] | None, search: str,
                    skip: int, limit: int, viewer: Viewer) -> tuple[list[dict[str, Any]], int]:
         where = f"""o.ontology_id = $ontology_id
-            AND ($entity_id IS NULL OR o.entity_definition_id = $entity_id)
+            AND ($entity_ids IS NULL OR o.entity_definition_id IN $entity_ids)
             AND ($search = '' OR o.normalized_name CONTAINS $search)
             AND {_visible("o")}"""
-        params = {"ontology_id": ontology_id, "entity_id": entity_id, "search": search, **viewer.params}
+        params = {"ontology_id": ontology_id, "entity_ids": entity_ids, "search": search, **viewer.params}
         total = await (await self.session.run(
             f"MATCH (o:KGObject) WHERE {where} RETURN count(o) AS total", **params)).single()
         result = await self.session.run(

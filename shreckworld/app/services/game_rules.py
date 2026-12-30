@@ -249,7 +249,8 @@ def input_options(session: Session, ontology_id: int, document: dict[str, Any], 
     options = engine.input_options(document, blueprint, objects, chosen)
     primary = primary_key(document)
     return {"object": object_summary(objects[primary], blueprint) if primary in objects else None,
-            "objects": {key: object_summary(obj, blueprint) for key, obj in objects.items()}, **options}
+            "objects": {key: object_summary(obj, blueprint) for key, obj in objects.items()},
+            "object_types": engine.object_types(document, blueprint), **options}
 
 
 def input_options_for_object(session: Session, ontology_id: int, rule: GameRule, object_id: str, token: str,

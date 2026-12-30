@@ -52,7 +52,7 @@ async def _call(awaitable):
 @router.get("/objects", response_model=KGObjectPage)
 async def list_objects(
     ontology_id: int,
-    entity_id: str | None = Query(default=None, max_length=64),
+    entity_id: list[str] | None = Query(default=None, max_length=100, description="Only objects of exactly these entity types; may be repeated."),
     search: str | None = Query(default=None, max_length=200),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
@@ -60,7 +60,7 @@ async def list_objects(
     user: User = Depends(get_current_user),
     service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
 ) -> KGObjectPage:
-    return await _call(service.list_objects(ontology_id, actor=user, token=token, entity_id=entity_id,
+    return await _call(service.list_objects(ontology_id, actor=user, token=token, entity_ids=entity_id,
                                             search=search, skip=skip, limit=limit))
 
 

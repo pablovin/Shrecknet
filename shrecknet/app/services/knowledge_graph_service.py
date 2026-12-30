@@ -237,11 +237,11 @@ class KnowledgeGraphService:
         return await self._read(obj, links, blueprint, actor)
 
     # -- objects --------------------------------------------------------
-    async def list_objects(self, ontology_id: int, *, actor: User, token: str, entity_id: str | None = None,
+    async def list_objects(self, ontology_id: int, *, actor: User, token: str, entity_ids: list[str] | None = None,
                            search: str | None = None, skip: int = 0, limit: int = 50) -> KGObjectPage:
         await self._require_ontology(ontology_id)
         blueprint = await self._blueprint(ontology_id, token)
-        rows, total = await self.store.list(ontology_id, entity_id=entity_id,
+        rows, total = await self.store.list(ontology_id, entity_ids=entity_ids,
                                             search=_normalized_name(search or ""), skip=skip, limit=limit,
                                             viewer=self._viewer(actor))
         items = [KGObjectSummary(

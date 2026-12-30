@@ -874,6 +874,33 @@ def _object_problem(item: Mapping[str, Any], obj: Mapping[str, Any], blueprint: 
     return None
 
 
+def object_types(document: Mapping[str, Any], blueprint: Blueprint) -> dict[str, list[str]]:
+    """The entity types whose objects each `object` input can take, for inputs that can't take every type.
+
+    A type fits when the input accepts it and it has the properties that the rule needs on it: each
+    one found by name that isn't optional, and at least one of each semantic type.
+    """
+    found: dict[str, list[str]] = {}
+    for item in document["inputs"]:
+        if item["kind"] != "object":
+            continue
+        needed = [one for one in document["inputs"]
+                  if one["kind"] == "property" and one["object"] == item["key"] and not one.get("optional")]
+        allowed = set(item.get("entity_ids") or [])
+
+        def fits(entity_id: str) -> bool:
+            if allowed and not allowed & set(blueprint.lineage(entity_id)):
+                return False
+            return all(blueprint.property_named(entity_id, one["property"])[0] is not None if found_by_name(one)
+                       else any(_same_semantic(prop, one) for prop in blueprint.entity_properties(entity_id).values())
+                       for one in needed)
+
+        types = [entity_id for entity_id in blueprint.entities if fits(entity_id)]
+        if len(types) < len(blueprint.entities):
+            found[item["key"]] = types
+    return found
+
+
 def link_options(item: Mapping[str, Any], source: Mapping[str, Any], blueprint: Blueprint) -> list[dict[str, Any]]:
     """The objects a `linked` input may be set to: `source`'s links walked by its relationship."""
     directions = blueprint.link_directions(item["relationship"])

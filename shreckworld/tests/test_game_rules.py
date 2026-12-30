@@ -412,6 +412,21 @@ def _skill_blueprint() -> engine.Blueprint:
     return engine.Blueprint(data)
 
 
+def test_object_types_have_what_the_rule_needs():
+    assert engine.object_types(OPPOSED, _skill_blueprint()) == {key: [CHARACTER, KNIGHT] for key in ("character", "opponent")}
+    # Every type has a Characteristic, so the input is left out; a type that the input doesn't accept never fits.
+    assert engine.object_types(TEMPLATE, blueprint()) == {}
+    only = copy.deepcopy(TEMPLATE)
+    only["inputs"][0]["entity_ids"] = [CHARACTER]
+    assert engine.object_types(only, blueprint()) == {"character": [CHARACTER, KNIGHT]}
+    named = {"inputs": [{"key": "who", "kind": "object", "label": "Who"},
+                        {"key": "glory", "kind": "property", "label": "Glory", "object": "who", "property": "glory"},
+                        {"key": "speed", "kind": "property", "label": "Speed", "object": "who", "property": "Speed", "optional": True}]}
+    assert engine.object_types(named, blueprint()) == {"who": [KNIGHT]}
+    named["inputs"][2].pop("optional")
+    assert engine.object_types(named, blueprint()) == {"who": []}
+
+
 def test_new_templates_are_valid():
     keys = [t["key"] for t in engine.TEMPLATES]
     assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]

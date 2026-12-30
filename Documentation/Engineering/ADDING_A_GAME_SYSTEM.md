@@ -112,6 +112,8 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | Dice that are a value (`3D6` of a weapon) | data. Dice of different sides can't be added into one value |
 | Bonuses and penalties that last a while | data, a list that the rolls add up. Nothing ends by itself: somebody removes the entry |
 | Damage, armour that wears out, ammunition | data |
+| Something that works once each round, scene or day | data, a number that counts them ([recipe](GAME_SYSTEM_RECIPES.md#once-a-round-count-instead-of-resetting)) |
+| A dungeon, a building, a computer network with floors or rooms | data, a hidden object with a list of rooms; a rule copies one room into the players' list. There is no view of it as a map |
 | Opposed rolls | data, a rule that calls the plain roll for each side ([recipe](GAME_SYSTEM_RECIPES.md#opposed-check-two-sides-roll-the-same-rule)). A player can roll a rule that writes on somebody else's sheet only at the [Play Table](../Architecture/PLAY_TABLE.md#opposed-rolls), where the other side accepts |
 | Experience: ticks, points to spend | data, as a rule or a procedure. The `improve` step rolls above a value to raise it |
 | Tables with ranges, tables that lead to tables | data in creation and procedures (`table`). Rules have no tables: use `if` for a small one |
@@ -204,7 +206,10 @@ The export takes the blueprints with all their documents and the rules **that ar
 ShreckWorld must not be older where the package is installed than where it was made.
 
 The installer signs in, asks for the world, adds what is missing, publishes the rules and puts them in play, and imports the characters. It asks before it replaces something. Rules that
-other rules call are replaced first, because a rule is checked against the rules it calls. Run it again after an update of the package. `--world NAME --yes` runs it without questions, with a token in `SHRECKNET_TOKEN`.
+other rules call are replaced first, because a rule is checked against the rules it calls. Run it again after an update of the package. It never changes a character that is there already: an improved example
+character or NPC has to be deleted first, or changed by hand.
+
+A package can bring the opponents too. Export them with *Only Game Masters see this* ticked, and players never see them. `--world NAME --yes` runs it without questions, with a token in `SHRECKNET_TOKEN`.
 
 Before you give a package away, install it **into an empty world**, from the folder as the other person gets it, and play for a few minutes. That finds what only existed in your own world. Write a short page
 for the people who get it: how to install it, what to try first, what is by hand.
@@ -235,11 +240,17 @@ Test the numbers where it is fast, and the rest where it is real:
 `shreckworld/tests/test_game_system_recipes.py` shows the first level for rules, and `tests/test_procedure_engine.py` for procedures. Write the expected result down from the book **before** the run. When the two differ, look at the page
 again before you change the data: sometimes the expectation is wrong. Repeat only the cases that a change touches, and run everything once at the end.
 
+For a subsystem with many small steps, let the test write each rule's effects back into its objects. Then a whole scene, from entering to leaving, is a test of a few lines, and it finds what no single rule shows.
+
 Clean up test characters by name (begin them all with the same word), not by date or owner.
 
 ## Traps
 
 - **One rule per click.** The layout's `roll` names a rule. If that rule isn't in play, the click opens the panel instead, and the sheet lists a layout problem.
+- **A button's rule finds its values by name.** An input with a `semantic_type` means "the value that was clicked". A button clicks no value, so its rule isn't offered to a character
+  who has nothing of that type yet (a drive without a car), and the sheet lists a layout problem. Give the input a `property` instead.
+- **A rule without dice asks first.** It only changes the sheet, so its panel opens and the player confirms.
+- **The list of opponents shows the types that have what the rule reads.** Let the rule name a property that only real targets have, or it offers every pistol of the world.
 - **A click only rolls when nothing is left to ask.** Number inputs need a default; an opponent can't have one. The input `modifier` takes the sheet's modifier box. Its buttons are ±5 and ±10 unless the layout names its `modifier_steps`; other numbers are typed.
 - **A rule that writes is refused in contests and hunts**, and the rules that these use aren't offered on the sheet. Write separate ones.
 - **A player can't hurt another player's character.** Let the one who is hit roll "Take a Hit" on their own sheet, or the Game Master do it.

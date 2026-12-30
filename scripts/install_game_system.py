@@ -122,6 +122,8 @@ class Installer:
         self.package, self.world, self.net, self.engine, self.ask, self.say = package, world, shrecknet, shreckworld, ask, say
         self.ontology = world["active_ontology_id"]
         self.studio = f"{STUDIO}/{self.ontology}"
+        self.types: dict[str, str] = {}
+        self.here: dict[str, set[str]] = {}
 
     def run(self) -> None:
         self.blueprints()
@@ -239,17 +241,32 @@ class Installer:
         """Imports one exported character unless the world has one of its name and type. The caller owns it."""
         objects = f"/knowledge-graph/ontologies/{self.ontology}/objects"
         main = next(item for item in file["objects"] if item["ref"] == file["root"])
-        entity = next(item for item in self.engine("GET", self.studio + "/ontology")["entities"] if _same(item["name"], main["entity"]))
-        found = self.net("GET", objects, query={"search": main["alias"], "entity_id": entity["id"], "limit": 50})["items"]
-        if any(item["alias"] == main["alias"] for item in found):
+        names = self.names(main["entity"])
+        if main["alias"] in names:
             self.say(f"{main['alias']}: already here")
             return
         request = {"idempotency_key": str(uuid.uuid4()), "owner_id": None, "use": {}, "file": file}
         preview = self.net("POST", objects + "/import", {**request, "dry_run": True, "preview": None})
         done = self.net("POST", objects + "/import", {**request, "dry_run": False, "preview": preview["preview"]})
+        names.add(main["alias"])
         self.say(f"{main['alias']}: imported, {sum(item['action'] == 'create' for item in done['objects'])} objects")
         if done["left_out"]:
             self.say("  Left out: " + json.dumps(done["left_out"], ensure_ascii=False)[:600])
+
+    def names(self, entity: str) -> set[str]:
+        """The names that the world's objects of one type have. Read once: a package can bring hundreds of characters."""
+        if not self.types:
+            self.types = {item["name"].casefold(): item["id"] for item in self.engine("GET", self.studio + "/ontology")["entities"]}
+        entity_id = self.types[entity.strip().casefold()]
+        if entity_id not in self.here:
+            names, count, total = set(), 0, 1
+            while count < total:
+                page = self.net("GET", f"/knowledge-graph/ontologies/{self.ontology}/objects",
+                                query={"entity_id": entity_id, "skip": count, "limit": 200})
+                names.update(item["alias"] for item in page["items"])
+                count, total = count + len(page["items"]), page["total"] if page["items"] else 0
+            self.here[entity_id] = names
+        return self.here[entity_id]
 
 
 def _calls(document: dict, ids: dict[str, str]) -> dict:

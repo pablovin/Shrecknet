@@ -887,6 +887,8 @@ POST .../rules/<rule id>/input-options
 `object` is the primary object (or `null` until it is chosen) and `objects` every object
 resolved so far. A `linked` input's `selected` is the requested object when it is one of the
 options, else the only option, else `null`; its properties are offered once it is selected.
+The options leave out linked objects whose type lacks a property that the rule needs on them, as
+`object_types` does for object inputs: of all the things that a character carries, a rule for driving offers the vehicles.
 Keys that are not `object` or `linked` inputs return 422. Both forms return this shape; the
 `GET` form fills every object input with `object_id`.
 

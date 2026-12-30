@@ -242,7 +242,7 @@ def input_options(session: Session, ontology_id: int, document: dict[str, Any], 
         if item["kind"] == "object" and chosen.get(key):
             objects[key] = read(chosen[key])
         elif item["kind"] == "linked" and item["object"] in objects:
-            options = engine.link_options(item, objects[item["object"]], blueprint)
+            options = engine.fitting_links(item, document, objects[item["object"]], blueprint)
             selected = engine.selected_link(options, chosen.get(key))
             if selected:
                 objects[key] = read(selected)

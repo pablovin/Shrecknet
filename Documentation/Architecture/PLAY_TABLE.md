@@ -209,7 +209,7 @@ rolled against). Its author must be able to open the table, and the table must p
 - The id of the execution record is the key of the line. When the answer was lost and the request is repeated, nothing is rolled again, and the line is added if it was missing.
 - A `gm_only` roll is a secret line, for who rolled and who is Game Master at this table at that moment. The world's log of rolls keeps its own rule (Game Masters by their role on the site).
   ShreckOS also makes every roll secret from the sheet of a token that players don't see, because the line names the character.
-- `target` is only told when a member plays that character at this table. An enemy's line has its dice and its outcome, not the value it was rolled against.
+- `target` and `result` (what the rule's step of that name came to, with everything added) are only told when a member plays that character at this table. An enemy's line has its dice and its outcome, not these numbers. ShreckOS shows `result` as the big number of the line, where there is one.
 - `total` is null when a rule rolled several times, because the rolls don't add up.
 - Rolls without `table_id`, for example from the Character Sheets window, don't appear at any table.
 

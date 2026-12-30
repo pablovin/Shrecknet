@@ -15,7 +15,9 @@ Business rules (Documentation/Architecture/CHARACTER_CREATION.md):
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable, Iterable, Mapping
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
@@ -65,9 +67,15 @@ def creation_types(session: Session, world: WorldScope) -> list[dict[str, Any]]:
             for row in _types(session, world.active_ontology_id)]
 
 
+@lru_cache(maxsize=16)
+def _parsed(document: str) -> CreationDocument:
+    return CreationDocument.model_validate(json.loads(document))
+
+
 def _document(row: GameCreation) -> CreationDocument:
+    """The draft's own copy of the document. It never changes, and checking a long one takes longer than all its steps."""
     try:
-        return CreationDocument.model_validate(row.document)
+        return _parsed(json.dumps(row.document))
     except ValidationError as exc:
         raise HTTPException(409, "This draft was made with an older kind of creation document. Start a new one.") from exc
 
@@ -246,18 +254,22 @@ def roll(session: Session, world: WorldScope, creation_id: str, payload: Creatio
     row = _get(session, world, creation_id, principal)
     _require_draft(row, payload.expected_revision)
     document, rolls = _document(row), _current_rolls(row)
+    # Rolling for what the player had chosen themselves takes that choice back.
+    free = {step.key for _, step in document.steps() if getattr(step, "free", False)}
+    answers = {key: answer for key, answer in (row.answers or {}).items() if key != payload.step or key not in free}
     attempts = list((row.rolls or {}).get(payload.step) or [])
     if len(attempts) >= MAX_ROLLS:
         raise HTTPException(409, f"This step was rolled {MAX_ROLLS} times already")
     try:
-        dice = engine.roll_step(document, row.method, row.answers or {}, rolls, payload.step, roll_die)
+        dice = engine.roll_step(document, row.method, answers, rolls, payload.step, roll_die)
     except engine.CreationError as exc:
         raise HTTPException(422, str(exc)) from exc
-    fits = any(step["key"] == payload.step and step["rolled"] for step in _evaluate(row, document)["steps"])
+    before = engine.evaluate(document, row.method, answers, rolls)
+    fits = any(step["key"] == payload.step and step["rolled"] for step in before["steps"])
     attempts.append({"dice": dice, "by": principal.user_id, "at": now().isoformat(),
                      "needed": bool(attempts) and not fits})
-    _save(session, row, rolls={**(row.rolls or {}), payload.step: attempts},
-          name=_name(document, row.method, row.answers or {}, {**rolls, payload.step: dice}))
+    _save(session, row, rolls={**(row.rolls or {}), payload.step: attempts}, answers=answers,
+          name=_name(document, row.method, answers, {**rolls, payload.step: dice}))
     return row
 
 
@@ -301,7 +313,8 @@ def build_request(blueprint: Blueprint, row: GameCreation, state: Mapping[str, A
         known = next((name for name in lists if name.casefold() == about["list"].strip().casefold()), about["list"])
         lists.setdefault(known, []).append(entry)
     objects = [{"ref": MAIN, "entity_id": row.entity_id, "alias": state["name"].strip() or row.entity_name,
-                "text": state["text"], "values": values_by_id(blueprint, row.entity_id, {**state["values"], **lists}, problems)}]
+                "text": state["text"], "values": values_by_id(blueprint, row.entity_id, {**state["values"], **lists}, problems,
+                                                              state["slots"])}]
     links = []
     for number, item in enumerate(state["objects"], start=1):
         entity_id = entity_named(blueprint, item["entity"])

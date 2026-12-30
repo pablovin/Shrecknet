@@ -37,7 +37,7 @@ class _Evaluation(Evaluation):
                 problems.append({"check": check.key, "message": check.message or check.label})
         record = self.document.record
         return {
-            "name": draft.name, "text": draft.text, "values": draft.values,
+            "name": draft.name, "text": draft.text, "values": draft.values, "slots": draft.slots,
             "entries": {name: entries for name, entries in draft.entries.items() if entries},
             "objects": [{**{key: value for key, value in item.items() if key != "named"},
                          "name": item["name"] if item["named"] else item["name"].replace("{name}", draft.name)[:200],

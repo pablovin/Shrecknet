@@ -159,7 +159,7 @@ thing's with `"direction": "incoming"`), the `values` of the new thing and the k
 ("Extras: Bell, Lamp.").
 
 All prices are whole numbers of the money's smallest unit. Keys follow `^[a-z][a-z0-9_]{0,39}$`; a good's key is unique in the whole
-document. Unknown fields are refused. A document has at most 200,000 characters.
+document. Unknown fields are refused. A document has at most 500,000 characters.
 
 ## The market in ShreckOS
 

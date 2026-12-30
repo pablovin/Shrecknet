@@ -260,11 +260,13 @@ class NewLinked(Strict):
 
 
 class Changes(Strict):
-    """Applied in this order: `vars`, `set`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
+    """Applied in this order: `vars`, `set`, `slots`, `add` (never above `cap`), `clear`, `each`, `entries`, `change`, `linked`,
     `objects`, `new`."""
     # A number worked out, or a text for `{var}` in later texts.
     vars: dict[Key, Value] = Field(default_factory=dict, max_length=20)
     set: dict[Name, Value] = Field(default_factory=dict, max_length=200)
+    # Other slots of a property than its current value, of a new object only: {"Hit Points": {"maximum": 30}}.
+    slots: dict[Name, dict[Key, Value]] = Field(default_factory=dict, max_length=50)
     add: dict[Name, Expression] = Field(default_factory=dict, max_length=200)
     cap: Expression | None = None
     # Properties left without a value.
@@ -320,10 +322,14 @@ class ChoiceStep(BaseStep):
     optional: bool = False
     dice: DiceText | None = None
     dice_methods: list[Key] | None = Field(default=None, min_length=1)
+    # With `dice`, of a new object only: the player may choose an option in place of rolling for it.
+    free: bool = False
 
     @model_validator(mode="after")
     def _options(self):
         unique("option", [option.key for option in self.options])
+        if self.free and not self.dice:
+            raise ValueError("'free' needs 'dice'")
         if self.dice:
             _covered(self.dice, [option.on for option in self.options if option.on])
         elif self.dice_methods or any(option.on for option in self.options):

@@ -17,8 +17,10 @@ def entity_named(blueprint: Blueprint, name: str) -> str | None:
                  if str(entity.get("name")).strip().casefold() == name.strip().casefold()), None)
 
 
-def values_by_id(blueprint: Blueprint, entity_id: str, named: Mapping[str, Any], problems: list[str]) -> dict[str, Any]:
-    """Values by property id. An entry's field about a property takes that property's name, too."""
+def values_by_id(blueprint: Blueprint, entity_id: str, named: Mapping[str, Any], problems: list[str],
+                 slots: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """Values by property id. An entry's field about a property takes that property's name, too.
+    `slots` holds values by property for slots other than the current one."""
     found: dict[str, Any] = {}
     for name, value in named.items():
         pid, prop = blueprint.property_named(entity_id, name)
@@ -32,6 +34,13 @@ def values_by_id(blueprint: Blueprint, entity_id: str, named: Mapping[str, Any],
                       if key in about and isinstance(item, str) else item for key, item in entry.items()}
                      for entry in value]
         found[pid] = {CURRENT_VALUE: value}
+    for name, values in (slots or {}).items():
+        pid, prop = blueprint.property_named(entity_id, name)
+        lacking = [name] if pid is None else [f"{name}: {slot}" for slot in values if slot not in (prop.get("value_schema") or {})]
+        if lacking:
+            problems.extend(f"{blueprint.entity_name(entity_id)} has no property {item} in this world" for item in lacking)
+        else:
+            found.setdefault(pid, {}).update(values)
     return found
 
 

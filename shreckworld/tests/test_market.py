@@ -107,7 +107,7 @@ def test_a_market_is_stored_edited_and_removed_as_revisions(db):
     g = studio.update_entity(db, 7, entity, {"description": "x"}, 1, "admin")
     assert market_of(g) == DOCUMENT
     with pytest.raises(HTTPException, match="larger than"):
-        studio.update_entity(db, 7, entity, {"market": {**DOCUMENT, "text": "x" * 200_001}}, 2, "admin")
+        studio.update_entity(db, 7, entity, {"market": {**DOCUMENT, "text": "x" * 500_001}}, 2, "admin")
     db.rollback()
     blueprint = studio.blueprint(db, 7)["entities"][0]
     assert blueprint["has_market"] is True and "market" not in blueprint

@@ -283,6 +283,8 @@ class Draft:
     name: str = ""
     text: str = ""
     values: dict[str, Any] = field(default_factory=dict)
+    # Slots other than the current value, by property.
+    slots: dict[str, dict[str, Any]] = field(default_factory=dict)
     entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     objects: list[dict[str, Any]] = field(default_factory=list)
     vars: dict[str, Any] = field(default_factory=dict)
@@ -297,6 +299,18 @@ class Draft:
     # Every roll as (step, test, how it ended), and by the `shares` of steps what got a check there.
     rolled: list[tuple[str, str, frozenset[str]]] = field(default_factory=list)
     shared: dict[str, set[Any]] = field(default_factory=dict)
+
+    def snapshot(self) -> Draft:
+        """The draft as it is now, for a step that turns out to change nothing. It copies what a step changes in
+        place; a deep copy before each of hundreds of steps would take most of the time of a request."""
+        return replace(
+            self, values=dict(self.values), slots={name: dict(slots) for name, slots in self.slots.items()},
+            entries={name: [dict(entry) for entry in entries] for name, entries in self.entries.items()},
+            objects=[dict(item) for item in self.objects], vars=dict(self.vars), chosen=dict(self.chosen),
+            rounds=dict(self.rounds), marks=dict(self.marks), linked=copy.deepcopy(self.linked) if self.linked else {},
+            results={key: set(found) for key, found in self.results.items()},
+            tested={key: list(found) for key, found in self.tested.items()}, rolled=list(self.rolled),
+            shared={key: set(found) for key, found in self.shared.items()})
 
 
 class View(dict):
@@ -457,6 +471,9 @@ class Evaluation:
             self.draft.vars[name] = self.value(expr) if isinstance(expr, str) or self.text(expr) is not None else self.number(expr)
         for name, value in changes.set.items():
             self.put(name, self.value(value))
+        for name, slots in changes.slots.items():
+            self.draft.slots.setdefault(self.known(name), {}).update(
+                {slot: whole(self.value(value)) for slot, value in slots.items()})
         cap = None if changes.cap is None else self.number(changes.cap)
         for name, expr in changes.add.items():
             before = self.get(name, 0)
@@ -538,7 +555,7 @@ class Evaluation:
             return
         view = self.view = View(key=step.key, page=page.key, kind=step.kind, status="done", problems=[],
                                  rollable=_has_dice(step, self.method), rolled=False, needs_roll=False, dice=[])
-        before, agreed = copy.deepcopy(self.draft), len(self.agreed)
+        before, agreed = self.draft.snapshot(), len(self.agreed)
         self.dice = Dice(self.rolls.get(step.key), self.roll if step.key == self.rolling else None,
                          go_on=step.kind == "improve" or (step.kind == "tests" and self.go_on))
         trouble, dice_missing = None, False
@@ -582,7 +599,9 @@ class Evaluation:
 
     def do_choice(self, step: doc.ChoiceStep, answer: Any) -> None:
         option = next((option for option in step.options if option.key == answer.get("option")), None)
-        if self.view["rollable"] and (option is None or not option.game_master):
+        if step.free and step.key == self.rolling:
+            option = None  # new dice take the place of what was chosen
+        if self.view["rollable"] and (option is None or not (step.free or option.game_master)):
             total = self.throw(step.dice)
             option = next(option for option in step.options if option.on and option.on[0] <= total <= option.on[1])
         missing = {item.key: item.needs.message for item in step.options

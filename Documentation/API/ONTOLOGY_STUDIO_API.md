@@ -166,7 +166,7 @@ An entity type may carry `hunt`: how objects of it hunt a quarry together. It is
 
 ### Play Table document
 
-An entity type may carry `play_table`: the states and statuses that a token at the Play Table can have. It is stored, sent, removed and
+An entity type may carry `play_table`: the states and statuses that a token at the Play Table can have, its opposed rolls, how a turn order is made, and the values that an NPC takes from its sheet. It is stored, sent, removed and
 checked like `sheet_layout` (HTTP 422, `Invalid play_table: ...`), and the graph, revision snapshots and bundles include it. The
 member-readable blueprint has the **whole document**, because every member reads and sets statuses. Format:
 [Play Table, Statuses](../Architecture/PLAY_TABLE.md#statuses).

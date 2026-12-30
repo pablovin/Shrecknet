@@ -134,12 +134,13 @@ They change no value and no roll.
   "states": [{"name": "Unhurt", "colour": "#4caf6a"}, {"name": "Dying", "colour": "#c0392b"}],
   "statuses": [{"name": "Prone", "colour": "#d9a03a"}, {"name": "Blinded"}],
   "opposed": [{"rule": "Opposed Roll", "other": ["opponent", "opponent_skill"]}],
-  "order": {"dice": "1d10", "value": "REF"}
+  "order": {"dice": "1d10", "value": "REF"},
+  "card": [{"name": "HP", "property": "Hit Points"}, {"name": "Dodge", "property": "Evasion", "slot": "total"}]
 }
 ```
 
 At most 8 states and 60 statuses, each name at most 40 characters and once in its list whatever the case; `colour` (`#rrggbb`) is optional; the document has at most 20,000 characters.
-`opposed` is for [opposed rolls](#opposed-rolls), `order` for the [turn order](#turn-order). All four are optional.
+`opposed` is for [opposed rolls](#opposed-rolls), `order` for the [turn order](#turn-order), `card` for the values that [an NPC](#preparation) takes from its sheet. All five are optional.
 The table offers the documents of all types of its world together, because a status can be put on anybody. The document is only an offer: a token stores the plain
 word, so any other word is allowed and a token keeps its words when the document changes. How a document is stored, removed, exported and imported:
 [Ontology Studio](../API/ONTOLOGY_STUDIO_API.md#play-table-document). In a world without one, ShreckOS offers four general states and no statuses.
@@ -175,6 +176,10 @@ A Game Master prepares scenes, NPCs and pictures ahead, also while another scene
 - **Deleting a scene** can't be undone and is refused while it lies on the table. Its map goes too, unless another scene uses it or it was revealed. Undo no longer goes back past the point where it was laid.
 - **An NPC** has a name, a picture, a colour, a size and a `card`: values (a name and a number or a few words), rolls (a name and dice as after `/r`), notes and `object_id`, a character sheet in the world's Knowledge Graph.
   There is no game system in it: the values are only text for the Game Master. A quick NPC uses a few values, a full one its sheet.
+  Tokens of one NPC share the sheet, so what each has for itself, such as hit points, belongs on the card. The [document](#statuses) of the rules system names those values in `card`: at most 12, each a `name` on the card (at most 40 characters,
+  once whatever the case), a `property` of the sheet and its `slot` (without it `current_value`). The first type of the world with a `card` counts. When the Game Master chooses a sheet in the form of an NPC, ShreckOS adds these values as the sheet
+  has them at that moment, except a name that the card has already and a property without a value. ShreckWorld only checks the form of the document. Afterwards card and sheet are independent: a hit on the card doesn't change the sheet, and a
+  roll that writes to the sheet doesn't change the card.
   Putting one on a map **copies** all of it to each token, so that each of five wolves has its own hit points, whoever runs the game next has them at hand, and later changes of the NPC leave the map alone.
   ShreckWorld doesn't check `object_id`. The sheet stays an object of the Knowledge Graph with its own [access](../API/KNOWLEDGE_GRAPH_API.md#access): **every member of the world can read it unless it is marked `gm_only`**, and nothing here sets that mark by itself.
   A marked sheet is read by the site role `gm`, administrators and its owner, and by who leads the table [while it lies there](#sheets-at-the-table). While somebody without the role only prepares, they get a 404 for a marked sheet of somebody else.

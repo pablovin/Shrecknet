@@ -29,7 +29,7 @@ Then work through this list. Don't start the next line before the last column is
 | 5 | Write a script that makes the package folder: `system.json`, `blueprints.json`, `rules.json`. Start from the JSON of the recipes and replace names and numbers | `game_rule_engine.validate_document` accepts every rule, and the worked examples come out right with given dice ([Testing](#testing)) |
 | 6 | `python scripts/install_game_system.py <folder> --world "<name>"` | it says how many rules are in play and no `PROBLEMS`; a second run changes nothing |
 | 7 | Enter the example character, open its sheet, click a skill, take damage, heal | every calculated value is the book's, and the sheet lists no layout problem |
-| 8 | Add the [Play Table document](GAME_SYSTEM_RECIPES.md#the-play-table-document): states, statuses, opposed rolls, turn order | at a table a token offers the words, and an opposed roll waits for the other side and falls once |
+| 8 | Add the [Play Table document](GAME_SYSTEM_RECIPES.md#the-play-table-document): states, statuses, opposed rolls, turn order, values of an NPC's card | at a table a token offers the words, and an opposed roll waits for the other side and falls once |
 | 9 | Widen it, one part at a time ([step 7](#7-widen-it-one-slice-at-a-time)) | each part is playable and has worked examples of its own |
 | 10 | `python scripts/export_game_system.py <new folder> --world "<name>" --name "<game> Rule Set v1" --character "<name>"` | it installs into a second, empty world, and the [checklist](#checklist) holds |
 
@@ -51,7 +51,7 @@ is one of it in each world.
 | **Procedure document** | A guided sequence for a stored object: a rest, a level, a year | [Procedures](../Architecture/PROCEDURES.md) | no |
 | **Contest document** | Bouts of two fighters and tournaments | [Contests](../Architecture/CONTESTS.md) | no |
 | **Hunt document** | A group follows a quarry along a track | [Hunts](../Architecture/HUNTS.md) | no |
-| **Play Table document** | The states and statuses that tokens at the table can have, which rules are opposed rolls that the other side has to accept, and how a turn order is made | [Statuses](../Architecture/PLAY_TABLE.md#statuses), [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls), [Turn order](../Architecture/PLAY_TABLE.md#turn-order) | no |
+| **Play Table document** | The states and statuses that tokens at the table can have, which rules are opposed rolls that the other side has to accept, how a turn order is made, and which values an NPC's card takes from its sheet | [Statuses](../Architecture/PLAY_TABLE.md#statuses), [Opposed rolls](../Architecture/PLAY_TABLE.md#opposed-rolls), [Turn order](../Architecture/PLAY_TABLE.md#turn-order) | no |
 
 The blueprint and all documents belong to a **world**. The characters are [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) ("Ledger" in ShreckOS)
 that follow the blueprint. The rules belong to the world too, but only a **published ruleset version that the world has selected** can be rolled

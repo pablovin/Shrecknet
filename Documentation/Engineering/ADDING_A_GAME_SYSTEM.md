@@ -203,8 +203,8 @@ python scripts/install_game_system.py <folder>
 The export takes the blueprints with all their documents and the rules **that are in play**. It names the rules that it leaves out and those that were changed after they were put in play. Shrecknet and
 ShreckWorld must not be older where the package is installed than where it was made.
 
-The installer signs in, asks for the world, adds what is missing, publishes the rules and puts them in play, and imports the characters. It asks before it replaces something. Run it again after
-an update of the package. `--world NAME --yes` runs it without questions, with a token in `SHRECKNET_TOKEN`.
+The installer signs in, asks for the world, adds what is missing, publishes the rules and puts them in play, and imports the characters. It asks before it replaces something. Rules that
+other rules call are replaced first, because a rule is checked against the rules it calls. Run it again after an update of the package. `--world NAME --yes` runs it without questions, with a token in `SHRECKNET_TOKEN`.
 
 Before you give a package away, install it **into an empty world**, from the folder as the other person gets it, and play for a few minutes. That finds what only existed in your own world. Write a short page
 for the people who get it: how to install it, what to try first, what is by hand.

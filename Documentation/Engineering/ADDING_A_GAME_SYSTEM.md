@@ -202,6 +202,9 @@ python scripts/export_game_system.py <new folder> --world "<name>" --name "Rust 
 python scripts/install_game_system.py <folder>
 ```
 
+**On the site** the same package is one zip: ShreckOS, Ontology Studio, **Import a game**. It does what the installer does, with the same questions, and needs no Python. Zip the folder as it is; `README.md` and other files in it are ignored. Both can be used on the same world, and running either
+again changes nothing. The installer remains the way for scripts and for `--yes`. Its steps exist twice, in `scripts/install_game_system.py` and in ShreckOS's `src/features/game-import/installGame.ts`: change both together.
+
 The export takes the blueprints with all their documents and the rules **that are in play**. It names the rules that it leaves out and those that were changed after they were put in play. Shrecknet and
 ShreckWorld must not be older where the package is installed than where it was made.
 

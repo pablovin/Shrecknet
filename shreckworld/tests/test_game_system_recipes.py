@@ -166,6 +166,7 @@ def test_opposed_check_rolls_the_skill_check_for_both(dice, numbers, outcome, re
 
 def test_the_play_table_names_only_what_the_page_has():
     ontology_studio.validate_play_table(PLAY_TABLE)
+    assert PLAY_TABLE["order"]["value"] in {one["property"] for one in PLAY_TABLE["card"]}
     for opposed in PLAY_TABLE["opposed"]:
         assert set(opposed["other"]) < {item["key"] for item in RULES[opposed["rule"]]["inputs"]}
     assert PLAY_TABLE["order"]["value"] in {p["name"] for p in BUNDLE["blueprints"][0]["properties"]}

@@ -371,6 +371,7 @@ A player's click must not ask for an opponent every time, so keep the plain chec
 
 It belongs on the type of the players' characters, as `play_table` ([format](../Architecture/PLAY_TABLE.md#statuses)). `states` say how badly somebody is hurt, from well to dead; `statuses` are everything else that a
 token can have. `opposed` names the rules in which somebody else answers, and in `other` the inputs that the other side fills in. `order` is the initiative: dice plus a value of the sheet.
+`card` names the values that each token of an NPC needs for itself, because five guards share one sheet: hit points, armour, and the value of `order`.
 
 <!-- recipe: play table -->
 ```json
@@ -383,6 +384,7 @@ token can have. `opposed` names the rules in which somebody else answers, and in
     {"name": "Prone", "colour": "#b5793a"}, {"name": "In cover", "colour": "#5f8a4a"}, {"name": "Out of shots", "colour": "#a9adb5"}
   ],
   "opposed": [{"rule": "Opposed Check", "other": ["opponent", "opponent_skill", "opponent_modifier"]}],
-  "order": {"dice": "1d10", "value": "Reflexes"}
+  "order": {"dice": "1d10", "value": "Reflexes"},
+  "card": [{"name": "Health", "property": "Health"}, {"name": "Reflexes", "property": "Reflexes"}]
 }
 ```

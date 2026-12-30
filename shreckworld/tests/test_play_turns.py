@@ -66,6 +66,15 @@ def test_a_rules_system_says_how_the_order_is_made():
         PlayTableDocument(format="shreck-play-table/1", order={"dice": "a sword"})
 
 
+def test_a_rules_system_says_what_the_card_of_an_npc_takes_from_its_sheet():
+    document = PlayTableDocument(format="shreck-play-table/1", card=[{"name": "HP", "property": "Hit Points"}, {"name": "Dodge", "property": "Evasion", "slot": "total"}])
+    assert [(one.name, one.property, one.slot) for one in document.card] == [("HP", "Hit Points", "current_value"), ("Dodge", "Evasion", "total")]
+    assert PlayTableDocument(format="shreck-play-table/1").card == []
+    for wrong in ([{"name": "HP", "property": "Hit Points"}, {"name": "hp", "property": "Armor"}], [{"name": "HP"}], [{"name": f"Value {n}", "property": "HP"} for n in range(13)]):
+        with pytest.raises(ValidationError):
+            PlayTableDocument(format="shreck-play-table/1", card=wrong)
+
+
 def test_the_game_master_makes_the_order_and_ends_every_turn_a_player_their_own(stage):  # noqa: F811
     ben, wolf = stage.token("Ben", "2", x=425, y=525), stage.token("Wolf", x=825, y=525)
     entries = [{"token_id": ben, "score": 5}, {"token_id": wolf, "score": 12}]

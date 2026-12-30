@@ -273,6 +273,8 @@ Art is not generated: players make or bring their own pictures and upload them.
 - **`theme`** (optional): six-digit hex colours `paper`, `ink`, `heading`, `subheading`, `panel`,
   `panel_ink`, `badge`, `badge_ink`. Omitted ones follow the application's theme. The author is
   responsible for readable contrast.
+- **`modifier_steps`** (optional): what the buttons beside the modifier box add and take away, 1 to 3 different whole numbers from 1 to
+  1000. `[1, 2, 4]` gives −4, −2, −1, +1, +2 and +4. Without it they are 5 and 10.
 - **`pages`** (1 to 6): `title` and 1 to 4 `columns`. Several pages are shown as tabs.
 - **`needs`** of a page (optional): what the page is for only once a linked object has it, for example a herd that needs a manor
   with a built horse herd. Until then the page and its tab are greyed out, and `text` says what is missing.
@@ -416,6 +418,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
 - `section` (slice 7) needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS lists the objects among the characters.
 - `needs` of a page needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS ignores it.
+- `modifier_steps` needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS shows ±5 and ±10.
 - `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
 - Pictures need no migration. Deploy Shrecknet before ShreckOS: an older Shrecknet has no upload endpoint and refuses a portrait
   from a Game Master. Uploaded files are in the media folder, which backups include.

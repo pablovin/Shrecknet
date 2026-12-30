@@ -300,6 +300,18 @@ class Draft:
     rolled: list[tuple[str, str, frozenset[str]]] = field(default_factory=list)
     shared: dict[str, set[Any]] = field(default_factory=dict)
 
+    def snapshot(self) -> Draft:
+        """The draft as it is now, for a step that turns out to change nothing. It copies what a step changes in
+        place; a deep copy before each of hundreds of steps would take most of the time of a request."""
+        return replace(
+            self, values=dict(self.values), slots={name: dict(slots) for name, slots in self.slots.items()},
+            entries={name: [dict(entry) for entry in entries] for name, entries in self.entries.items()},
+            objects=[dict(item) for item in self.objects], vars=dict(self.vars), chosen=dict(self.chosen),
+            rounds=dict(self.rounds), marks=dict(self.marks), linked=copy.deepcopy(self.linked) if self.linked else {},
+            results={key: set(found) for key, found in self.results.items()},
+            tested={key: list(found) for key, found in self.tested.items()}, rolled=list(self.rolled),
+            shared={key: set(found) for key, found in self.shared.items()})
+
 
 class View(dict):
     """What the player is shown of one step."""
@@ -543,7 +555,7 @@ class Evaluation:
             return
         view = self.view = View(key=step.key, page=page.key, kind=step.kind, status="done", problems=[],
                                  rollable=_has_dice(step, self.method), rolled=False, needs_roll=False, dice=[])
-        before, agreed = copy.deepcopy(self.draft), len(self.agreed)
+        before, agreed = self.draft.snapshot(), len(self.agreed)
         self.dice = Dice(self.rolls.get(step.key), self.roll if step.key == self.rolling else None,
                          go_on=step.kind == "improve" or (step.kind == "tests" and self.go_on))
         trouble, dice_missing = None, False

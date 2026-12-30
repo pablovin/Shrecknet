@@ -15,7 +15,9 @@ Business rules (Documentation/Architecture/CHARACTER_CREATION.md):
 from __future__ import annotations
 
 import copy
+import json
 from collections.abc import Callable, Iterable, Mapping
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
@@ -65,9 +67,15 @@ def creation_types(session: Session, world: WorldScope) -> list[dict[str, Any]]:
             for row in _types(session, world.active_ontology_id)]
 
 
+@lru_cache(maxsize=16)
+def _parsed(document: str) -> CreationDocument:
+    return CreationDocument.model_validate(json.loads(document))
+
+
 def _document(row: GameCreation) -> CreationDocument:
+    """The draft's own copy of the document. It never changes, and checking a long one takes longer than all its steps."""
     try:
-        return CreationDocument.model_validate(row.document)
+        return _parsed(json.dumps(row.document))
     except ValidationError as exc:
         raise HTTPException(409, "This draft was made with an older kind of creation document. Start a new one.") from exc
 

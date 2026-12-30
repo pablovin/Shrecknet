@@ -69,7 +69,7 @@ def test_a_creation_document_is_stored_edited_and_removed_as_revisions(db):
         studio.update_entity(db, 7, entity, {"creation": {**DOCUMENT, "pages": []}}, 2, "admin")
     assert error.value.status_code == 422 and error.value.detail.startswith("Invalid creation: pages")
     with pytest.raises(HTTPException, match="larger than"):
-        studio.validate_creation({**DOCUMENT, "text": "x" * 200_001})
+        studio.validate_creation({**DOCUMENT, "text": "x" * 500_001})
     db.rollback()
     assert creation_of(studio.update_entity(db, 7, entity, {"creation": None}, 2, "admin")) is None
 

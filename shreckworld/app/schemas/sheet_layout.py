@@ -374,12 +374,16 @@ class SheetLayout(_Strict):
     # Objects of this type stand in a section of their own with this title, not among the characters.
     section: Label | None = None
     theme: Theme = Field(default_factory=Theme)
+    # What the buttons beside the modifier box add and take away. Without it the client uses its own steps.
+    modifier_steps: list[Annotated[int, Field(strict=True, ge=1, le=1000)]] | None = Field(default=None, min_length=1, max_length=3)
     pages: list[Page] = Field(min_length=1, max_length=6)
 
     @model_validator(mode="after")
     def _shallow(self):
         if any(_row_depth(page.columns) > MAX_ROW_DEPTH for page in self.pages):
             raise ValueError(f"rows can be nested at most {MAX_ROW_DEPTH} deep")
+        if self.modifier_steps and len(set(self.modifier_steps)) != len(self.modifier_steps):
+            raise ValueError("modifier_steps must differ")
         return self
 
 

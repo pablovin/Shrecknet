@@ -22,6 +22,7 @@ from app.services import ontology_studio as studio
 LAYOUT = {
     "format": "shreck-sheet-layout/1",
     "section": "Heroes",
+    "modifier_steps": [1, 2, 4],
     "theme": {"paper": "#f6e2c3", "heading": "#9B1C1F"},
     "pages": [{"title": "Hero", "needs": {
         "source": {"relationship": "holds", "entity": "Castle"}, "property": "Rooms",
@@ -107,6 +108,11 @@ def test_a_follow_up_number_may_come_from_the_linked_object():
     (changed(["format"], "shreck-sheet-layout/9"), "format"),
     (changed(["pages"], []), "pages"),
     (changed(["extra"], 1), "extra"),
+    (changed(["modifier_steps"], []), "modifier_steps"),
+    (changed(["modifier_steps"], [1, 2, 3, 4]), "modifier_steps"),
+    (changed(["modifier_steps"], [0]), "modifier_steps"),
+    (changed(["modifier_steps"], [True]), "modifier_steps"),
+    (changed(["modifier_steps"], [2, 2]), "must differ"),
     (changed(["theme", "paper"], "red; background:url(//x)"), "theme.paper"),
     (changed([*BLOCKS, 0], {"type": "script", "html": "<b>"}), "script"),
     (changed([*BLOCKS, 0], {"type": "stats"}), "either 'fields' or 'group'"),

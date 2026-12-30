@@ -240,7 +240,7 @@ Clean up test characters by name (begin them all with the same word), not by dat
 ## Traps
 
 - **One rule per click.** The layout's `roll` names a rule. If that rule isn't in play, the click opens the panel instead, and the sheet lists a layout problem.
-- **A click only rolls when nothing is left to ask.** Number inputs need a default; an opponent can't have one. The input `modifier` takes the sheet's modifier box. Its buttons are ±5 and ±10 in every game, other numbers are typed.
+- **A click only rolls when nothing is left to ask.** Number inputs need a default; an opponent can't have one. The input `modifier` takes the sheet's modifier box. Its buttons are ±5 and ±10 unless the layout names its `modifier_steps`; other numbers are typed.
 - **A rule that writes is refused in contests and hunts**, and the rules that these use aren't offered on the sheet. Write separate ones.
 - **A player can't hurt another player's character.** Let the one who is hit roll "Take a Hit" on their own sheet, or the Game Master do it.
 - **The order of outcomes counts:** the first that fits wins. Put the rare ones first and the one without a condition last.
@@ -261,7 +261,7 @@ First ask whether the game can live without it, or whether a Game Master can do 
 4. Keep documents that are stored already valid. An older server refuses what it doesn't know, so deploy first and change the data afterwards.
 5. Tests, the format's page and the SDK are part of it, as in the [change policy](CHANGE_AND_DOCUMENTATION_POLICY.md).
 
-Known places that still carry the first game's shape: the `tests` step and the d20 templates (roll-under with a critical on the exact number), the phases of a hunt, the steps of the sheet's modifier buttons, and one procedure for each entity type.
+Known places that still carry the first game's shape: the `tests` step and the d20 templates (roll-under with a critical on the exact number), the phases of a hunt, and one procedure for each entity type.
 
 ## Checklist
 

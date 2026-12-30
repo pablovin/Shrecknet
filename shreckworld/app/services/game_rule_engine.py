@@ -874,31 +874,30 @@ def _object_problem(item: Mapping[str, Any], obj: Mapping[str, Any], blueprint: 
     return None
 
 
-def object_types(document: Mapping[str, Any], blueprint: Blueprint) -> dict[str, list[str]]:
-    """The entity types whose objects each `object` input can take, for inputs that can't take every type.
+def _fitting_types(item: Mapping[str, Any], document: Mapping[str, Any], blueprint: Blueprint) -> list[str]:
+    """The entity types whose objects an `object` or `linked` input can take.
 
     A type fits when the input accepts it and it has the properties that the rule needs on it: each
     one found by name that isn't optional, and at least one of each semantic type.
     """
-    found: dict[str, list[str]] = {}
-    for item in document["inputs"]:
-        if item["kind"] != "object":
-            continue
-        needed = [one for one in document["inputs"]
-                  if one["kind"] == "property" and one["object"] == item["key"] and not one.get("optional")]
-        allowed = set(item.get("entity_ids") or [])
+    needed = [one for one in document["inputs"]
+              if one["kind"] == "property" and one["object"] == item["key"] and not one.get("optional")]
+    allowed = set(item.get("entity_ids") or [])
 
-        def fits(entity_id: str) -> bool:
-            if allowed and not allowed & set(blueprint.lineage(entity_id)):
-                return False
-            return all(blueprint.property_named(entity_id, one["property"])[0] is not None if found_by_name(one)
-                       else any(_same_semantic(prop, one) for prop in blueprint.entity_properties(entity_id).values())
-                       for one in needed)
+    def fits(entity_id: str) -> bool:
+        if allowed and not allowed & set(blueprint.lineage(entity_id)):
+            return False
+        return all(blueprint.property_named(entity_id, one["property"])[0] is not None if found_by_name(one)
+                   else any(_same_semantic(prop, one) for prop in blueprint.entity_properties(entity_id).values())
+                   for one in needed)
 
-        types = [entity_id for entity_id in blueprint.entities if fits(entity_id)]
-        if len(types) < len(blueprint.entities):
-            found[item["key"]] = types
-    return found
+    return [entity_id for entity_id in blueprint.entities if fits(entity_id)]
+
+
+def object_types(document: Mapping[str, Any], blueprint: Blueprint) -> dict[str, list[str]]:
+    """The entity types that fit each `object` input, for inputs that can't take every type."""
+    found = {item["key"]: _fitting_types(item, document, blueprint) for item in document["inputs"] if item["kind"] == "object"}
+    return {key: types for key, types in found.items() if len(types) < len(blueprint.entities)}
 
 
 def link_options(item: Mapping[str, Any], source: Mapping[str, Any], blueprint: Blueprint) -> list[dict[str, Any]]:
@@ -915,6 +914,14 @@ def link_options(item: Mapping[str, Any], source: Mapping[str, Any], blueprint: 
             options.append({"object_id": target, "alias": link.get("object_alias") or target,
                             "entity_id": link.get("object_entity_id"), "link_id": link.get("id")})
     return options
+
+
+def fitting_links(item: Mapping[str, Any], document: Mapping[str, Any], source: Mapping[str, Any],
+                  blueprint: Blueprint) -> list[dict[str, Any]]:
+    """The `link_options` that have what the rule needs on them: a character carries a car and a rifle, only one can be driven."""
+    types = set(_fitting_types(item, document, blueprint))
+    return [option for option in link_options(item, source, blueprint)
+            if option["entity_id"] in types or option["entity_id"] not in blueprint.entities]
 
 
 def selected_link(options: list[dict[str, Any]], requested: str | None) -> str | None:
@@ -946,10 +953,11 @@ def input_options(document: Mapping[str, Any], blueprint: Blueprint,
         if item["kind"] != "linked":
             continue
         source = objects.get(item["object"])
-        options = link_options(item, source, blueprint) if source is not None else []
+        options = fitting_links(item, document, source, blueprint) if source is not None else []
         chosen = objects.get(item["key"])
         if source is not None and not options:
-            problems.append(f"{source['alias']} has no link {item['relationship']!r}")
+            problems.append(f"{source['alias']} has no link {item['relationship']!r}"
+                            + (" to an object that this rule can use" if link_options(item, source, blueprint) else ""))
         elif source is not None and requested.get(item["key"]) and chosen is None:
             problems.append(f"The chosen object is not linked to {source['alias']} as {item['relationship']!r}")
         linked.append({"key": item["key"], "label": item["label"], "object": item["object"],

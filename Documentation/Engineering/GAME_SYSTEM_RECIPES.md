@@ -1,7 +1,7 @@
 # Game system recipes
 
 Working JSON for the mechanics that most tabletop games share. The examples form one small invented game, *Rust and Rain*: a
-blueprint, a sheet, eight rules and what the table needs. Copy what fits and change the names and numbers.
+blueprint, a sheet, ten rules and what the table needs. Copy what fits and change the names and numbers.
 
 `shreckworld/tests/test_game_system_recipes.py` reads the JSON from this page, imports it into an empty world and rolls every rule with
 given dice. A marked block that stops working fails that test, so keep the `<!-- recipe: ... -->` comments above the blocks.
@@ -19,6 +19,7 @@ Related pages: [Adding a game system](ADDING_A_GAME_SYSTEM.md) (the whole way, s
 | Dice of a weapon, and something special when enough of them show a number | [Weapon Damage](#weapon-damage-a-sum-and-a-count-of-the-same-dice) |
 | Armour stops damage and wears out; injuries | [Take a Hit](#take-a-hit-armour-health-and-an-injury) |
 | Ammunition, charges, fuel | [Shoot](#shoot-something-is-used-up) |
+| Something works only once each round, scene or day | [Once a round](#once-a-round-count-instead-of-resetting) |
 | Pay experience to raise a skill | [Raise a Skill](#raise-a-skill-paying-with-experience) |
 | Percentile dice, roll under, degrees of success | [Percentile Check](#percentile-check-roll-under-with-degrees) |
 | Advantage and disadvantage | [Advantage Check](#advantage-check-two-dice-one-counts) |
@@ -64,6 +65,10 @@ The file is a [blueprint bundle](../API/ONTOLOGY_STUDIO_API.md#blueprint-bundles
        "value_schema": {"current_value": {"type": "integer", "required": true, "nullable": true}}},
       {"name": "Experience", "data_type": "integer", "definition": {"sheet": {"group": "Status", "order": 22}},
        "value_schema": {"current_value": {"type": "integer", "required": true, "nullable": true}}},
+      {"name": "Round", "data_type": "integer", "definition": {"sheet": {"group": "Status", "order": 24}},
+       "value_schema": {"current_value": {"type": "integer", "required": true, "nullable": true}}},
+      {"name": "Second Wind In", "data_type": "integer", "definition": {"sheet": {"group": "Status", "order": 25}},
+       "value_schema": {"current_value": {"type": "integer", "required": true, "nullable": true}}},
       {"name": "Conditions", "data_type": "json", "cardinality": "many", "definition": {"sheet": {"group": "Status", "order": 23}},
        "value_schema": {"current_value": {"type": "json", "required": true, "nullable": true, "fields": {
          "amount": {"type": "integer", "label": "Amount"}, "reason": {"type": "text", "label": "Reason"}}}}}
@@ -74,7 +79,7 @@ The file is a [blueprint bundle](../API/ONTOLOGY_STUDIO_API.md#blueprint-bundles
           {"type": "stats", "title": "Attributes", "group": "Attributes"},
           {"type": "text", "title": "Status", "fields": [
             "Health", {"property": "Health", "slot": "maximum", "label": "Maximum"}, "Armour", "Experience"]},
-          {"type": "actions", "title": "What happens", "buttons": [{"roll": "Take a Hit"}]}]},
+          {"type": "actions", "title": "What happens", "buttons": [{"roll": "Take a Hit"}, {"roll": "New Round"}, {"roll": "Second Wind"}]}]},
         {"width": 2, "blocks": [
           {"type": "identity"},
           {"type": "list", "title": "Skills", "roll": "Skill Check", "fields": [
@@ -233,6 +238,56 @@ The rule writes on the linked weapon. The outcomes are tried in order, so the em
     {"key": "empty", "label": "Not enough shots", "when": {"lt": [{"var": "left"}, {"var": "used"}]}},
     {"key": "fired", "label": "Fired", "effects": [
       {"op": "set", "property": "shots", "value": {"sub": [{"var": "left"}, {"var": "used"}]}}]}
+  ]
+}
+```
+
+## Once a round: count instead of resetting
+
+A rule can't reset ten things at once, and nothing ends by itself. So don't store "used: yes". Store **in which round it was used**, and let one rule
+count the rounds: whatever carries an older number is free again, also on linked objects, which read the round of their owner. The same works for a scene or a day.
+
+An empty value reads as another number (`-1`) than an empty round (`0`), so the first use works before anybody has counted.
+
+<!-- recipe: rule "New Round" -->
+```json
+{
+  "format": "shreck-rule/1",
+  "inputs": [
+    {"key": "character", "kind": "object", "label": "Character"},
+    {"key": "round", "kind": "property", "label": "Round", "object": "character", "property": "Round"}
+  ],
+  "steps": [
+    {"id": "now", "op": "read", "property": "round", "default": 0}
+  ],
+  "outcomes": [
+    {"key": "next", "label": "Everything can be used again", "effects": [
+      {"op": "set", "property": "round", "value": {"add": [{"var": "now"}, 1]}}]}
+  ]
+}
+```
+
+<!-- recipe: rule "Second Wind" -->
+```json
+{
+  "format": "shreck-rule/1",
+  "inputs": [
+    {"key": "character", "kind": "object", "label": "Character"},
+    {"key": "round", "kind": "property", "label": "Round", "object": "character", "property": "Round"},
+    {"key": "used", "kind": "property", "label": "Second Wind In", "object": "character", "property": "Second Wind In"},
+    {"key": "health", "kind": "property", "label": "Health", "object": "character", "property": "Health"}
+  ],
+  "steps": [
+    {"id": "now", "op": "read", "property": "round", "default": 0},
+    {"id": "last", "op": "read", "property": "used", "default": -1},
+    {"id": "most", "op": "read", "property": "health", "slot": "maximum", "default": 0},
+    {"id": "before", "op": "read", "property": "health", "default": {"var": "most"}}
+  ],
+  "outcomes": [
+    {"key": "used", "label": "Already used in this round", "when": {"eq": [{"var": "now"}, {"var": "last"}]}},
+    {"key": "better", "label": "A breath", "effects": [
+      {"op": "set", "property": "health", "value": {"min": [{"var": "most"}, {"add": [{"var": "before"}, 2]}]}},
+      {"op": "set", "property": "used", "value": {"var": "now"}}]}
   ]
 }
 ```

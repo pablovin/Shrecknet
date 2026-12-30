@@ -427,6 +427,20 @@ def test_object_types_have_what_the_rule_needs():
     assert engine.object_types(named, blueprint()) == {"who": []}
 
 
+def test_linked_choices_have_what_the_rule_needs():
+    document = {"inputs": [{"key": "who", "kind": "object", "label": "Who"},
+                           {"key": "mount", "kind": "linked", "label": "Mount", "object": "who", "relationship": "rides"},
+                           {"key": "glory", "kind": "property", "label": "Glory", "object": "mount", "property": "Glory"}]}
+    source = rider()
+    source["links"].append({**source["links"][0], "id": "link-2", "object_id": "obj-knight", "object_alias": "Kay", "object_entity_id": KNIGHT})
+    options = engine.input_options(document, blueprint(), {"who": source})
+    assert [option["alias"] for option in options["linked"][0]["options"]] == ["Kay"] and options["problems"] == []
+    options = engine.input_options(document, blueprint(), {"who": rider()})
+    assert options["linked"][0]["options"] == [] and "that this rule can use" in options["problems"][0]
+    del document["inputs"][2]
+    assert len(engine.input_options(document, blueprint(), {"who": source})["linked"][0]["options"]) == 2
+
+
 def test_new_templates_are_valid():
     keys = [t["key"] for t in engine.TEMPLATES]
     assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]

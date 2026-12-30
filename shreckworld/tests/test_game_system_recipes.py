@@ -23,7 +23,8 @@ RECIPES = {name: json.loads(text) for name, text in
            re.findall(r"<!-- recipe: ([^\n]+?) -->\s*```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)}
 BUNDLE = RECIPES["blueprints"]
 RULES = {name[len('rule "'):-1]: document for name, document in RECIPES.items() if name.startswith("rule ")}
-VALUES = {"Reflexes": 6, "Body": 5, "Shooting": 4, "Climbing": 0, "Health": 20, "Armour": 7, "Experience": 60, "Conditions": []}
+VALUES = {"Reflexes": 6, "Body": 5, "Shooting": 4, "Climbing": 0, "Health": 20, "Armour": 7, "Experience": 60, "Conditions": [],
+          "Round": None, "Second Wind In": None}
 
 PLAY_TABLE = RECIPES["play table"]
 
@@ -83,7 +84,7 @@ def written(effects) -> dict:
 
 def test_the_page_has_the_recipes():
     assert set(RULES) == {"Skill Check", "Weapon Damage", "Take a Hit", "Shoot", "Raise a Skill", "Percentile Check", "Advantage Check",
-                          "Opposed Check"}
+                          "Opposed Check", "New Round", "Second Wind"}
 
 
 @pytest.mark.parametrize("name", RULES)
@@ -132,6 +133,14 @@ def test_shooting_uses_shots():
     key, _, effects = roll("Shoot", chosen={"shots": "Shots"}, weapon=gun)
     assert key == "fired" and written(effects) == {("Shots", "current_value"): 1}
     assert roll("Shoot", chosen={"shots": "Shots"}, numbers={"used": 3}, weapon=gun)[0::2] == ("empty", [])
+
+
+def test_something_works_once_a_round_and_again_in_the_next():
+    key, _, effects = roll("Second Wind")  # nobody has counted yet
+    assert key == "better" and written(effects) == {("Health", "current_value"): 22, ("Second Wind In", "current_value"): 0}
+    assert roll("Second Wind", **{"Second Wind In": 0})[0::2] == ("used", [])
+    assert written(roll("New Round")[2]) == {("Round", "current_value"): 1}
+    assert roll("Second Wind", **{"Round": 1, "Second Wind In": 0, "Health": 3})[0] == "better"
 
 
 def test_raising_a_skill_costs_experience():
@@ -213,7 +222,8 @@ def services(api, monkeypatch):  # noqa: F811
         if method == "GET" and path.endswith("/export"):
             return files[path.split("/")[-2]]
         if method == "GET":
-            return {"items": [{"alias": alias, "id": alias} for alias in stored if query["search"] in alias]}
+            found = [{"alias": alias, "id": alias} for alias in stored if query.get("search", "") in alias]
+            return {"items": found[query.get("skip", 0):][:query["limit"]], "total": len(found)}
         files[body["file"]["objects"][0]["alias"]] = body["file"]
         names = [item["alias"] for item in body["file"]["objects"]]
         if not body["dry_run"]:
@@ -256,13 +266,19 @@ def install(folder, services, answer=True):
 
 def test_installs_into_an_empty_world_and_changes_nothing_the_second_time(folder, services):
     said, asked = install(folder, services)
-    assert asked == [] and "8 of \"Rust and Rain\"" in said and "PROBLEMS" not in said and "Mo: imported" in said
+    assert asked == [] and "10 of \"Rust and Rain\"" in said and "PROBLEMS" not in said and "Mo: imported" in said
     graph = services[1]("GET", "/api/v1/ontology-studio/worlds/7/ontology")
     assert {e["name"] for e in graph["entities"]} == {"Drifter", "Weapon"}
     assert next(e for e in graph["entities"] if e["name"] == "Drifter")["sheet_layout"]["pages"]
     said, asked = install(folder, services)
     assert asked == [] and "none, they are all here" in said and "already" in said and services[2] == ["Mo"]
     assert services[1]("GET", "/api/v1/ontology-studio/worlds/7/ontology")["revision"] == graph["revision"]
+
+
+def test_finds_a_character_behind_the_first_page_of_names(folder, services):
+    services[2].extend([f"Stranger {n}" for n in range(450)] + ["Mo"])
+    said, _ = install(folder, services)
+    assert "Mo: already here" in said and services[2].count("Mo") == 1
 
 
 def test_asks_before_it_replaces_and_publishes_a_new_version(folder, services):
@@ -340,13 +356,13 @@ def export(folder, services, api, **options):  # noqa: F811
 def test_an_exported_world_is_the_package_again(folder, services, api, tmp_path):  # noqa: F811
     install(folder, services)
     package, said = export(tmp_path / "out", services, api, characters=["Mo"])
-    assert "2 blueprints, 8 rules, 1 characters" in said and "left out" not in said and "CHANGED" not in said
+    assert "2 blueprints, 10 rules, 1 characters" in said and "left out" not in said and "CHANGED" not in said
     assert package.ruleset == "Rust and Rain Rule Set v2"
     assert {rule["name"]: rule["document"] for rule in package.rules} == RULES  # a called rule by its name again
     assert next(b for b in package.blueprints if b["name"] == "Drifter")["play_table"]["opposed"] == PLAY_TABLE["opposed"]
     # In the same world only the ruleset's name is new, and that is asked.
     said, asked = install(tmp_path / "out", services)
-    assert len(asked) == 1 and "8 of \"Rust and Rain Rule Set v2\"" in said
+    assert len(asked) == 1 and "10 of \"Rust and Rain Rule Set v2\"" in said
     with pytest.raises(SystemExit, match="has files already"):
         export(tmp_path / "out", services, api)
 
@@ -362,7 +378,7 @@ def test_the_export_names_what_nobody_has_played_with(folder, services, api, tmp
     services[1]("PUT", f"{path}/{shoot['id']}", {"name": "Shoot", "description": "New", "document": {
         **shoot["document"], "outcomes": shoot["document"]["outcomes"][1:]}, "expected_revision": shoot["revision"]})
     package, said = export(tmp_path / "out", services, api)
-    assert "left out: Draft" in said and "saved version): Shoot" in said and len(package.rules) == 8
+    assert "left out: Draft" in said and "saved version): Shoot" in said and len(package.rules) == 10
     with pytest.raises(SystemExit, match="0 objects"):
         export(tmp_path / "nobody", services, api, characters=["Nobody"])
 

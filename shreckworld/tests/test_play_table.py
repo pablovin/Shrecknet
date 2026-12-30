@@ -309,3 +309,32 @@ def test_the_stream_needs_a_member(table, api):  # noqa: F811
     client, headers, _ = api
     with signed_in("8"):
         assert client.get(table.url + "/events", headers=headers).status_code == 403
+
+
+def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(api, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from app.db.session import session_factory
+    from app.models.play_table import PlayCharacter, PlayMessage
+    from app.services import play_table as service
+
+    def dice(*rolls):
+        return {"sides": 10, "rolls": list(rolls), "total": sum(rolls)}
+
+    def told(run_id, object_id, thrown):
+        with session_factory()() as session:
+            service.log_run(session, SimpleNamespace(id=table_id), SimpleNamespace(
+                id=run_id, actor_id="3", gm_only=False, inputs={}, dice=thrown, rule_name="Check", object_id=object_id, object_alias="Mo",
+                outcome={"key": "success", "label": "Success"}, variables={"result": 21, "target": 13}))
+            line = session.query(PlayMessage).filter_by(idempotency_key=run_id).one()
+            return line.run["result"], line.total, [term["rolls"] for term in line.dice]
+
+    mock_contracts(monkeypatch)
+    client, headers, _ = api
+    table_id = make_table(client, headers)
+    with session_factory()() as session:
+        session.add(PlayCharacter(table_id=table_id, user_id="3", object_id="mo"))
+        session.commit()
+    assert told("one", "mo", [dice(7), dice(), dice()]) == (21, 7, [[7]])
+    assert told("two", "mo", [dice(10), dice(4), dice()]) == (21, None, [[10], [4]])
+    assert told("three", "enemy", [dice(7)]) == (None, 7, [[7]])  # nobody plays it: its numbers stay with the Game Master

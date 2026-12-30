@@ -109,6 +109,7 @@ Names with a meaning for the play sheet:
 
 - The input `modifier` takes the sheet's modifier box. A number input with a default is filled in by a click; the player changes it in the roll panel.
 - A step called `target` is shown as what the roll was made against.
+- A step called `result` is shown as the total: use it where dice and values are added up.
 - The outcome keys `critical`, `success`, `failure` and `fumble` get their own icons and colours. Other keys show their label in a neutral card.
 
 <!-- recipe: rule "Skill Check" -->

@@ -87,10 +87,10 @@ colour of the user's dice, or null. `object_id` is the character whom the user p
 A roll from a character sheet has the name of what was rolled in `text` (or of the rule), and
 
 ```json
-"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "against": null, "event": null}
+"run": {"id": "5b1e...", "object_id": "9f3a...", "character": "Sir Percival", "rule": "Skill Roll", "outcome": {"key": "success", "label": "Success"}, "target": 15, "result": null, "against": null, "event": null}
 ```
 
-`id` is the execution record's, `target` is null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null: the name of its token or its sheet, and empty when players may [not know who it is](../Architecture/PLAY_TABLE.md#opposed-rolls).
+`id` is the execution record's, `target` and `result` (the total with everything added) are null when the rule has no step of that name, and for a character whom no member plays at this table, so that the log doesn't tell an enemy's values. `total` is what the dice show and is null when the rule rolled several times, and `dice` is empty when it rolled none. `against` is the other side of an [opposed roll](#opposed-rolls) that brought a sheet, else null: the name of its token or its sheet, and empty when players may [not know who it is](../Architecture/PLAY_TABLE.md#opposed-rolls).
 Such a line is made by a [live run](../Architecture/GAME_ENGINE_PLAY.md#live-run) with `table_id`, not by an endpoint of the Play Table.
 
 `event` is `{"kind": "contest" or "hunt", "name"}` for a roll in the [tournament or hunt](../Architecture/PLAY_TABLE.md#tournaments-and-hunts) that is on the table, made by the endpoints of contests and hunts. `id` is then only an id of its own,

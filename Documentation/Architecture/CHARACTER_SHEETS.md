@@ -397,6 +397,8 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
   `fumble`. Another key is shown in a neutral card with its label.
 - A pair's roll and check are shown under the side's name ("Lustful"), although the log stores the
   property ("Chaste / Lustful").
+- The big number is the rule's step named `result` (die, skill and modifiers added), with the dice under it. A rule without one shows
+  what the dice came to, when it rolled once.
 - The number rolled against is the rule's step named `target`, as in the d20 templates. A rule
   without one shows the die and the outcome only.
 - Ontology Studio's entity inspector has a **Character sheet layout** editor: the JSON document,

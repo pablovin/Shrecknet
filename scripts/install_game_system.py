@@ -189,7 +189,9 @@ class Installer:
         if not self.ask("Replace them with the package's version?"):
             self.say("Kept. They may roll differently.")
             return found
-        for new, old in stale:
+        # A rule is checked against the rules it calls, so those come first.
+        depth = _call_depths(self.package.rules)
+        for new, old in sorted(stale, key=lambda pair: depth[pair[0]["name"].strip().lower()]):
             self.engine("PUT", f"{path}/rules/{old['id']}", {
                 "name": old["name"], "description": new.get("description") or "", "document": _calls(new["document"], ids),
                 "expected_revision": old["revision"]})
@@ -255,6 +257,17 @@ def _calls(document: dict, ids: dict[str, str]) -> dict:
     steps = [{**step, "rule": ids.get(str(step.get("rule")).strip().lower(), step.get("rule"))} if step.get("op") == "call" else step
              for step in document.get("steps", [])]
     return {**document, "steps": steps} if "steps" in document else document
+
+
+def _call_depths(rules: list[dict]) -> dict[str, int]:
+    """By lower-case name: 0 for a rule that calls none of the package's rules, else one more than the deepest it calls."""
+    called = {rule["name"].strip().lower(): {str(step.get("rule")).strip().lower() for step in rule["document"].get("steps", [])
+                                             if step.get("op") == "call"} for rule in rules}
+
+    def depth(name: str, above: tuple[str, ...] = ()) -> int:
+        return max((depth(rule, (*above, name)) + 1 for rule in called[name] if rule in called and rule not in (*above, name)), default=0)
+
+    return {name: depth(name) for name in called}
 
 
 def sign_in(net: Http) -> None:

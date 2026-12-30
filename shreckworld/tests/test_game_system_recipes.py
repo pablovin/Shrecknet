@@ -302,6 +302,25 @@ def test_rules_that_call_rules_are_not_taken_for_changed_ones(folder, services):
     assert install(folder, services)[1] == []
 
 
+def test_a_called_rule_is_replaced_before_the_rule_that_calls_it(folder, services):
+    def write(key):
+        pack = json.loads((folder / "rules.json").read_text(encoding="utf-8"))
+        rules = [rule for rule in pack["rules"] if rule["name"] not in ("Caller", "Called")]
+        called = {"format": "shreck-rule/1", "inputs": [{"key": "who", "kind": "object", "label": "Who"},
+                  {"key": key, "kind": "property", "label": "Skill", "object": "who", "semantic_type": "Skill"}],
+                  "steps": [], "outcomes": [{"key": "done", "label": "Done"}]}
+        caller = {**called, "inputs": [called["inputs"][0], {**called["inputs"][1], "key": "what"}],
+                  "steps": [{"id": "check", "op": "call", "rule": "Called", "inputs": {"who": "who", key: "what"}}]}
+        pack["rules"] = [{"name": "Caller", "description": "", "document": caller}, {"name": "Called", "description": "", "document": called}, *rules]
+        (folder / "rules.json").write_text(json.dumps(pack), encoding="utf-8")
+
+    write("skill")
+    install(folder, services)
+    write("talent")
+    install(folder, services)
+    assert install(folder, services)[1] == []
+
+
 def export(folder, services, api, **options):  # noqa: F811
     client, headers, _ = api
     said = []

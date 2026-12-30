@@ -107,6 +107,8 @@ step for each further die, up to a depth that the table will never miss.
 
 Names with a meaning for the play sheet:
 
+- A click on a value of a linked object (a weapon's damage in a `table` column) starts a rule only when the rule asks for that value by `semantic_type`. An input that finds it by `property` name
+  is filled in by the rule, so the sheet has nothing to click.
 - The input `modifier` takes the sheet's modifier box. A number input with a default is filled in by a click; the player changes it in the roll panel.
 - A step called `target` is shown as what the roll was made against.
 - A step called `result` is shown as the total: use it where dice and values are added up.

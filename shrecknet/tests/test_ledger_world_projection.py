@@ -69,3 +69,62 @@ async def test_encyclopedia_filters_visible_cards_and_counts_before_pagination(m
     public = await world.encyclopedia(1, actor, "token", visibility="public")
     assert [card.id for card in public.items] == ["public"]
     assert public.items[0].can_edit is False
+
+
+@pytest.mark.asyncio
+async def test_migrated_link_suppression_is_explicit_and_reversible(monkeypatch):
+    from app.schemas.ledger_world import NarrativeLink
+    from app.services import legacy_graph_store
+    from app.services.knowledge_graph_service import KGForbidden
+
+    writes = []
+    viewer = Viewer(1, True)
+
+    async def execute_write(_work, query, **params):
+        writes.append((query, params))
+        return [{"changed": 1}]
+
+    async def require_object(*_args):
+        return {}
+
+    service = ledger_world.LedgerWorld(SimpleNamespace(
+        store=SimpleNamespace(session=SimpleNamespace(execute_write=execute_write)),
+        _object=require_object,
+    ))
+
+    async def scope(*_args):
+        return SimpleNamespace(), viewer
+
+    monkeypatch.setattr(service, "scope", scope)
+    body = NarrativeLink(kind="scene", event_id="scene-1", label="visited")
+    await service.link(7, "knight", body, None, "token", remove=True)
+    assert "WHERE coalesce(r.manual,false)" in writes[-1][0]
+    assert "SET r.suppressed=true" not in writes[-1][0]
+
+    await service.link(7, "knight", body.model_copy(update={"suppress_migrated": True}), None, "token", remove=True)
+    query, params = writes[-1]
+    assert "SET r.suppressed=true" in query
+    assert "size(coalesce(r.legacy_entity_ids,[]))>0" in query
+    assert "REMOVE r.legacy_entity_ids" not in query
+    assert params["world"] == 7 and params["id"] == "knight"
+
+    await service.link(7, "knight", body, None, "token")
+    assert "REMOVE r.suppressed" in writes[-1][0]
+    assert "MERGE" in writes[-1][0]
+
+    viewer = Viewer(2, False)
+    with pytest.raises(KGForbidden):
+        await service.link(7, "knight", body, None, "token", remove=True)
+
+    reads = []
+    async def rows(_session, query, **params):
+        reads.append(query)
+        return []
+
+    monkeypatch.setattr(legacy_graph_store, "rows", rows)
+    await legacy_graph_store.ledger_history(None, 7, "knight", viewer)
+    assert "($sees_all OR NOT coalesce(r.suppressed,false))" in reads[0]
+    await legacy_graph_store.scene_ledgers(None, 7, "scene-1", viewer)
+    assert "AND NOT coalesce(r.suppressed,false)" in reads[-1]
+    await legacy_graph_store.narrative_inventory(None, 7)
+    assert "suppressed" not in reads[-1]  # migration must see the preserved edge

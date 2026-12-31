@@ -59,6 +59,7 @@ class NarrativeLink(BaseModel):
     kind: EventKind
     event_id: str = Field(min_length=1, max_length=200)
     label: str = Field(default="related to", min_length=1, max_length=120)
+    suppress_migrated: bool = False
 
 class NarrativeChoice(BaseModel):
     kind: EventKind

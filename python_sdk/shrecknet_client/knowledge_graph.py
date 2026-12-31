@@ -363,10 +363,10 @@ class KnowledgeGraphAPI:
                                               params={"search":search,"limit":limit})
 
     async def change_narrative_link(self, ontology_id: int, object_id: str, *, kind: str, event_id: str,
-                                    label: str = "related to", remove: bool = False) -> None:
-        """GM/admin only. Removing an explicit association retains any migrated provenance."""
+                                    label: str = "related to", remove: bool = False, suppress_migrated: bool = False) -> None:
+        """GM/admin only. Opt in to hiding a migrated association while retaining its provenance. POST restores it."""
         await self._client.raw_request("DELETE" if remove else "POST", self._path(ontology_id,f"/{object_id}/narrative/links"),
-                                       json={"kind":kind,"event_id":event_id,"label":label})
+                                       json={"kind":kind,"event_id":event_id,"label":label,**({"suppress_migrated":True} if suppress_migrated else {})})
 
     async def gallery(self, ontology_id: int, object_id: str) -> dict[str, Any]:
         return await self._client.raw_request("GET", self._path(ontology_id,f"/{object_id}/gallery"))

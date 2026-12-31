@@ -132,9 +132,10 @@ async def ledger_history(tx, world: int, object_id: str, viewer: Viewer):
         CALL {{ {EVENTS} }}
         MATCH (event)-[r:RELATES_TO_LEDGER]->(o:KGObject {{ontology_id:$world, entity_instance_id:$id}})
         WHERE {_visible("o")} AND ($sees_all OR (NOT coalesce(event.gm_only,false) AND NOT coalesce(scene.gm_only,false)))
+          AND ($sees_all OR NOT coalesce(r.suppressed,false))
         RETURN DISTINCT kind, event.id AS event_id, scene.id AS scene_id, coalesce(event.name,event.id) AS name,
                coalesce(scene.name,scene.id) AS scene_name, coalesce(event.description,'') AS description,
-               coalesce(r.label,'related to') AS label, coalesce(event.source_id,scene.source_id) AS source_id, coalesce(r.manual,false) AS manual
+               coalesce(r.label,'related to') AS label, coalesce(event.source_id,scene.source_id) AS source_id, coalesce(r.manual,false) AS manual, coalesce(r.suppressed,false) AS suppressed
         ORDER BY scene_id,kind,event_id,label
         """, world=world, id=object_id, **viewer.params)
     # Legacy material lives here even if a description did not fit the editable sheet.
@@ -156,6 +157,7 @@ async def scene_ledgers(tx, world: int, scene_id: str, viewer: Viewer):
         WITH event,scene,kind WHERE scene.id=$id
         MATCH (event)-[r:RELATES_TO_LEDGER]->(o:KGObject {{ontology_id:$world}})
         WHERE {_visible("o")} AND ($sees_all OR (NOT coalesce(event.gm_only,false) AND NOT coalesce(scene.gm_only,false)))
+          AND NOT coalesce(r.suppressed,false)
         RETURN DISTINCT o.entity_instance_id AS object_id, o.alias AS alias,
                o.entity_definition_id AS entity_id, event.id AS event_id, kind, r.label AS label
         ORDER BY kind,event_id,alias,object_id,label

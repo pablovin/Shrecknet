@@ -44,8 +44,9 @@ async def test_encyclopedia_filters_visible_cards_and_counts_before_pagination(m
         assert "o.owner_id = $viewer_id" in query
         assert "$visibility='all' OR coalesce(o.gm_only,false)=($visibility='gm_only')" in query
         visible = [row for row in objects if not row["gm_only"] or params["sees_all"] or row["owner_id"] == params["viewer_id"]]
-        selected = [row for row in visible if params["visibility"] == "all"
-                    or row["gm_only"] == (params["visibility"] == "gm_only")]
+        selected = [row for row in visible if (params["visibility"] == "all"
+                    or row["gm_only"] == (params["visibility"] == "gm_only")) and
+                    (not params["mine"] or row["owner_id"] == params["viewer_id"] or row["id"] in params["my_assignments"])]
         if "count(o) AS count" in query:
             return [{"entity_id": kind, "count": sum(row["entity_id"] == kind for row in selected)}
                     for kind in {row["entity_id"] for row in selected}]
@@ -53,7 +54,7 @@ async def test_encyclopedia_filters_visible_cards_and_counts_before_pagination(m
 
     monkeypatch.setattr(ledger_world, "rows", rows)
     actor = SimpleNamespace(id=2)
-    kg = SimpleNamespace(store=SimpleNamespace(session=None), _viewer=lambda user: Viewer(user.id, False),
+    kg = SimpleNamespace(store=SimpleNamespace(session=None), assigned=frozenset(), _viewer=lambda user: Viewer(user.id, False),
                          _can_edit=lambda card, user: card["owner_id"] == user.id,
                          _can_change_values=lambda card, user: card["owner_id"] == user.id)
     world = ledger_world.LedgerWorld(kg)
@@ -69,6 +70,11 @@ async def test_encyclopedia_filters_visible_cards_and_counts_before_pagination(m
     public = await world.encyclopedia(1, actor, "token", visibility="public")
     assert [card.id for card in public.items] == ["public"]
     assert public.items[0].can_edit is False
+    mine = await world.encyclopedia(1, actor, "token", mine=True)
+    assert [card.id for card in mine.items] == ["own"]
+    kg.assigned = frozenset({"public"})
+    mine = await world.encyclopedia(1, actor, "token", mine=True)
+    assert {card.id for card in mine.items} == {"own", "public"}
 
 
 @pytest.mark.asyncio

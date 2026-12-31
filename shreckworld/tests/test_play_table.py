@@ -80,7 +80,7 @@ def test_what_cannot_be_rolled_is_explained(text):
 
 def test_the_game_master_changes_from_session_to_session(table):
     room = table.read().json()
-    assert room["gm_user_id"] is None and room["can_choose_game_master"] and not room["messages"]
+    assert room["gm_user_id"] == "1" and room["can_choose_game_master"] and not room["messages"]
     assert [(seat["user_id"], seat["role"], seat["online"]) for seat in room["seats"]] == [("1", "gm", False), ("2", "player", False), ("3", "player", False)]
     with signed_in("3"):
         assert table.choose("3").status_code == 403
@@ -126,7 +126,7 @@ def test_the_table_lends_its_sheets_to_who_leads_it(table, monkeypatch):
         with signed_in(user):
             return table.client.get(f"{table.url}/lent-sheets", headers=table.headers).json()
     nothing = {"ontology_id": 7, "sheets": [], "members": []}
-    assert table.play("2", "obj-percival").status_code == 200 and lent() == nothing  # nobody leads yet
+    assert table.play("2", "obj-percival").status_code == 200 and lent()["sheets"] == ["obj-percival"]  # creator leads immediately
     assert table.choose("3").status_code == 200
     with signed_in("3"):
         for name in ("The ford", "The cave"):
@@ -338,3 +338,43 @@ def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(ap
     assert told("one", "mo", [dice(7), dice(), dice()]) == (21, 7, [[7]])
     assert told("two", "mo", [dice(10), dice(4), dice()]) == (21, None, [[10], [4]])
     assert told("three", "enemy", [dice(7)]) == (None, 7, [[7]])  # nobody plays it: its numbers stay with the Game Master
+
+
+def test_explicit_ledger_assignments_are_private_world_scoped_and_revocable(table, monkeypatch):
+    from types import SimpleNamespace
+    def read_object(ontology_id, object_id, token, **context):
+        assert ontology_id == 7
+        if object_id == "foreign":
+            raise HTTPException(404, "Not in this world")
+        return SimpleNamespace(id=object_id, owner_id=1, gm_only=object_id == "secret")
+    monkeypatch.setattr("app.integrations.knowledge_graph.read_object", read_object)
+    base = f"{BASE}/{table.id}"
+    url = base + "/members/2/ledger-assignments"
+    scope = "/api/v1/shrecktables/ontologies/7/ledger-access"
+    def put(ids, confirm=False):
+        return table.client.put(url, headers=table.headers, json={"object_ids":ids, "confirm_private":confirm})
+    def access(path=scope):
+        return table.client.get(path, headers=table.headers).json()
+    with signed_in("2"):
+        assert put(["knight"]).status_code == 403
+    assert put(["foreign"]).status_code == 404
+    assert put(["knight", "secret"]).status_code == 409
+    assert put(["knight", "secret", "knight"], True).json() == {"object_ids":["knight","secret"]}
+    assert put(["knight", "secret"]).status_code == 200
+    with signed_in("2"):
+        assert {item["object_id"] for item in access()["assignments"]} == {"knight","secret"}
+        assert not access(scope.replace("/7/", "/8/"))["assignments"]
+        assert table.read().json()["seats"][1]["assigned_object_ids"] == ["knight","secret"]
+        assert table.play("2", "unassigned").status_code == 403
+        assert table.play("2", "secret").status_code == 200
+    with signed_in("3"):
+        assert not access()["assignments"]
+        assert not table.read().json()["seats"][1]["assigned_object_ids"]
+        assert not access(scope + f"?table_id={table.id}")["managed_object_ids"]
+    assert put(["knight"]).status_code == 200
+    with signed_in("2"):
+        assert [item["object_id"] for item in access()["assignments"]] == ["knight"]
+        assert table.read().json()["seats"][1]["object_id"] is None
+    assert table.client.delete(base + "/members/2", headers=table.headers).status_code == 204
+    with signed_in("2"):
+        assert not access()["assignments"]

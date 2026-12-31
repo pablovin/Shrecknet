@@ -54,6 +54,16 @@ def create_schema() -> None:
     with engine.begin() as connection:
         if "shrecktables" in inspector.get_table_names():
             connection.execute(text("UPDATE shrecktables SET auto_notes = TRUE, auto_transcript = TRUE WHERE auto_notes = FALSE OR auto_transcript = FALSE"))
+        if "play_tables" in inspector.get_table_names():
+            connection.execute(text("""
+                INSERT INTO play_tables (table_id, gm_user_id)
+                SELECT t.id, (SELECT m.user_id FROM shrecktables_members m
+                    WHERE m.table_id=t.id AND m.role='gm' ORDER BY m.id LIMIT 1)
+                FROM shrecktables t
+                WHERE t.status='active' AND EXISTS (SELECT 1 FROM shrecktables_members m
+                    WHERE m.table_id=t.id AND m.role='gm')
+                AND NOT EXISTS (SELECT 1 FROM play_tables p WHERE p.table_id=t.id)
+            """))
         if "shrecktables_sessions" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("shrecktables_sessions")}
             for name, definition in {"google_event_calendar_id": "VARCHAR(255)", "google_event_connection_id": "VARCHAR(36)", "meet_policy_version": "INTEGER NOT NULL DEFAULT 0"}.items():

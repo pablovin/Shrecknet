@@ -22,7 +22,7 @@ from app.models.game_engine import GameExecution
 from app.models.play_table import PlayCharacter, PlayMessage, PlayTable, PlayToken
 from app.models.shrecktables import Table
 from app.schemas.play_table import ActivityWrite, MessageRead, MessageWrite, RoomRead
-from app.services import dice_colours, play_activities
+from app.services import dice_colours, play_activities, ledger_assignments
 from app.services.game_rules import ObjectReader, roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
@@ -67,11 +67,15 @@ def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:
     guests = sorted(online - members.keys())
     colours = dice_colours.of(session, [*members, *guests])
     characters = dict(session.execute(select(PlayCharacter.user_id, PlayCharacter.object_id).where(PlayCharacter.table_id == table.id)).all())
+    grants = [(user, obj) for user, obj in ledger_assignments.member_grants(session, table.id)] if table.status == "active" else []
     return {
         "table_id": table.id, "gm_user_id": gm_user_id, "is_game_master": principal.user_id == gm_user_id,
         "can_choose_game_master": may_prepare(table, gm_user_id, principal), "activity": play_activities.on_table(session, table.id),
         "seats": [{"user_id": user_id, "role": members.get(user_id, "guest"), "online": user_id in online,
-                   "colour": colours.get(user_id), "object_id": characters.get(user_id)} for user_id in [*members, *guests]],
+                   "colour": colours.get(user_id), "object_id": characters.get(user_id) if (
+                       principal.user_id in {user_id, gm_user_id} or (user_id, characters.get(user_id)) not in grants) else None,
+                   "assigned_object_ids": [obj for user, obj in grants if user == user_id]
+                   if principal.user_id in {user_id, gm_user_id} else []} for user_id in [*members, *guests]],
     }
 
 
@@ -114,7 +118,12 @@ def choose_character(session: Session, table: Table, user_id: str, object_id: st
         if row is not None:
             session.delete(row)
     else:
-        read_object(table.ontology_id, object_id, token)  # refuses what doesn't exist or this user may not know of
+        obj = read_object(table.ontology_id, object_id, token)
+        # Old seat selection remains a convenience with no grant. A player with a
+        # managed roster may select only their granted records or their own objects.
+        assigned = {ident for user, ident in ledger_assignments.member_grants(session, table.id) if user == user_id}
+        if assigned and object_id not in assigned and str(getattr(obj, "owner_id", None)) != user_id:
+            raise HTTPException(403, "Choose an assigned or owned Ledger")
         session.merge(PlayCharacter(table_id=table.id, user_id=user_id, object_id=object_id))
     session.commit()
     live_tables.tell(table.id, "room")
@@ -248,7 +257,8 @@ def _terms(rolled: Sequence[Mapping[str, Any]]) -> tuple[list[dict], int | None]
 def _known_number(session: Session, table_id: int, object_id: str | None, number: Any) -> int | None:
     """A number of an enemy is nobody's business; those of the members' characters are known to all."""
     ours = object_id and session.scalar(select(PlayCharacter.user_id).where(PlayCharacter.table_id == table_id, PlayCharacter.object_id == object_id).limit(1))
-    return number if ours and type(number) is int else None
+    assigned = object_id and any(ident == object_id for _, ident in ledger_assignments.member_grants(session, table_id))
+    return number if (ours or assigned) and type(number) is int else None
 
 
 def _sent(session: Session, table_id: int, user_id: str, key: str) -> PlayMessage | None:

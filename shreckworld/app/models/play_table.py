@@ -13,7 +13,7 @@ from app.db.base import Base
 
 
 class PlayTable(Base):
-    """What is on the table. One for each ShreckTable, made when somebody first becomes its Game Master."""
+    """What is on the table. One for each ShreckTable; initialized with the table creator."""
 
     __tablename__ = "play_tables"
 

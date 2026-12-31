@@ -64,17 +64,20 @@ class Viewer:
     user_id: int
     sees_all: bool
     table: TableSheets = NO_TABLE
+    assigned: frozenset[str] = frozenset()
 
     @property
     def params(self) -> dict[str, Any]:
         """What `_visible` needs in every query."""
         return {"viewer_id": self.user_id, "sees_all": self.sees_all,
-                "table_sheets": list(self.table.sheets), "table_members": list(self.table.members)}
+                "table_sheets": list(self.table.sheets), "table_members": list(self.table.members),
+                "assigned_sheets": sorted(self.assigned)}
 
 
 def _visible(node: str) -> str:
     """The Cypher condition that the viewer of `Viewer.params` may see this node."""
     return (f"(NOT coalesce({node}.gm_only, false) OR $sees_all OR coalesce({node}.owner_id = $viewer_id, false)"
+            f" OR {node}.entity_instance_id IN $assigned_sheets"
             f" OR coalesce({node}.entity_instance_id IN $table_sheets AND {node}.owner_id IN $table_members, false))")
 
 

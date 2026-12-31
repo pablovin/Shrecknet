@@ -46,6 +46,7 @@ async def get_knowledge_graph_service(
     graph_session: AsyncNeo4jSession = Depends(get_neo4j_session),
 ) -> KnowledgeGraphService:
     service = KnowledgeGraphService(sql_session, KnowledgeGraphStore(graph_session))
+    await service.load_assignments(ontology_id, token, table_id)
     if table_id is not None:
         await _call(service.borrow_from(table_id, ontology_id, token))
     return service
@@ -267,11 +268,11 @@ async def scene_related_ledgers(ontology_id: int, scene_id: str, token: str = De
 @router.get("/encyclopedia", response_model=LedgerEncyclopedia)
 async def encyclopedia(ontology_id: int, search: str = Query(default="", max_length=200),
                        entity_id: list[str] | None = Query(default=None, max_length=100),
-                       visibility: LedgerVisibility = "all",
+                       visibility: LedgerVisibility = "all", mine: bool = False,
                        skip: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
                        token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
                        service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
-    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit,visibility))
+    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit,visibility,mine))
 
 
 @router.get("/world-graph", response_model=LedgerWorldGraph)

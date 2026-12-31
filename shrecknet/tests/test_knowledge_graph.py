@@ -197,6 +197,7 @@ class FakeStore:
     @staticmethod
     def _visible(node, viewer):
         return (not node.get("gm_only") or viewer.sees_all or node["owner_id"] == viewer.user_id
+                or node["entity_instance_id"] in viewer.assigned
                 or viewer.table.lends({"id": node["entity_instance_id"], "owner_id": node["owner_id"]}))
 
     async def get(self, ontology_id, object_id, viewer):
@@ -1147,3 +1148,29 @@ async def test_every_read_of_the_store_asks_for_the_mark():
         assert (params["viewer_id"], params["sees_all"], params["table_sheets"], params["table_members"]) == (5, False, ["a"], [6])
         assert "entity_instance_id IN $table_sheets AND" in query
     assert "coalesce(t.gm_only" in asked[-1][0]
+
+@pytest.mark.asyncio
+async def test_multiple_ledger_grants_are_mechanical_only_and_revocable(world):
+    service = world["service"]
+    first = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="First", gm_only=True), actor=OWNER, token="t")
+    second = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="Second"), actor=OWNER, token="t")
+    hidden = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="Unassigned", gm_only=True), actor=OWNER, token="t")
+    service.assigned = frozenset({first.id, second.id})
+    for obj in (first, second):
+        seen = await service.get_object(7, obj.id, actor=OTHER, token="t")
+        assert seen.can_change_values and not seen.can_edit
+        assert not seen.can_change_portrait and not seen.can_change_visibility
+        edited = await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=1, values={SWORD:{"current_value":8}}), actor=OTHER, token="t")
+        assert edited.owner_id == OWNER.id and edited.values[SWORD]["current_value"] == 8
+        for change in ({"alias":"Stolen"}, {"gm_only":False}, {"node_avatar_url":"/media/stolen.png"}):
+            with pytest.raises(KGForbidden):
+                await service.update_object(7, obj.id, KGObjectUpdate(expected_revision=2, **change), actor=OTHER, token="t")
+        with pytest.raises(KGForbidden):
+            await service.delete_object(7, obj.id, actor=OTHER)
+    with pytest.raises(KGNotFound):
+        await service.get_object(7, hidden.id, actor=OTHER, token="t")
+    service.assigned = frozenset({second.id})
+    with pytest.raises(KGNotFound):
+        await service.get_object(7, first.id, actor=OTHER, token="t")
+    assert (await service.get_object(7, second.id, actor=OTHER, token="t")).can_change_values
+    assert (await service.get_object(7, first.id, actor=OWNER, token="t")).can_edit

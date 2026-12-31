@@ -125,6 +125,7 @@ class SeatRead(BaseModel):
     online: bool
     colour: str | None = Field(description="Of the user's dice.")
     object_id: str | None = Field(description="Whom the user plays here: an object of the world's Knowledge Graph.")
+    assigned_object_ids: list[str] = Field(default_factory=list, description="Explicit grants, shown only to the member and active GM.")
 
 
 class ActivityRead(BaseModel):

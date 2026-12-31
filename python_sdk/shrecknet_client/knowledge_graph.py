@@ -78,6 +78,8 @@ class KnowledgeGraphObject(BaseModel):
     can_edit: bool
     # Also true for Game Masters, who may change the values, the pictures and `gm_only` (and nothing else) of any object.
     can_change_values: bool = False
+    can_change_portrait: bool = False
+    can_change_visibility: bool = False
     # Only Game Masters, admins and the owner can see it; for everybody else it doesn't exist.
     gm_only: bool = False
     revision: int
@@ -345,9 +347,11 @@ class KnowledgeGraphAPI:
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers")
 
     async def encyclopedia(self, ontology_id: int, *, search: str = "", entity_ids: list[str] | None = None,
-                           skip: int = 0, limit: int = 30, visibility: str = "all") -> dict[str, Any]:
+                           skip: int = 0, limit: int = 30, visibility: str = "all", mine: bool = False) -> dict[str, Any]:
         """Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts."""
         params: dict[str, Any] = {"search": search, "skip": skip, "limit": limit}
+        if mine:
+            params["mine"] = True
         if visibility != "all":
             params["visibility"] = visibility
         if entity_ids:

@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from shreckconfig import load_cors_policy
-from fastapi.staticfiles import StaticFiles
+from app.services.media_service import PublicMediaFiles
 
 from app.api.routers import (
     agents,
@@ -369,7 +369,7 @@ media_root = Path(settings.media_root)
 media_root.mkdir(parents=True, exist_ok=True)
 app.mount(
     settings.media_base_url,
-    StaticFiles(directory=str(media_root), html=False),
+    PublicMediaFiles(directory=str(media_root), html=False),
     name="media",
 )
 

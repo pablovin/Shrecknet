@@ -39,9 +39,11 @@ class AsyncShrecknetClient:
             headers["Authorization"] = f"Bearer {self.token}"
         return headers
 
-    async def raw_request(self, method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None, headers: dict[str, str] | None = None, files: dict | None = None) -> Any:
+    async def raw_request(self, method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None, headers: dict[str, str] | None = None, files: dict | None = None, raw_content: bool = False) -> Any:
         """Execute a raw HTTP request and map Shrecknet errors to SDK exceptions."""
         response = await self._client.request(method=method, url=path, params=params, json=json, headers={**self._headers(), **(headers or {})}, files=files)
+        if raw_content and 200 <= response.status_code < 300:
+            return response.content
         detail = None
         try:
             payload = response.json()

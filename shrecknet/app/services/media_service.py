@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
+from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from app.core.config_store import get_settings
@@ -22,6 +23,20 @@ MAX_PICTURE_SIZE = (1200, 1600)
 MAX_BACKDROP_SIZE = (1920, 1600)
 MAX_PICTURE_PIXELS = 50_000_000
 PICTURE_QUALITY = 85
+SCENE_GALLERY_DIRECTORY = "_scene_gallery"
+
+
+class PublicMediaFiles(StaticFiles):
+    """Never serve protected scene gallery bytes via the public media mount."""
+
+    def lookup_path(self, path: str):
+        if SCENE_GALLERY_DIRECTORY in Path(os.path.normpath(path)).parts:
+            return "", None
+        full_path, stat = super().lookup_path(path)
+        if stat is not None and SCENE_GALLERY_DIRECTORY in Path(full_path).resolve().parts:
+            return "", None
+        return full_path, stat
+
 
 
 class ImageValidationError(ValueError):

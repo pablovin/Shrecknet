@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from neo4j import AsyncSession as AsyncNeo4jSession
 
 from app.api.deps import get_current_user, get_media_service, oauth2_scheme
@@ -29,6 +30,8 @@ from app.schemas.legacy_graph_migration import (
 from app.services.knowledge_graph_store import KnowledgeGraphStore
 from app.services.media_service import MediaService
 from app.services.ledger_world import LedgerWorld
+from app.schemas.scene_dossier import SceneDossierRead, SceneGallery, SceneGalleryUpdate, SceneGalleryReuse
+from app.services.scene_dossier import SceneDossier
 from app.schemas.ledger_world import (
     ContextKind, GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerVisibility, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
 )
@@ -330,3 +333,44 @@ async def remove_gallery_image(ontology_id: int, object_id: str, image_id: str,
                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
     await _call(LedgerWorld(service).remove_image(ontology_id,object_id,image_id,user,token))
     return Response(status_code=204)
+
+
+# Scene dossiers retain the original Scene/Milestone identities. All permissions
+# are enforced by the same world-scoped service, including protected image bytes.
+
+@router.get("/scenes/{scene_id}/dossier", response_model=SceneDossierRead)
+async def scene_dossier(ontology_id: int, scene_id: str, token: str = Depends(oauth2_scheme),
+                        user: User = Depends(get_current_user),
+                        service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(SceneDossier(service).read(ontology_id, scene_id, user, token))
+
+
+@router.post("/scenes/{scene_id}/gallery", response_model=SceneGallery, status_code=201)
+async def scene_gallery_upload(ontology_id: int, scene_id: str, file: UploadFile = File(),
+                               expected_revision: int = Form(ge=0), token: str = Depends(oauth2_scheme),
+                               user: User = Depends(get_current_user), media: MediaService = Depends(get_media_service),
+                               service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(SceneDossier(service).upload(ontology_id, scene_id, user, token, file, media, expected_revision))
+
+
+@router.post("/scenes/{scene_id}/gallery/reuse", response_model=SceneGallery, status_code=201)
+async def scene_gallery_reuse(ontology_id: int, scene_id: str, payload: SceneGalleryReuse,
+                              token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                              service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(SceneDossier(service).reuse(ontology_id, scene_id, user, token, payload))
+
+
+@router.patch("/scenes/{scene_id}/gallery", response_model=SceneGallery)
+async def scene_gallery_edit(ontology_id: int, scene_id: str, payload: SceneGalleryUpdate,
+                             token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                             service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(SceneDossier(service).update(ontology_id, scene_id, user, token, payload))
+
+
+@router.get("/scenes/{scene_id}/gallery/{image_id}/content", response_class=FileResponse)
+async def scene_gallery_content(ontology_id: int, scene_id: str, image_id: str,
+                                token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                media: MediaService = Depends(get_media_service),
+                                service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    path = await _call(SceneDossier(service).content(ontology_id, scene_id, image_id, user, token, media))
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, no-store"})

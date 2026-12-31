@@ -3106,18 +3106,20 @@ class OntologyInstanceService:
         return references
 
     async def _scene_graph_perspectives(
-        self, *, scene_id: str, include_private: bool
+        self, *, scene_id: str, include_private: bool, ontology_id: int | None = None
     ) -> list[SceneGraphPerspective]:
         result = await self.graph_session.run(
             """
-            MATCH (agent:CharacterAgent)-[:HAS_PERSPECTIVE]->(perspective:ScenePerspective)-[:PROJECTS_ON]->(:Scene {id:$scene_id})
-            WHERE $include_private OR coalesce(agent.visibility, 'private') = 'public'
+            MATCH (agent:CharacterAgent)-[:HAS_PERSPECTIVE]->(perspective:ScenePerspective)-[:PROJECTS_ON]->(scene:Scene {id:$scene_id})
+            WHERE ($ontology_id IS NULL OR (toInteger(scene.ontology_id)=$ontology_id
+              AND toInteger(perspective.ontology_id)=$ontology_id AND toInteger(agent.ontology_id)=$ontology_id))
+              AND ($include_private OR coalesce(agent.visibility, 'private') = 'public')
             RETURN agent, perspective,
                    [(perspective)-[:EVOKES]->(emotion) | properties(emotion)] AS emotions,
                    [(perspective)-[:FORMS_BELIEF]->(belief) | properties(belief)] AS beliefs,
                    [(perspective)-[:HAS_IMPACT]->(impact) | properties(impact)] AS impacts
             ORDER BY perspective.created_at ASC, perspective.id ASC
-            """, scene_id=scene_id, include_private=include_private,
+            """, scene_id=scene_id, include_private=include_private, ontology_id=ontology_id,
         )
         perspectives: list[SceneGraphPerspective] = []
         async for row in result:

@@ -20,6 +20,10 @@ def _fake_docker(monkeypatch, *, gpu_available: bool):
             return SimpleNamespace(returncode=0 if gpu_available else 1)
         if command[:2] == ["docker", "compose"]:
             compose_environments.append(kwargs.get("env", {}))
+            if "ps" in command:
+                return SimpleNamespace(returncode=0, stdout="container-id\n", stderr="")
+        if command[:2] == ["docker", "inspect"]:
+            return SimpleNamespace(returncode=0, stdout="healthy\n", stderr="")
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(compose_up.subprocess, "run", run)
@@ -35,6 +39,18 @@ def test_launcher_uses_cuda_overlay_when_docker_can_access_gpu(tmp_path, monkeyp
         "up", "--build",
     ]
     assert compose_environments[-1]["COMPOSE_BAKE"] == "true"
+
+
+@pytest.mark.parametrize(
+    ("launcher", "expected"),
+    [
+        ("run.sh", "exec python3 scripts/compose_up.py --build \"$@\""),
+        ("run.bat", "py -3 scripts\\compose_up.py --build %*"),
+    ],
+)
+def test_shortcut_launchers_use_gpu_aware_launcher(launcher, expected):
+    root = Path(__file__).resolve().parents[2]
+    assert expected in (root / launcher).read_text()
 
 
 def test_launcher_uses_cpu_stack_when_auto_parser_has_no_gpu(tmp_path, monkeypatch):
@@ -55,11 +71,13 @@ def test_launcher_applies_source_migration_only_when_requested(tmp_path, monkeyp
     config_path.write_text('{"parser_device":"auto","embedding_device":"cpu"}')
 
     assert compose_up.main(["--build", "--apply_source_migration"], root=tmp_path) == 0
-    assert commands[-2] == ["docker", "compose", "-f", "docker-compose.yml", "up", "--build", "-d"]
-    assert commands[-1] == [
+    assert [
+        "docker", "compose", "-f", "docker-compose.yml", "up", "--build", "-d",
+    ] in commands
+    assert [
         "docker", "compose", "-f", "docker-compose.yml", "exec", "-T", "shreckworld_api",
         "python", "scripts/migrate_graph_scene_sources.py", "--apply",
-    ]
+    ] in commands
 
 
 def test_launcher_does_not_apply_source_migration_after_failed_startup(tmp_path, monkeypatch):

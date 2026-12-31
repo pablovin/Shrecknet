@@ -128,6 +128,9 @@ Shortcut launchers:
 - `./run.sh` (Linux/macOS)
 - `run.bat` (Windows)
 
+Both shortcut launchers route through `scripts/compose_up.py`, which detects
+Docker NVIDIA GPU access and selects the GPU or CPU Compose configuration.
+
 To preview and optionally migrate legacy ShreckRPG tables and sessions into
 ShreckTables while starting the repository stack, add
 `--migrate-shrecktables` to the launcher, for example:

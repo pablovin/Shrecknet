@@ -388,3 +388,35 @@ class KnowledgeGraphAPI:
 
     async def remove_gallery_image(self, ontology_id: int, object_id: str, image_id: str) -> None:
         await self._client.raw_request("DELETE",self._path(ontology_id,f"/{object_id}/gallery/{image_id}"))
+
+    @staticmethod
+    def _scene_path(ontology_id: int, scene_id: str, suffix: str) -> str:
+        from urllib.parse import quote
+        return f"/knowledge-graph/ontologies/{ontology_id}/scenes/{quote(scene_id, safe='')}/{suffix}"
+
+    async def scene_dossier(self, ontology_id: int, scene_id: str) -> dict[str, Any]:
+        """Read a scene, ordered milestones, canonical Ledgers, visible gallery and perspectives."""
+        return await self._client.raw_request("GET", self._scene_path(ontology_id, scene_id, "dossier"))
+
+    async def upload_scene_image(self, ontology_id: int, scene_id: str, content: bytes, *,
+                                 expected_revision: int, filename: str = "picture") -> dict[str, Any]:
+        """Upload GM-only artwork; publish and caption it with update_scene_gallery."""
+        return await self._client.raw_request("POST", self._scene_path(ontology_id, scene_id, "gallery"),
+            files={"file": (filename, content), "expected_revision": (None, str(expected_revision))})
+
+    async def reuse_scene_image(self, ontology_id: int, scene_id: str, *, object_id: str,
+                                image_id: str, expected_revision: int) -> dict[str, Any]:
+        return await self._client.raw_request("POST", self._scene_path(ontology_id, scene_id, "gallery/reuse"),
+            json={"object_id": object_id, "image_id": image_id, "expected_revision": expected_revision})
+
+    async def update_scene_gallery(self, ontology_id: int, scene_id: str, *, expected_revision: int,
+                                   images: list[dict[str, Any]], cover_id: str | None = None) -> dict[str, Any]:
+        """Replace ordered image metadata; omitting an image removes only its scene association."""
+        return await self._client.raw_request("PATCH", self._scene_path(ontology_id, scene_id, "gallery"),
+            json={"expected_revision": expected_revision, "images": images, "cover_id": cover_id})
+
+    async def scene_image_content(self, ontology_id: int, scene_id: str, image_id: str) -> bytes:
+        """Fetch protected WebP bytes using the caller's current authentication."""
+        from urllib.parse import quote
+        return await self._client.raw_request("GET", self._scene_path(ontology_id, scene_id,
+            f"gallery/{quote(image_id, safe='')}/content"), raw_content=True)

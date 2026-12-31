@@ -159,6 +159,7 @@ async def scene_ledgers(tx, world: int, scene_id: str, viewer: Viewer):
         WHERE {_visible("o")} AND ($sees_all OR (NOT coalesce(event.gm_only,false) AND NOT coalesce(scene.gm_only,false)))
           AND NOT coalesce(r.suppressed,false)
         RETURN DISTINCT o.entity_instance_id AS object_id, o.alias AS alias,
-               o.entity_definition_id AS entity_id, event.id AS event_id, kind, r.label AS label
+               o.entity_definition_id AS entity_id, event.id AS event_id, kind, coalesce(r.label,'related to') AS label,
+               left(coalesce(o.text,''),400) AS description,o.node_avatar_url AS image_url
         ORDER BY kind,event_id,alias,object_id,label
         """, world=world, id=scene_id, **viewer.params)

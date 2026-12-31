@@ -398,3 +398,52 @@ GET /knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers lists
 visible Ledger associations for the scene and its milestones. Each association
 identifies the originating event and original relation label. Ledger history reads
 the same edges in reverse and retains direct source IDs for navigation.
+
+## Canonical Scene Dossier (Ledger-based)
+
+Use `GET /knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/dossier` for the
+player-facing scene. The original Scene is the narrative owner; milestones are
+ordered fine-grained events (including disconnected events), not independent
+pages. The response includes the original descriptions and source IDs, visible
+previous/next scenes, canonical `RELATES_TO_LEDGER` connections for both scene
+and milestones, the scene gallery and the existing Character Agent perspectives.
+No legacy `RELATES_TO` entity references are returned. Existing scene and source
+APIs remain compatible. Private agent perspectives retain the existing
+administrator-only policy.
+
+`can_edit` is true for the existing world GM/site-administrator role policy.
+Use the existing Ledger narrative link POST/DELETE endpoints to add or remove
+connections; `suppress_migrated: true` retains migrated-edge provenance.
+
+### Scene gallery
+
+The gallery is stored on the original Scene node, with no new Milestone nodes or
+duplicate pictures. All endpoints are scoped to the same world and scene.
+Gallery metadata consists of a revision, one cover ID, and an ordered array of
+images with IDs, captions, GM-only flag, optional milestone ID, optional related
+Ledger IDs, creation time and optional source Ledger/image IDs.
+
+- `POST …/scenes/{scene_id}/gallery`: multipart file and `expected_revision`.
+- `POST …/scenes/{scene_id}/gallery/reuse`: JSON `object_id`, `image_id`,
+  `expected_revision`; references an existing Ledger gallery attachment without
+  copying its bytes.
+- `PATCH …/scenes/{scene_id}/gallery`: JSON `expected_revision`, `cover_id`
+  and ordered `images` metadata (`id`, `caption`, `gm_only`, `milestone_id`,
+  `ledger_ids`). Omit an ID to remove its association. A stale revision yields
+  HTTP 409; a foreign milestone or unrelated Ledger is rejected. At most 100
+  photos per scene.
+- `GET …/scenes/{scene_id}/gallery/{image_id}/content`: authenticated WebP,
+  private/no-store caching. New uploads use the existing validated picture
+  pipeline (up to 1920 × 1600); new uploads/reuses start GM-only until published.
+
+A player receives only accessible scenes, milestones and Ledgers. Gallery entries
+with private flags or inaccessible tags are omitted; reused images also require
+access to their original gallery/context. If the selected cover is not visible,
+the first visible photo is used. New files are stored under the persisted media
+root's `_scene_gallery` directory and the public media mount denies access to it,
+including symlinks. Reverse proxies must continue proxying media to Shrecknet
+and must not expose that private directory directly. Previously public Ledger
+images remain public at their original URLs; reuse does not retroactively revoke
+an original public URL. Removing an image association does not delete media.
+The metadata change is additive and existing scenes start with an empty gallery;
+no migration or deletion of the legacy graph is necessary.

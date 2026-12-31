@@ -121,3 +121,13 @@ The encyclopedia method accepts `mine=True` to return only records owned by
 or explicitly assigned to the caller. `KGObject` exposes
 `can_change_values`, `can_change_portrait`, and `can_change_visibility`
 separately from `can_edit` (ownership-level rights).
+
+### Scene dossier and gallery
+
+`scene_dossier(world, scene_id)` returns the canonical scene, chronological
+milestones, Ledger connections, visible gallery and agent perspectives.
+GM/admin clients call `upload_scene_image`, `reuse_scene_image` and
+`update_scene_gallery` with the latest gallery revision; the latter saves ordered
+captions, visibility flags, milestone and Ledger tags, and the cover. Read bytes
+with `scene_image_content` (authenticated). New photos start private; gallery
+deletion removes only the scene association.

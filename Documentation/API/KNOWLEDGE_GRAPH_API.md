@@ -508,3 +508,16 @@ Narrative history now includes `manual` on events and `can_edit_narrative` on th
 include an optional `object_avatar_url`. Source navigation uses the existing authorized Stories reader.
 The old graph, legacy archive routes, Architect and Elder are deliberately unchanged; the frontend
 World Encyclopedia and World Graph now use the canonical read projections instead.
+
+### Reversible Ledger narrative associations
+
+GM/admin callers can explicitly hide a migrated narrative association from the new
+Ledger with `DELETE /knowledge-graph/ontologies/{world}/objects/{object}/narrative/links`
+and body `{"kind":"scene","event_id":"…","label":"visited","suppress_migrated":true}`.
+Manual-only edges are deleted; migrated edges are marked suppressed rather than
+deleted, and retain all migration provenance. The default DELETE (without the flag)
+still removes only a manual addition. Suppressed edges are omitted from the world
+graph and scene-to-Ledger listings. The object's narrative response includes
+`suppressed_events` for GM/admin only; POST with the original kind, event ID and label
+restores the edge. Repeated migration sees the existing edge and does not restore it.
+No legacy nodes, links or source text are modified; no database migration is required.

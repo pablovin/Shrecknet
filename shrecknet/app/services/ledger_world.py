@@ -71,7 +71,7 @@ class LedgerWorld:
         events = await rows(self.session, f"""
             CALL {{ {EVENTS} }}
             MATCH (event)-[r:RELATES_TO_LEDGER]->(o:KGObject {{ontology_id:$world}})
-            WHERE o.entity_instance_id IN $ids AND {_visible("o")} AND {EVENT_VISIBLE}
+            WHERE o.entity_instance_id IN $ids AND {_visible("o")} AND {EVENT_VISIBLE} AND NOT coalesce(r.suppressed,false)
             RETURN DISTINCT kind,event.id AS event_id,scene.id AS scene_id,
               coalesce(event.name,event.id) AS name,coalesce(scene.name,scene.id) AS scene_name,
               scene.source_id AS scene_source,coalesce(event.source_id,scene.source_id) AS source_id,
@@ -100,14 +100,22 @@ class LedgerWorld:
         label=payload.label.strip()
         if not label:
             raise KGInvalid("A relationship label is required")
-        # A manual association augments the existing migrated edge. Removing it never removes legacy provenance.
-        operation = """MATCH (event)-[r:RELATES_TO_LEDGER {label:$label}]->(o)
-          WHERE coalesce(r.manual,false)
-          FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))>0 THEN [1] ELSE [] END | REMOVE r.manual)
-          FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))=0 THEN [1] ELSE [] END | DELETE r)""" if remove else """
-          MERGE (event)-[r:RELATES_TO_LEDGER {label:$label}]->(o)
-          ON CREATE SET r.created_at=$now
-          SET r.manual=true"""
+        # Default DELETE still removes only a manual addition. The Ledger editor can explicitly
+        # suppress a migrated edge, retaining its provenance and preventing migration from reviving it.
+        if remove and payload.suppress_migrated:
+            operation = """MATCH (event)-[r:RELATES_TO_LEDGER {label:$label}]->(o)
+              FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))>0 THEN [1] ELSE [] END |
+                SET r.suppressed=true REMOVE r.manual)
+              FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))=0 THEN [1] ELSE [] END | DELETE r)"""
+        elif remove:
+            operation = """MATCH (event)-[r:RELATES_TO_LEDGER {label:$label}]->(o)
+              WHERE coalesce(r.manual,false)
+              FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))>0 THEN [1] ELSE [] END | REMOVE r.manual)
+              FOREACH (_ IN CASE WHEN size(coalesce(r.legacy_entity_ids,[]))=0 THEN [1] ELSE [] END | DELETE r)"""
+        else:
+            operation = """MERGE (event)-[r:RELATES_TO_LEDGER {label:$label}]->(o)
+              ON CREATE SET r.created_at=$now
+              SET r.manual=true REMOVE r.suppressed"""
         found = await self.session.execute_write(rows, f"""
             CALL {{ {EVENTS} }}
             WITH DISTINCT event,kind WHERE kind=$kind AND event.id=$event_id

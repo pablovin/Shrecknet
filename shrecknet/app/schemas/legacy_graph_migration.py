@@ -125,6 +125,7 @@ class LedgerEvent(BaseModel):
 
 class LedgerNarrative(BaseModel):
     events: list[LedgerEvent]
+    suppressed_events: list[LedgerEvent] = Field(default_factory=list)
     legacy_sources: list[LegacySource]
     can_edit_narrative: bool = False
 

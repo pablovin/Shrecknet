@@ -96,3 +96,23 @@ narrative = await kg.preview_legacy_narrative(ontology_id)
 All migration endpoints require an administrator. A fresh preview is mandatory if the
 state changes. For ordinary world readers, narrative(ontology_id, object_id) and
 scene_ledgers(ontology_id, scene_id) return authorized narrative associations.
+
+## World discovery and lore
+
+`encyclopedia(ontology_id, search="", entity_ids=None, skip=0, limit=30)` returns visible cards and counts;
+`world_graph(ontology_id, limit=2000)` returns a bounded graph (check `truncated`).
+
+`narrative_events(ontology_id, search="", limit=60)` lists visible narrative contexts.
+`change_narrative_link(ontology_id, object_id, kind=..., event_id=..., label=..., remove=False)`
+adds/removes explicit GM/admin associations, preserving migrated ones.
+
+`gallery(ontology_id, object_id)`, `add_gallery_image(ontology_id, object_id, content, filename=..., caption=...,
+context_kind=None, context_id=None)` and `remove_gallery_image(ontology_id, object_id, image_id)`
+manage images without altering the representative portrait or mechanical values.
+
+```python
+page = await client.knowledge_graph.encyclopedia(world_id, search="Knight")
+graph = await client.knowledge_graph.world_graph(world_id)
+for record in page["items"]:
+    pictures = await client.knowledge_graph.gallery(world_id, record["id"])
+```

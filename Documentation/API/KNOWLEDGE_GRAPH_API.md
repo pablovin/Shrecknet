@@ -482,3 +482,29 @@ data or indiscriminately remove merged Ledger objects.
 
 The Python SDK exposes these operations in KnowledgeGraphAPI; see
 [SDK reference](../../python_sdk/docs/reference/knowledge-graph.md).
+
+## Player-facing World Encyclopedia and World Graph
+
+All paths below are under `/knowledge-graph/ontologies/{ontology_id}`. These projections require
+world membership through the member-readable Blueprint and respect existing Ledger and narrative GM-only
+permissions. They read the original Ledger IDs, not copied instances.
+
+| Method and path | Contract |
+|---|---|
+| GET `/encyclopedia` | `search` (name, description, visible migrated lore), repeatable `entity_id`, `skip`, `limit` (1–100). Returns `items` (id, entity_id, alias, 400-character description, image_url), `total`, `counts` by visible type for the search before type filtering, `blueprint_revision`. |
+| GET `/world-graph` | `limit` (default 2000, max 5000 Ledger nodes). Returns `ontology_id,nodes,edges,truncated`. Namespace `ledger:`, `scene:`, `milestone:`; Ledger page_id is the real object id, milestone page_id is the parent scene id. Includes visible KG_RELATES, RELATES_TO_LEDGER, parent-scene edges and narrative source ids. 20,000 Ledger edges and 5,000 narrative associations max, with explicit truncation. No old graph entities. |
+| GET `/narrative-events` | Search accessible scene/milestone names, limit 1–100. Returns kind, event_id, scene_id, name, scene_name. |
+| POST/DELETE `/objects/{id}/narrative/links` | JSON `kind,event_id,label`. GM/admin only; validates same-world event and object. Adds a manual association with MERGE; removes only manual associations, preserving any migrated references. 204. |
+| GET `/objects/{id}/gallery` | `can_edit, images` (id, url, caption, context_kind, context_id, created_at), excludes pictures with hidden/deleted associated context. |
+| POST `/objects/{id}/gallery` | Multipart `file,caption,context_kind?,context_id?`. Existing media validation; up to 100 images per Ledger. Context is optional and must identify an accessible same-world Ledger, scene or milestone. |
+| DELETE `/objects/{id}/gallery/{image_id}` | Removes the association, not the shared media file. 204. |
+
+Gallery metadata is an atomic bounded list of serialized image records on the existing KGObject, with separate
+locking from sheet revision edits. No schema migration or new graph identities are required. Gallery-bearing
+objects are not automatically swept as discarded items. The representative portrait stays in `node_avatar_url`;
+the dossier also displays original migrated images without rewriting them. Gallery is world-specific lore,
+not yet part of portable character exports. The existing media-serving policy applies to the actual URLs.
+Narrative history now includes `manual` on events and `can_edit_narrative` on the response. Linked objects now
+include an optional `object_avatar_url`. Source navigation uses the existing authorized Stories reader.
+The old graph, legacy archive routes, Architect and Elder are deliberately unchanged; the frontend
+World Encyclopedia and World Graph now use the canonical read projections instead.

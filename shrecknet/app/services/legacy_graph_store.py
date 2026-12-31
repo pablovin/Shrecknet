@@ -134,7 +134,7 @@ async def ledger_history(tx, world: int, object_id: str, viewer: Viewer):
         WHERE {_visible("o")} AND ($sees_all OR (NOT coalesce(event.gm_only,false) AND NOT coalesce(scene.gm_only,false)))
         RETURN DISTINCT kind, event.id AS event_id, scene.id AS scene_id, coalesce(event.name,event.id) AS name,
                coalesce(scene.name,scene.id) AS scene_name, coalesce(event.description,'') AS description,
-               r.label AS label, coalesce(event.source_id,scene.source_id) AS source_id
+               coalesce(r.label,'related to') AS label, coalesce(event.source_id,scene.source_id) AS source_id, coalesce(r.manual,false) AS manual
         ORDER BY scene_id,kind,event_id,label
         """, world=world, id=object_id, **viewer.params)
     # Legacy material lives here even if a description did not fit the editable sheet.

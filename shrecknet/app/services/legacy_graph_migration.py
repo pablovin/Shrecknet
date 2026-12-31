@@ -148,7 +148,7 @@ class LegacyGraphMigration:
         await self.kg._blueprint(world, token)
         await self.kg._object(world, object_id, actor)
         events, sources = await store.ledger_history(self.session, world, object_id, self.kg._viewer(actor))
-        return LedgerNarrative(events=events, legacy_sources=sources)
+        return LedgerNarrative(events=events, legacy_sources=sources, can_edit_narrative=self.kg._viewer(actor).sees_all)
 
     async def related_ledgers(self, world, scene_id, actor, token):
         await self.kg._require_ontology(world)

@@ -74,6 +74,7 @@ class KGLinkRead(BaseModel):
     object_id: str = Field(description="The object at the other end of the link.")
     object_alias: str | None = None
     object_entity_id: str | None = None
+    object_avatar_url: str | None = None
     created_at: str | None = None
 
 

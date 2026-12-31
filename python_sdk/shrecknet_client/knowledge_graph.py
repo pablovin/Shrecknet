@@ -38,6 +38,7 @@ class KnowledgeGraphLink(BaseModel):
     object_id: str
     object_alias: str | None = None
     object_entity_id: str | None = None
+    object_avatar_url: str | None = None
     created_at: str | None = None
 
 
@@ -342,3 +343,42 @@ class KnowledgeGraphAPI:
     async def scene_ledgers(self, ontology_id: int, scene_id: str) -> list[dict[str, Any]]:
         """Visible Ledger associations on a scene and its milestones."""
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers")
+
+    async def encyclopedia(self, ontology_id: int, *, search: str = "", entity_ids: list[str] | None = None,
+                           skip: int = 0, limit: int = 30) -> dict[str, Any]:
+        """Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts."""
+        params: dict[str, Any] = {"search": search, "skip": skip, "limit": limit}
+        if entity_ids:
+            params["entity_id"] = entity_ids
+        return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/encyclopedia", params=params)
+
+    async def world_graph(self, ontology_id: int, *, limit: int = 2000) -> dict[str, Any]:
+        """Canonical Ledger and narrative projection; check truncated before treating it as complete."""
+        return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/world-graph", params={"limit":limit})
+
+    async def narrative_events(self, ontology_id: int, *, search: str = "", limit: int = 60) -> list[dict[str, Any]]:
+        return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/narrative-events",
+                                              params={"search":search,"limit":limit})
+
+    async def change_narrative_link(self, ontology_id: int, object_id: str, *, kind: str, event_id: str,
+                                    label: str = "related to", remove: bool = False) -> None:
+        """GM/admin only. Removing an explicit association retains any migrated provenance."""
+        await self._client.raw_request("DELETE" if remove else "POST", self._path(ontology_id,f"/{object_id}/narrative/links"),
+                                       json={"kind":kind,"event_id":event_id,"label":label})
+
+    async def gallery(self, ontology_id: int, object_id: str) -> dict[str, Any]:
+        return await self._client.raw_request("GET", self._path(ontology_id,f"/{object_id}/gallery"))
+
+    async def add_gallery_image(self, ontology_id: int, object_id: str, content: bytes, *,
+                                filename: str = "picture", caption: str = "", context_kind: str | None = None,
+                                context_id: str | None = None) -> dict[str, Any]:
+        """Upload an image with an optional same-world Ledger, scene or milestone context."""
+        fields: dict[str, Any] = {"file":(filename,content),"caption":(None,caption)}
+        if context_kind is not None:
+            fields["context_kind"]=(None,context_kind)
+        if context_id is not None:
+            fields["context_id"]=(None,context_id)
+        return await self._client.raw_request("POST",self._path(ontology_id,f"/{object_id}/gallery"),files=fields)
+
+    async def remove_gallery_image(self, ontology_id: int, object_id: str, image_id: str) -> None:
+        await self._client.raw_request("DELETE",self._path(ontology_id,f"/{object_id}/gallery/{image_id}"))

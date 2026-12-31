@@ -202,11 +202,11 @@ class KnowledgeGraphStore:
         """The object's links in both directions, without those whose other end this viewer may not see."""
         result = await self.session.run(
             f"""MATCH (o:KGObject {{entity_instance_id:$id, ontology_id:$ontology_id}})-[r:KG_RELATES]-(other:KGObject)
-            WHERE {_visible("other")}
+            WHERE other.ontology_id=$ontology_id AND {_visible("other")}
             RETURN r.id AS id, r.relationship_id AS relationship_id, r.name AS name, r.created_at AS created_at,
                    CASE WHEN startNode(r) = o THEN 'outgoing' ELSE 'incoming' END AS direction,
                    other.entity_instance_id AS object_id, other.alias AS object_alias,
-                   other.entity_definition_id AS object_entity_id
+                   other.entity_definition_id AS object_entity_id, other.node_avatar_url AS object_avatar_url
             ORDER BY direction DESC, r.name, other.alias, r.id""", id=object_id, ontology_id=ontology_id, **viewer.params)
         return [dict(row) async for row in result]
 
@@ -260,9 +260,9 @@ class KnowledgeGraphStore:
         """
         async def work(tx):
             row = await (await tx.run(
-                """MATCH (o:KGObject) WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
+                """MATCH (o:KGObject) WHERE o.let_go_at < $before AND size(coalesce(o.gallery_images,[]))=0 AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
                 WITH o LIMIT $limit SET o._kg_lock = true
-                WITH o WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
+                WITH o WHERE o.let_go_at < $before AND size(coalesce(o.gallery_images,[]))=0 AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
                 WITH o, o.entity_instance_id AS id DELETE o RETURN collect(id) AS ids""",
                 before=before, limit=SWEEP_LIMIT)).single()
             return list(row["ids"]) if row else []

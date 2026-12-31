@@ -28,6 +28,10 @@ from app.schemas.legacy_graph_migration import (
 )
 from app.services.knowledge_graph_store import KnowledgeGraphStore
 from app.services.media_service import MediaService
+from app.services.ledger_world import LedgerWorld
+from app.schemas.ledger_world import (
+    ContextKind, GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
+)
 
 router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["knowledge-graph"])
 
@@ -258,3 +262,69 @@ async def scene_related_ledgers(ontology_id: int, scene_id: str, token: str = De
                                 user: User = Depends(get_current_user),
                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
     return await _call(LegacyGraphMigration(service).related_ledgers(ontology_id, scene_id, user, token))
+
+# Player-facing, canonical Ledger projections; no legacy entity reads or duplicate objects.
+@router.get("/encyclopedia", response_model=LedgerEncyclopedia)
+async def encyclopedia(ontology_id: int, search: str = Query(default="", max_length=200),
+                       entity_id: list[str] | None = Query(default=None, max_length=100),
+                       skip: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
+                       token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                       service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit))
+
+
+@router.get("/world-graph", response_model=LedgerWorldGraph)
+async def ledger_world_graph(ontology_id: int, limit: int = Query(default=2000, ge=1, le=5000),
+                             token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                             service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LedgerWorld(service).graph(ontology_id,user,token,limit))
+
+
+@router.get("/narrative-events", response_model=list[NarrativeChoice])
+async def ledger_narrative_events(ontology_id: int, search: str = Query(default="", max_length=200),
+                                  limit: int = Query(default=60, ge=1, le=100),
+                                  token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                  service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LedgerWorld(service).choices(ontology_id,user,token,search,limit))
+
+
+@router.post("/objects/{object_id}/narrative/links", status_code=204)
+async def add_narrative_link(ontology_id: int, object_id: str, payload: NarrativeLink,
+                             token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                             service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    await _call(LedgerWorld(service).link(ontology_id,object_id,payload,user,token))
+    return Response(status_code=204)
+
+
+@router.delete("/objects/{object_id}/narrative/links", status_code=204)
+async def remove_narrative_link(ontology_id: int, object_id: str, payload: NarrativeLink,
+                                token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    await _call(LedgerWorld(service).link(ontology_id,object_id,payload,user,token,remove=True))
+    return Response(status_code=204)
+
+
+@router.get("/objects/{object_id}/gallery", response_model=LedgerGallery)
+async def ledger_gallery(ontology_id: int, object_id: str, token: str = Depends(oauth2_scheme),
+                         user: User = Depends(get_current_user),
+                         service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LedgerWorld(service).gallery(ontology_id,object_id,user,token))
+
+
+@router.post("/objects/{object_id}/gallery", response_model=GalleryImage, status_code=201)
+async def add_gallery_image(ontology_id: int, object_id: str, file: UploadFile = File(...),
+                             caption: str = Form(default="", max_length=1000),
+                             context_kind: ContextKind | None = Form(default=None),
+                             context_id: str | None = Form(default=None,max_length=200),
+                             token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                             service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+                             media: MediaService = Depends(get_media_service)):
+    return await _call(LedgerWorld(service).add_image(ontology_id,object_id,file,caption,context_kind,context_id,media,user,token))
+
+
+@router.delete("/objects/{object_id}/gallery/{image_id}", status_code=204)
+async def remove_gallery_image(ontology_id: int, object_id: str, image_id: str,
+                                token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    await _call(LedgerWorld(service).remove_image(ontology_id,object_id,image_id,user,token))
+    return Response(status_code=204)

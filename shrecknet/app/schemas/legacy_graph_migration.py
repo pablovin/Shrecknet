@@ -120,11 +120,13 @@ class LedgerEvent(BaseModel):
     description: str = ""
     label: str
     source_id: str | None = None
+    manual: bool = False
 
 
 class LedgerNarrative(BaseModel):
     events: list[LedgerEvent]
     legacy_sources: list[LegacySource]
+    can_edit_narrative: bool = False
 
 
 class SceneLedger(BaseModel):

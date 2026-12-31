@@ -11,6 +11,20 @@ OBJECT = {
     "created_at": "2026-12-16T00:00:00Z", "updated_at": "2026-12-16T00:00:00Z",
 }
 
+@pytest.mark.asyncio
+async def test_encyclopedia_sends_visibility_filter_only_when_requested():
+    sent = []
+
+    async def request(method, path, **kwargs):
+        sent.append((method, path, kwargs["params"]))
+        return {}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    await api.encyclopedia(3)
+    await api.encyclopedia(3, entity_ids=["knight"], visibility="gm_only")
+    assert sent[0][2] == {"search": "", "skip": 0, "limit": 30}
+    assert sent[1][2] == {"search": "", "skip": 0, "limit": 30, "entity_id": ["knight"], "visibility": "gm_only"}
+
 
 @pytest.mark.asyncio
 async def test_update_sends_only_what_is_given():

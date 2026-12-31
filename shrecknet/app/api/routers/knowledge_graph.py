@@ -30,7 +30,7 @@ from app.services.knowledge_graph_store import KnowledgeGraphStore
 from app.services.media_service import MediaService
 from app.services.ledger_world import LedgerWorld
 from app.schemas.ledger_world import (
-    ContextKind, GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
+    ContextKind, GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerVisibility, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
 )
 
 router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["knowledge-graph"])
@@ -267,10 +267,11 @@ async def scene_related_ledgers(ontology_id: int, scene_id: str, token: str = De
 @router.get("/encyclopedia", response_model=LedgerEncyclopedia)
 async def encyclopedia(ontology_id: int, search: str = Query(default="", max_length=200),
                        entity_id: list[str] | None = Query(default=None, max_length=100),
+                       visibility: LedgerVisibility = "all",
                        skip: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
                        token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
                        service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
-    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit))
+    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit,visibility))
 
 
 @router.get("/world-graph", response_model=LedgerWorldGraph)

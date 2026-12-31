@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 EventKind = Literal["scene", "milestone"]
 ContextKind = Literal["ledger", "scene", "milestone"]
+LedgerVisibility = Literal["all", "public", "gm_only"]
 
 class LedgerCard(BaseModel):
     id: str
@@ -11,6 +12,9 @@ class LedgerCard(BaseModel):
     alias: str
     description: str = ""
     image_url: str | None = None
+    gm_only: bool
+    can_edit: bool
+    can_change_values: bool
 
 class LedgerEncyclopedia(BaseModel):
     items: list[LedgerCard]

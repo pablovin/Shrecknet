@@ -4,7 +4,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from app.schemas.ledger_world import (
-    GalleryImage, LedgerEncyclopedia, LedgerGallery, NarrativeChoice, NarrativeLink,
+    GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerVisibility, NarrativeChoice, NarrativeLink,
 )
 from app.services.knowledge_graph_service import KGForbidden, KGInvalid, KGNotFound, PICTURE_CATEGORY, ImageValidationError, _now
 from app.services.knowledge_graph_store import _visible
@@ -26,10 +26,13 @@ class LedgerWorld:
         bp = await self.kg._blueprint(world, token)
         return bp, self.kg._viewer(actor)
 
-    async def encyclopedia(self, world, actor, token, search="", entity_ids=None, skip=0, limit=30):
+    async def encyclopedia(self, world, actor, token, search="", entity_ids=None, skip=0, limit=30,
+                           visibility: LedgerVisibility = "all"):
         bp, viewer = await self.scope(world, actor, token)
-        params = dict(world=world, search=search.strip().lower(), types=entity_ids, skip=skip, limit=limit, **viewer.params)
+        params = dict(world=world, search=search.strip().lower(), types=entity_ids, skip=skip, limit=limit,
+                      visibility=visibility, **viewer.params)
         where = f"""o.ontology_id=$world AND {_visible("o")} AND
+            ($visibility='all' OR coalesce(o.gm_only,false)=($visibility='gm_only')) AND
             ($search='' OR toLower(coalesce(o.alias,'')) CONTAINS $search OR toLower(coalesce(o.text,'')) CONTAINS $search
             OR EXISTS {{
                 MATCH (m:KGLegacyMigration {{ontology_id:$world}})
@@ -42,7 +45,11 @@ class LedgerWorld:
         counts = {r["entity_id"]: r["count"] for r in counts}
         cards = await rows(self.session, f"""
             MATCH (o:KGObject) WHERE {where} AND ($types IS NULL OR o.entity_definition_id IN $types)
-            RETURN {CARD} ORDER BY toLower(alias),id SKIP $skip LIMIT $limit""", **params)
+            RETURN {CARD}, coalesce(o.gm_only,false) AS gm_only, o.owner_id AS owner_id
+            ORDER BY toLower(alias),id SKIP $skip LIMIT $limit""", **params)
+        for card in cards:
+            card["can_edit"] = self.kg._can_edit(card, actor)
+            card["can_change_values"] = self.kg._can_change_values(card, actor)
         total = sum(v for k,v in counts.items() if not entity_ids or k in entity_ids)
         return LedgerEncyclopedia(items=cards,total=total,counts=counts,blueprint_revision=bp.revision)
 

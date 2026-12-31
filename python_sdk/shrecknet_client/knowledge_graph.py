@@ -345,9 +345,11 @@ class KnowledgeGraphAPI:
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers")
 
     async def encyclopedia(self, ontology_id: int, *, search: str = "", entity_ids: list[str] | None = None,
-                           skip: int = 0, limit: int = 30) -> dict[str, Any]:
+                           skip: int = 0, limit: int = 30, visibility: str = "all") -> dict[str, Any]:
         """Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts."""
         params: dict[str, Any] = {"search": search, "skip": skip, "limit": limit}
+        if visibility != "all":
+            params["visibility"] = visibility
         if entity_ids:
             params["entity_id"] = entity_ids
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/encyclopedia", params=params)

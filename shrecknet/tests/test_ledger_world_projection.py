@@ -1,5 +1,11 @@
 """Pure projection invariants, independent of Neo4j and HTTP."""
+from types import SimpleNamespace
+
+import pytest
+
+from app.services import ledger_world
 from app.services.ledger_world_projection import world_graph
+from app.services.knowledge_graph_store import Viewer
 
 def test_namespaces_deduplicate_and_preserve_milestone_parent():
     objects=[{"id":"same","entity_id":"knight","alias":"Sir Knight","image_url":"/image.png"},
@@ -20,3 +26,46 @@ def test_isolated_ledger_is_not_dropped():
     graph=world_graph(3,[{"id":"one","entity_id":"item","alias":"Sword"}],[],[])
     assert graph.nodes[0].id=="ledger:one"
     assert graph.edges==[] and not graph.truncated
+
+
+@pytest.mark.asyncio
+async def test_encyclopedia_filters_visible_cards_and_counts_before_pagination(monkeypatch):
+    objects = [
+        {"id": "public", "entity_id": "knight", "alias": "Public", "description": "", "image_url": None,
+         "owner_id": 1, "gm_only": False},
+        {"id": "own", "entity_id": "knight", "alias": "Own", "description": "", "image_url": None,
+         "owner_id": 2, "gm_only": True},
+        {"id": "hidden", "entity_id": "horse", "alias": "Hidden", "description": "", "image_url": None,
+         "owner_id": 3, "gm_only": True},
+    ]
+
+    async def rows(_session, query, **params):
+        assert "o.ontology_id=$world" in query
+        assert "o.owner_id = $viewer_id" in query
+        assert "$visibility='all' OR coalesce(o.gm_only,false)=($visibility='gm_only')" in query
+        visible = [row for row in objects if not row["gm_only"] or params["sees_all"] or row["owner_id"] == params["viewer_id"]]
+        selected = [row for row in visible if params["visibility"] == "all"
+                    or row["gm_only"] == (params["visibility"] == "gm_only")]
+        if "count(o) AS count" in query:
+            return [{"entity_id": kind, "count": sum(row["entity_id"] == kind for row in selected)}
+                    for kind in {row["entity_id"] for row in selected}]
+        return [dict(row) for row in selected if not params["types"] or row["entity_id"] in params["types"]][params["skip"]:params["skip"] + params["limit"]]
+
+    monkeypatch.setattr(ledger_world, "rows", rows)
+    actor = SimpleNamespace(id=2)
+    kg = SimpleNamespace(store=SimpleNamespace(session=None), _viewer=lambda user: Viewer(user.id, False),
+                         _can_edit=lambda card, user: card["owner_id"] == user.id,
+                         _can_change_values=lambda card, user: card["owner_id"] == user.id)
+    world = ledger_world.LedgerWorld(kg)
+
+    async def scope(*_args):
+        return SimpleNamespace(revision=7), kg._viewer(actor)
+
+    monkeypatch.setattr(world, "scope", scope)
+    result = await world.encyclopedia(1, actor, "token", visibility="gm_only", limit=1)
+    assert result.total == 1
+    assert result.counts == {"knight": 1}
+    assert [(card.id, card.gm_only, card.can_edit) for card in result.items] == [("own", True, True)]
+    public = await world.encyclopedia(1, actor, "token", visibility="public")
+    assert [card.id for card in public.items] == ["public"]
+    assert public.items[0].can_edit is False

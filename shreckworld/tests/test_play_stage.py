@@ -82,8 +82,7 @@ def test_nothing_lies_on_a_new_table(table, api):  # noqa: F811
     client, headers, _ = api
     empty = {"revision": 0, "scene": None, "tokens": [], "shapes": [], "turns": None, "can_undo": False}
     assert table.read().json()["stage"] == empty
-    assert client.post(table.url + "/scenes", headers=headers, json={"name": "Map"}).status_code == 409  # no Game Master yet
-    table.choose("1")
+    assert table.read().json()["gm_user_id"] == "1"  # creator leads immediately
     assert client.post(table.url + "/tokens", headers=headers, json={"name": "Ana"}).status_code == 409  # no map yet
     assert client.post(table.url + "/undo", headers=headers).status_code == 409
 

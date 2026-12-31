@@ -54,6 +54,15 @@ class TableMember(Base):
     table: Mapped[Table] = relationship(back_populates="memberships")
 
 
+class TableLedgerAssignment(Base):
+    """Explicit, revocable permission to play a canonical world Ledger record."""
+    __tablename__ = "shrecktables_ledger_assignments"
+    member_id: Mapped[int] = mapped_column(ForeignKey("shrecktables_members.id", ondelete="CASCADE"), primary_key=True)
+    object_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TableSession(Base):
     __tablename__ = "shrecktables_sessions"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

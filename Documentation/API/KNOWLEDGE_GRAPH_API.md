@@ -521,3 +521,19 @@ graph and scene-to-Ledger listings. The object's narrative response includes
 `suppressed_events` for GM/admin only; POST with the original kind, event ID and label
 restores the edge. Repeated migration sees the existing edge and does not restore it.
 No legacy nodes, links or source text are modified; no database migration is required.
+
+### Assigned Ledger access
+
+An authenticated active ShreckTable member's explicit grants are checked on
+each request against ShreckWorld. They confer read and typed value changes
+(including rule execution), not ownership, deletion, portrait/identity edits,
+visibility toggles, or arbitrary rewiring of the graph. The optional
+`table_id` context also permits the authorized GM to use that table's assigned
+objects. `can_change_values`, `can_change_portrait`, `can_change_visibility`
+and `can_edit` distinguish these rights. An assigned GM-only record becomes
+visible to that member, but unrelated hidden graph nodes and narrative events
+remain hidden. If grant lookup fails, no assignment-based right is granted.
+
+`GET /knowledge-graph/ontologies/{ontology_id}/encyclopedia?mine=true` filters
+the server-side result and category counts to the caller's owned and assigned
+records before pagination. Default `mine=false` preserves the existing catalogue.

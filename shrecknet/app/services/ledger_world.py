@@ -27,11 +27,12 @@ class LedgerWorld:
         return bp, self.kg._viewer(actor)
 
     async def encyclopedia(self, world, actor, token, search="", entity_ids=None, skip=0, limit=30,
-                           visibility: LedgerVisibility = "all"):
+                           visibility: LedgerVisibility = "all", mine: bool = False):
         bp, viewer = await self.scope(world, actor, token)
         params = dict(world=world, search=search.strip().lower(), types=entity_ids, skip=skip, limit=limit,
-                      visibility=visibility, **viewer.params)
+                      visibility=visibility, mine=mine, my_assignments=sorted(self.kg.assigned), **viewer.params)
         where = f"""o.ontology_id=$world AND {_visible("o")} AND
+            (NOT $mine OR o.owner_id=$viewer_id OR o.entity_instance_id IN $my_assignments) AND
             ($visibility='all' OR coalesce(o.gm_only,false)=($visibility='gm_only')) AND
             ($search='' OR toLower(coalesce(o.alias,'')) CONTAINS $search OR toLower(coalesce(o.text,'')) CONTAINS $search
             OR EXISTS {{
@@ -155,12 +156,12 @@ class LedgerWorld:
             if image.context_kind and not await self._context_visible(world,image.context_kind,image.context_id,actor):
                 continue
             images.append(image)
-        return LedgerGallery(can_edit=self.kg._can_change_values(obj,actor),images=images)
+        return LedgerGallery(can_edit=self.kg._can_change_portrait(obj,actor),images=images)
 
     async def add_image(self, world, object_id, file, caption, context_kind, context_id, media, actor, token):
         await self.scope(world,actor,token)
         obj=await self.kg._object(world,object_id,actor)
-        if not self.kg._can_change_values(obj,actor):
+        if not self.kg._can_change_portrait(obj,actor):
             raise KGForbidden("Only owners, Game Masters and administrators may add pictures")
         if bool(context_kind)!=bool(context_id) or (context_kind and not await self._context_visible(world,context_kind,context_id,actor)):
             raise KGInvalid("Choose an accessible context in this world")

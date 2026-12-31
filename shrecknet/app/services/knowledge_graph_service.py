@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config_store import get_settings
 from app.core.roles import has_role
-from app.integrations.shreckworld_blueprints import fetch_blueprint, fetch_table_sheets
+from app.integrations.shreckworld_blueprints import fetch_blueprint, fetch_table_sheets, fetch_ledger_access
 from app.models.ontology import Ontology
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
@@ -129,15 +129,20 @@ class KnowledgeGraphService:
         self._load_blueprint, self._load_table = blueprint_loader, table_loader
         # What a Play Table lends to the user of this request.
         self.table = NO_TABLE
+        self.assigned: frozenset[str] = frozenset()
+        self.managed: frozenset[str] = frozenset()
 
     async def borrow_from(self, table_id: int, ontology_id: int, token: str) -> None:
         """For the rest of this request, what the Play Table lends to its Game Master, if the user is that (KNOWLEDGE_GRAPH_API.md, "Access")."""
         plays_in, sheets, members = await self._load_table(table_id, token)
         self.table = TableSheets(sheets, members) if plays_in == ontology_id else NO_TABLE
 
+    async def load_assignments(self, ontology_id: int, token: str, table_id: int | None = None) -> None:
+        self.assigned, self.managed = await fetch_ledger_access(ontology_id, token, table_id)
+
     # -- shared helpers -------------------------------------------------
     def _viewer(self, actor: User) -> Viewer:
-        return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor), table=self.table)
+        return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor), table=self.table, assigned=self.assigned | self.managed)
 
     async def _require_ontology(self, ontology_id: int) -> None:
         if await self.sql_session.get(Ontology, ontology_id) is None:
@@ -161,7 +166,10 @@ class KnowledgeGraphService:
             raise KGForbidden("Only the object's owner or an admin can change it")
 
     def _can_change_values(self, obj: dict[str, Any], actor: User) -> bool:
-        return self._can_edit(obj, actor) or _is_game_master(actor) or self.table.lends(obj)
+        return self._can_change_portrait(obj, actor) or obj["id"] in self.assigned
+
+    def _can_change_portrait(self, obj: dict[str, Any], actor: User) -> bool:
+        return self._can_edit(obj, actor) or _is_game_master(actor) or self.table.lends(obj) or obj["id"] in self.managed
 
     def _require_update(self, obj: dict[str, Any], actor: User, payload: KGObjectUpdate) -> None:
         """A Game Master writes values, the portrait and the `gm_only` mark of any object and nothing else of it.
@@ -172,6 +180,8 @@ class KnowledgeGraphService:
             return
         if not self._can_change_values(obj, actor):
             raise KGForbidden("Only the object's owner, a Game Master or an admin can change its values")
+        if "node_avatar_url" in payload.model_fields_set and not self._can_change_portrait(obj, actor):
+            raise KGForbidden("Assigned Ledgers grant mechanics access, not portrait editing")
         if "gm_only" in payload.model_fields_set and not _is_game_master(actor):
             raise KGForbidden("Only the object's owner, a Game Master of the site or an admin can hide or show it")
         if payload.model_fields_set - {"expected_revision", "values", "node_avatar_url", "gm_only"}:
@@ -219,7 +229,9 @@ class KnowledgeGraphService:
             calculated=[KGCalculatedValue(property_id=item.property_id, slot=item.slot, calculated=item.calculated,
                                           typed=(obj["values"].get(item.property_id) or {}).get(item.slot),
                                           problem=item.problem) for item in results],
-            can_edit=self._can_edit(obj, actor), can_change_values=self._can_change_values(obj, actor), revision=obj["revision"],
+            can_edit=self._can_edit(obj, actor), can_change_values=self._can_change_values(obj, actor),
+            can_change_portrait=self._can_change_portrait(obj, actor),
+            can_change_visibility=self._can_edit(obj, actor) or _is_game_master(actor), revision=obj["revision"],
             blueprint_revision=obj["blueprint_revision"], current_blueprint_revision=blueprint.revision,
             blueprint_stale=obj["blueprint_revision"] < blueprint.revision,
             drift=rules.drift(blueprint, obj["entity_id"], values, outgoing),
@@ -345,8 +357,8 @@ class KnowledgeGraphService:
         """
         await self._require_ontology(ontology_id)
         obj = await self._object(ontology_id, object_id, actor)
-        if not self._can_change_values(obj, actor):
-            raise KGForbidden("Only the object's owner, a Game Master or an admin can change its pictures")
+        if not (self._can_change_values(obj, actor) if property_id is not None else self._can_change_portrait(obj, actor)):
+            raise KGForbidden("You cannot change this picture")
         if obj["revision"] != expected_revision:
             raise KGConflict("Object revision conflict; reload before editing")
         if property_id is not None:
@@ -494,14 +506,14 @@ class KnowledgeGraphService:
         releases = []
         for item in payload.release:
             holder = await stored(item.object_id)
-            if not self._can_change_values(holder, actor):
+            if not self._can_change_portrait(holder, actor):
                 raise KGForbidden("Only the object's owner, a Game Master or an admin can let its things go")
             link = next((link for link in data.links[holder["id"]] if link["id"] == item.link_id), None)
             if link is None:
                 raise self._rejected("released")
             thing = await stored(link["object_id"])
             # Someone else's thing leaves the holder too, but only who may change it starts its deletion.
-            releases.append(BatchRelease(holder["id"], item.link_id, mark=self._can_change_values(thing, actor)))
+            releases.append(BatchRelease(holder["id"], item.link_id, mark=self._can_change_portrait(thing, actor)))
             for end in (holder, thing):
                 data.links[end["id"]] = [link for link in data.links[end["id"]] if link["id"] != item.link_id]
         links = []

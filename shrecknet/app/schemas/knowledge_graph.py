@@ -117,8 +117,9 @@ class KGObjectRead(BaseModel):
                                                 description="Every value slot that has a formula.")
     owner_id: int | None = None
     can_edit: bool = Field(description="The caller may change everything: the object's owner or an admin.")
-    can_change_values: bool = Field(description="The caller may change `values`, the pictures and `gm_only`: also any Game "
-                                               "Master.")
+    can_change_values: bool = Field(description="The caller may change typed values, including through a Ledger assignment.")
+    can_change_portrait: bool = Field(default=False, description="The caller may edit the representative portrait.")
+    can_change_visibility: bool = Field(default=False, description="The caller may hide or show this record.")
     gm_only: bool = Field(default=False, description="Only Game Masters, admins and the owner can see the object.")
     revision: int
     blueprint_revision: int = Field(description="Blueprint revision the object was last saved against.")

@@ -49,6 +49,21 @@ async def fetch_table_sheets(table_id: int, token: str) -> tuple[int | None, fro
         raise BlueprintUnavailable(503, "Invalid ShreckWorld table response") from exc
 
 
+async def fetch_ledger_access(ontology_id: int, token: str, table_id: int | None = None) -> tuple[frozenset[str], frozenset[str]]:
+    """Read freshly authorized grants with the caller's token. No positive grant is cached."""
+    try:
+        data = await _read(f"/api/v1/shrecktables/ontologies/{ontology_id}/ledger-access", token,
+                           [("table_id", str(table_id))] if table_id is not None else None)
+        if data["ontology_id"] != ontology_id:
+            raise ValueError("Wrong ontology")
+        return (frozenset(str(item["object_id"]) for item in data["assignments"]),
+                frozenset(map(str, data["managed_object_ids"])))
+    except (BlueprintUnavailable, KeyError, TypeError, ValueError):
+        # Fail closed for grants and preserve existing owner/public access. In
+        # rolling deployments the old service has no endpoint yet.
+        return frozenset(), frozenset()
+
+
 async def _read(path: str, token: str, params: list[tuple[str, str]] | None = None) -> Any:
     base_url = get_settings().shreckworld_base_url
     if not base_url:

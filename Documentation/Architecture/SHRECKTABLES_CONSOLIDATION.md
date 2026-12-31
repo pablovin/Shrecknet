@@ -193,3 +193,29 @@ Qdrant and original media files require their own cutover verification.
 
 New table creation rejects worlds with conflicting legacy table rules until
 the world manager selects one shared published rules version.
+
+### Player Ledger assignments
+
+A table member may have many `TableLedgerAssignment` rows, identified by
+`(member_id, object_id)`. The object is the existing canonical Neo4j Ledger
+record in the table's ontology, not a copy or a transfer of `owner_id`.
+An assignment grants read, rule execution and typed value edits; it does not
+grant identity edits, visibility changes, deletion or general graph edits.
+Explicit GM-only assignment requires confirmation. Table GMs can manage their
+own table's grants; records owned outside the table require site-level management
+authority. Grants from independent active tables accumulate, and removing one
+grant never deletes a Ledger or removes separate ownership rights.
+
+ShreckWorld serves fresh, caller-specific authorization context to Shrecknet.
+Shrecknet applies it to object visibility, linked-object and formula reads, and
+value writes; unavailable grant context confers no rights. The active GM can
+use assigned records on the table through the scoped table context. Membership
+removal and archiving revoke the associated table grants. The old seat selection
+remains independent; existing selected characters are suggestions for explicit
+approval, not automatically elevated permissions.
+
+New tables create a PlayTable row in the same transaction, with the creator as
+initial active GM. Startup creates only missing rooms for existing active tables
+with a GM; existing stage, logs and GM selections remain untouched. This is
+additive storage; older versions ignore the new assignment table. No graph migration
+or destructive change is needed. Deploy the backend before the frontend.

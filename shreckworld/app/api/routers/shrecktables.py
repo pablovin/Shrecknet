@@ -21,6 +21,9 @@ from app.integrations.ontologies import shrecknet_read
 from app.integrations.worlds import resolve_world
 from app.repositories.source_scope import OntologyScope
 from app.services.session_narrative import promote_session
+from app.services import ledger_assignments
+from app.models.play_table import PlayTable, PlayCharacter
+from app.models.shrecktables import TableLedgerAssignment
 from app.services.world_rules import read_world_rules
 from app.models.shreckworld import ShreckWorldLibraryItem
 from app.models.source_collection import SourceCollection
@@ -134,6 +137,7 @@ def _table_read(row: Table, actor: ShrecknetPrincipal, session: Session) -> dict
         google_calendar_id=row.calendar_id, member_count=len(members),
         members=[{"user_id": m.user_id, "role": m.role, "character_agent_id": m.character_agent_id} for m in members],
         current_role=next((m.role for m in members if m.user_id == actor.user_id), "admin" if actor.role in GLOBAL_MANAGERS else None),
+        can_assign_ledgers=ledger_assignments.may_assign(session, row, actor),
         next_session=next_info, current_session=current_info, open_poll_count=len(polls), unanswered_poll_count=unanswered,
         status=row.status, revision=row.revision, auto_notes=True, auto_transcript=True,
         google_connection_id=row.google_connection_id,
@@ -344,6 +348,7 @@ def create_table(body: CreateTable, token: str = Depends(oauth2_scheme),
     session.add(row)
     session.flush()
     session.add(TableMember(table_id=row.id, user_id=actor.user_id, role="gm"))
+    session.add(PlayTable(table_id=row.id, gm_user_id=actor.user_id))
     session.commit()
     return _table_read(_table(session, row.id, actor), actor, session)
 
@@ -425,9 +430,13 @@ def change_member_role(table_id: int, user_id: str, role: Literal["gm", "player"
         raise HTTPException(409, "Cannot remove the final GM")
     if actor.role != "admin" and user_id == actor.user_id and role != "gm":
         raise HTTPException(409, "Another GM must change your role")
+    was_gm = member.role == "gm"
     member.role = role
+    if was_gm and role != "gm":
+        ledger_assignments.reconcile_game_master(session, row, user_id)
     row.revision += 1
     session.commit()
+    ledger_assignments.notify_membership(row.id)
     return {"user_id": user_id, "role": role}
 
 
@@ -440,9 +449,52 @@ def remove_member(table_id: int, user_id: str, actor: ShrecknetPrincipal = Depen
         raise HTTPException(404, "Member not found")
     if member.role == "gm" and sum(m.role == "gm" for m in row.memberships) <= 1:
         raise HTTPException(409, "Cannot remove the final GM")
+    ledger_assignments.reconcile_game_master(session, row, user_id)
+    session.execute(delete(TableLedgerAssignment).where(TableLedgerAssignment.member_id == member.id))
+    session.execute(delete(PlayCharacter).where(PlayCharacter.table_id == row.id, PlayCharacter.user_id == user_id))
     session.delete(member)
     row.revision += 1
     session.commit()
+    ledger_assignments.notify_membership(row.id)
+
+
+class LedgerAssignmentsWrite(BaseModel):
+    object_ids: list[str] = Field(max_length=1000)
+    confirm_private: bool = False
+    expected_object_ids: list[str] | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_ids(self):
+        if any(not ident.strip() or len(ident) > 64 for ident in self.object_ids):
+            raise ValueError("Invalid Ledger ID")
+        return self
+
+
+@router.get("/tables/{table_id}/ledger-assignments")
+def read_ledger_assignments(table_id: int, actor: ShrecknetPrincipal = Depends(get_current_user),
+                            session: Session = Depends(get_db)):
+    table = _table(session, table_id, actor)
+    if not ledger_assignments.may_assign(session, table, actor):
+        raise HTTPException(403, "Table GM required")
+    return [{"user_id": user, "object_id": obj} for user, obj in ledger_assignments.member_grants(session, table.id)]
+
+
+@router.put("/tables/{table_id}/members/{user_id}/ledger-assignments")
+def write_ledger_assignments(table_id: int, user_id: str, body: LedgerAssignmentsWrite,
+                             token: str = Depends(oauth2_scheme), actor: ShrecknetPrincipal = Depends(get_current_user),
+                             session: Session = Depends(get_db)):
+    table = _table(session, table_id, actor)
+    if not ledger_assignments.may_assign(session, table, actor):
+        raise HTTPException(403, "Table GM required")
+    return {"object_ids": ledger_assignments.replace(session, table, user_id, body.object_ids,
+                                                     body.confirm_private, actor, token, body.expected_object_ids)}
+
+
+@router.get("/ontologies/{ontology_id}/ledger-access")
+def get_ledger_access(ontology_id: int, table_id: int | None = Query(default=None, ge=1),
+                      actor: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    """Caller-only grant context; queried by Shrecknet using the caller's own token."""
+    return ledger_assignments.access(session, ontology_id, actor, table_id)
 
 
 @router.get("/tables/{table_id}/members")
@@ -473,6 +525,7 @@ def archive_table(table_id: int, actor: ShrecknetPrincipal = Depends(get_current
     row.status = "archived"
     row.revision += 1
     session.commit()
+    ledger_assignments.notify_membership(row.id)
     return {"id": row.id, "status": row.status}
 
 

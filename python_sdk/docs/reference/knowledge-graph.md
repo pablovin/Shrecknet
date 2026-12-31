@@ -116,3 +116,8 @@ graph = await client.knowledge_graph.world_graph(world_id)
 for record in page["items"]:
     pictures = await client.knowledge_graph.gallery(world_id, record["id"])
 ```
+
+The encyclopedia method accepts `mine=True` to return only records owned by
+or explicitly assigned to the caller. `KGObject` exposes
+`can_change_values`, `can_change_portrait`, and `can_change_visibility`
+separately from `can_edit` (ownership-level rights).

@@ -238,3 +238,27 @@ Errors: `403` for who may not prepare, share, delete or reveal, `404` for what t
 
 Comments (`: heartbeat`) come every 15 seconds. Clients ignore events that they don't know. The stream ends when the token is no longer valid
 or the user may not see the table any more; connect again with a new token, and stop when that is refused with `403`, `404` or `410`.
+
+### Table Ledger grants (ShreckTables)
+
+All paths below are under `/api/v1/shrecktables`.
+
+- `GET /tables/{table_id}/ledger-assignments`: table GM/site manager only;
+  returns `[{user_id, object_id}]`.
+- `PUT /tables/{table_id}/members/{user_id}/ledger-assignments`: atomically
+  replaces that member's grants with `{"object_ids":["ledger-id"],"confirm_private":false,"expected_object_ids":[]}`.
+  The optional expected set detects stale administrators' edits. Duplicate IDs
+  are collapsed. Additions must exist in the table's ontology and be visible
+  to the manager. Unauthorized requests return 403, missing objects/members 404,
+  archived tables 410, stale selections or unconfirmed private additions 409.
+  Returns `{"object_ids":[...]}`. Removals do not delete objects.
+- `GET /ontologies/{ontology_id}/ledger-access?table_id=...`: authenticated
+  caller's own active assignments as `{ontology_id, assignments:[{object_id,table_id,table_name}], managed_object_ids:[]}`.
+  Managed IDs are included only with a valid same-world table context and
+  authorized table manager/active GM. This SQL-only endpoint never requests
+  Ledger objects in return.
+
+The room's seat records now optionally include `assigned_object_ids`, filtered
+to the viewer's own seat and the active GM. Assigned private selections are not
+broadcast as other players' primary character IDs. The legacy `object_id` remains
+for seat/map workflows; opening any assigned sheet does not need to change it.

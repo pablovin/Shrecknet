@@ -188,7 +188,8 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
             session, ontology_id, entry["document"], resolved, called, roll, None,
             rule_id=data["id"], rule_name=data["name"], rule_revision=data["revision"], rule_digest=data["digest"],
             actor_id=principal.user_id, mode="live", world_id=world.id, version_id=version.id,
-            definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key, gm_only=payload.gm_only,
+            definition_id=entry["definition_id"], idempotency_key=payload.idempotency_key, gm_only=payload.gm_only or (
+                not leads and principal.role not in ROLL_ROLES and any(obj.get("gm_only") for obj in resolved.objects.values())),
             table_id=str(payload.table_id) if payload.table_id else None, unknown=unknown)
     except IntegrityError:  # the same key arrived twice at once: the first one rolled
         session.rollback()

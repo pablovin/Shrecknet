@@ -27,7 +27,7 @@ jobs:
             "pydantic-settings>=2.2,<3" "fastapi>=0.110,<0.112" \
             "httpx>=0.27,<0.29" "neo4j>=5.20,<6" "python-multipart>=0.0.9,<1" \
             "python-jose[cryptography]>=3.3,<4" "python-dotenv>=1,<2" \
-            "PyYAML>=6" "celery[redis]>=5.3,<6" "redis>=6.1,<7"
+            "PyYAML>=6" "celery[redis]>=5.3,<6" "redis>=6.1,<7" "Pillow>=10,<14"
           python -m pip install -e ./shreckconfig --no-deps
           python -m pip install -e ./shreckdoc --no-deps
           python -m pip install -e ./shreckrules --no-deps
@@ -57,7 +57,7 @@ jobs:
             shreckworld/app/main.py
       - name: Run Shrecknet contract and archival tests
         working-directory: shrecknet
-        run: python -m pytest --noconftest tests/test_scene_source_provenance.py tests/test_sources_first_architect.py tests/test_scene_milestone_validation.py -q
+        run: python -m pytest --noconftest tests/test_scene_source_provenance.py tests/test_sources_first_architect.py tests/test_scene_milestone_validation.py tests/test_ledger_world_projection.py tests/test_legacy_graph_plan.py -q
       - name: Run ShreckWorld backfill and importer tests
         working-directory: shreckworld
         run: python -m pytest tests/test_scene_source_provenance_import.py tests/test_scene_source_link_migration.py tests/test_architect_source_recovery.py -q

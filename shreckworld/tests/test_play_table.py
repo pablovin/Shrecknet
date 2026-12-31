@@ -378,3 +378,22 @@ def test_explicit_ledger_assignments_are_private_world_scoped_and_revocable(tabl
     assert table.client.delete(base + "/members/2", headers=table.headers).status_code == 204
     with signed_in("2"):
         assert not access()["assignments"]
+
+
+def test_active_game_master_can_assign_ledgers_without_membership_admin(table, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr("app.integrations.knowledge_graph.read_object",
+                        lambda ontology_id, object_id, token, **context:
+                        SimpleNamespace(id=object_id, owner_id=1, gm_only=False))
+    assert table.choose("2").status_code == 200
+    base = f"{BASE}/{table.id}"
+    with signed_in("2"):
+        assert table.client.get(base, headers=table.headers).json()["can_assign_ledgers"]
+        assert table.client.put(base + "/members/3/ledger-assignments", headers=table.headers,
+                                json={"object_ids": ["knight"]}).status_code == 200
+        assert table.client.get(base + "/ledger-assignments", headers=table.headers).status_code == 200
+        assert table.client.delete(base + "/members/3", headers=table.headers).status_code == 403
+    assert table.choose("1").status_code == 200
+    with signed_in("2"):
+        assert not table.client.get(base, headers=table.headers).json()["can_assign_ledgers"]
+        assert table.client.get(base + "/ledger-assignments", headers=table.headers).status_code == 403

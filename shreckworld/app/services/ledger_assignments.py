@@ -19,6 +19,18 @@ from app.services.play_live import live_tables
 MANAGERS = {"admin", "world_builder"}
 
 
+def may_assign(session: Session, table: Table, principal: ShrecknetPrincipal) -> bool:
+    """Table managers and its active, enrolled Game Master may manage grants."""
+    play = session.get(PlayTable, table.id)
+    return table.status == "active" and (
+        principal.role in MANAGERS or any(
+            member.user_id == principal.user_id and
+            (member.role == "gm" or (play is not None and play.gm_user_id == principal.user_id))
+            for member in table.memberships
+        )
+    )
+
+
 def member_grants(session: Session, table_id: int) -> list:
     return list(session.execute(
         select(TableMember.user_id, TableLedgerAssignment.object_id)
@@ -40,11 +52,7 @@ def access(session: Session, ontology_id: int, principal: ShrecknetPrincipal, ta
     managed = []
     if table_id is not None:
         table = session.get(Table, table_id)
-        play = session.get(PlayTable, table_id)
-        if table and table.status == "active" and table.ontology_id == ontology_id and (
-            principal.role in MANAGERS or any(m.user_id == principal.user_id and
-                (m.role == "gm" or (play and play.gm_user_id == principal.user_id)) for m in table.memberships)
-        ):
+        if table and table.ontology_id == ontology_id and may_assign(session, table, principal):
             managed = sorted({obj for _, obj in member_grants(session, table_id)})
     return {"ontology_id": ontology_id, "assignments": assignments, "managed_object_ids": managed}
 

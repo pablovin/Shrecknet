@@ -68,7 +68,7 @@ Welcome to the Shrecknet documentation! This directory contains all organized do
 
 - [ShreckTables consolidation and migration](./Architecture/SHRECKTABLES_CONSOLIDATION.md) — legacy ShreckRPG import, name-based world mapping, preview/confirmation workflow, coverage and rollback limits
 - [Ontology Studio](./API/ONTOLOGY_STUDIO_API.md) — sequential chapter conversations, append-only schema discovery, evidence validation and review, the per-definition AI generation flag, the sheet layout of an entity type, and blueprint bundle export/import.
-- [Knowledge Graph objects](./API/KNOWLEDGE_GRAPH_API.md) — blueprint-built `:KGObject` nodes in Neo4j, value validation, read-time blueprint drift, owner/admin editing, uploaded pictures, batches, things that are let go and deleted later, and the object/link API.
+- [Knowledge Graph objects](./API/KNOWLEDGE_GRAPH_API.md) — blueprint-built `:KGObject` nodes in Neo4j, value validation, read-time blueprint drift, owner/admin editing, uploaded pictures, batches, things that are let go and deleted later, the object/link API, and two-stage legacy identity and narrative migration.
 
 - [ShreckWorld Agent](./Agents/ShreckWorld/ShreckWorld%20Agent.md) — independent planned-evidence pipeline, coverage rules, persisted job lifecycle, and operations
 - [Play Table API](./API/PLAY_TABLE_API.md) — the room of a ShreckTable, choosing its Game Master and the members' characters, sending messages and rolls, bringing a tournament or a hunt, asking for and accepting opposed rolls, the stage (scenes, tokens, shapes, fog, turn order, pictures, undo), what a Game Master prepares and reveals, and the event stream

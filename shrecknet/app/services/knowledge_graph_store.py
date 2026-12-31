@@ -260,9 +260,9 @@ class KnowledgeGraphStore:
         """
         async def work(tx):
             row = await (await tx.run(
-                """MATCH (o:KGObject) WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES]-()
+                """MATCH (o:KGObject) WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
                 WITH o LIMIT $limit SET o._kg_lock = true
-                WITH o WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES]-()
+                WITH o WHERE o.let_go_at < $before AND NOT (o)-[:KG_RELATES|RELATES_TO_LEDGER]-()
                 WITH o, o.entity_instance_id AS id DELETE o RETURN collect(id) AS ids""",
                 before=before, limit=SWEEP_LIMIT)).single()
             return list(row["ids"]) if row else []

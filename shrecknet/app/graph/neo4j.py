@@ -161,6 +161,10 @@ async def ensure_knowledge_graph_constraints(session: AsyncSession) -> None:
         "CREATE INDEX kg_object_scope_idx IF NOT EXISTS FOR (n:KGObject) ON (n.ontology_id, n.entity_definition_id)",
         "CREATE INDEX kg_object_name_idx IF NOT EXISTS FOR (n:KGObject) ON (n.ontology_id, n.normalized_name)",
         "CREATE CONSTRAINT kg_batch_key_unique IF NOT EXISTS FOR (b:KGBatch) REQUIRE b.key IS UNIQUE",
+        "CREATE CONSTRAINT kg_legacy_migration_key IF NOT EXISTS FOR (m:KGLegacyMigration) REQUIRE m.key IS UNIQUE",
+        "CREATE CONSTRAINT kg_legacy_migration_lock IF NOT EXISTS FOR (l:KGLegacyMigrationLock) REQUIRE l.ontology_id IS UNIQUE",
+        "CREATE INDEX kg_legacy_migration_scope IF NOT EXISTS FOR (m:KGLegacyMigration) ON (m.ontology_id, m.legacy_id)",
+        "CREATE INDEX kg_legacy_migration_target IF NOT EXISTS FOR (m:KGLegacyMigration) ON (m.ontology_id, m.target_id)",
         "CREATE INDEX kg_relates_id_idx IF NOT EXISTS FOR ()-[r:KG_RELATES]-() ON (r.id)",
     ]
     for statement in statements:

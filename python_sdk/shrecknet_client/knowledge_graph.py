@@ -304,3 +304,41 @@ class KnowledgeGraphAPI:
         data = await self._client.raw_request("POST", self._path(ontology_id, "/import"), json={
             "idempotency_key": idempotency_key, "file": file, "use": use or {}, "owner_id": owner_id, **mode})
         return KnowledgeGraphImport.model_validate(data)
+
+    @staticmethod
+    def _migration_path(ontology_id: int, suffix: str) -> str:
+        return f"/knowledge-graph/ontologies/{ontology_id}/legacy-migration/{suffix}"
+
+    async def legacy_inventory(self, ontology_id: int) -> dict[str, Any]:
+        """Administrator-only, read-only snapshot of identities and Ledger candidates."""
+        return await self._client.raw_request("GET", self._migration_path(ontology_id, "inventory"))
+
+    async def preview_legacy_entities(self, ontology_id: int, decisions: list[dict[str, Any]]) -> dict[str, Any]:
+        """Preview explicit create, merge or ignore decisions (no writes)."""
+        return await self._client.raw_request("POST", self._migration_path(ontology_id, "entities/preview"),
+                                              json={"decisions": decisions})
+
+    async def apply_legacy_entities(self, ontology_id: int, decisions: list[dict[str, Any]], *,
+                                    fingerprint: str, backup_confirmed: bool) -> dict[str, Any]:
+        """Apply a reviewed batch. Pass True only after verifying a restorable backup."""
+        return await self._client.raw_request("POST", self._migration_path(ontology_id, "entities/apply"),
+                                              json={"decisions": decisions, "fingerprint": fingerprint,
+                                                    "backup_confirmed": backup_confirmed})
+
+    async def preview_legacy_narrative(self, ontology_id: int) -> dict[str, Any]:
+        """Read-only plan for linking original scenes and milestones to mapped Ledgers."""
+        return await self._client.raw_request("GET", self._migration_path(ontology_id, "narrative/preview"))
+
+    async def apply_legacy_narrative(self, ontology_id: int, *, fingerprint: str,
+                                     backup_confirmed: bool) -> dict[str, Any]:
+        """Apply separately approved narrative associations, never replacing legacy edges."""
+        return await self._client.raw_request("POST", self._migration_path(ontology_id, "narrative/apply"),
+                                              json={"fingerprint": fingerprint, "backup_confirmed": backup_confirmed})
+
+    async def narrative(self, ontology_id: int, object_id: str) -> dict[str, Any]:
+        """Visible narrative history and original migrated passages for a Ledger."""
+        return await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}/narrative"))
+
+    async def scene_ledgers(self, ontology_id: int, scene_id: str) -> list[dict[str, Any]]:
+        """Visible Ledger associations on a scene and its milestones."""
+        return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers")

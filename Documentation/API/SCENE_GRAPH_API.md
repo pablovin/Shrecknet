@@ -388,3 +388,13 @@ metadata in place. Do not delete created content as part of rollback. Existing
 legacy create and Folio PATCH callers retain their contracts. Real concurrent
 Neo4j/multiworker replay remains a deployment validation requirement beyond mocked
 transaction tests.
+
+### Ledger associations
+
+The existing scene and milestone IDs and legacy relationship projections remain
+unchanged. After an administrator approves the second stage of the
+[legacy graph migration](KNOWLEDGE_GRAPH_API.md#legacy-identity-and-narrative-migration),
+GET /knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers lists
+visible Ledger associations for the scene and its milestones. Each association
+identifies the originating event and original relation label. Ledger history reads
+the same edges in reverse and retains direct source IDs for navigation.

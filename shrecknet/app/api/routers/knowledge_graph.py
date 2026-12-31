@@ -21,6 +21,11 @@ from app.schemas.knowledge_graph import (
 )
 from app.schemas.knowledge_graph_transfer import KGImportCreate, KGImportRead, KGTransferFile
 from app.services.knowledge_graph_service import KnowledgeGraphError, KnowledgeGraphService
+from app.services.legacy_graph_migration import LegacyGraphMigration
+from app.schemas.legacy_graph_migration import (
+    EntityApplyRequest, EntityPlanRequest, EntityPreview, EntityResult, LegacyInventory,
+    NarrativeApplyRequest, NarrativePreview, NarrativeResult, LedgerNarrative, SceneLedger,
+)
 from app.services.knowledge_graph_store import KnowledgeGraphStore
 from app.services.media_service import MediaService
 
@@ -203,3 +208,53 @@ async def delete_link(
 ) -> Response:
     await _call(service.delete_link(ontology_id, object_id, link_id, actor=user))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# Administrative migration, intentionally separate from portable object imports.
+@router.get("/legacy-migration/inventory", response_model=LegacyInventory)
+async def legacy_inventory(ontology_id: int, token: str = Depends(oauth2_scheme),
+                           user: User = Depends(get_current_user),
+                           service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).inventory(ontology_id, user, token))
+
+
+@router.post("/legacy-migration/entities/preview", response_model=EntityPreview)
+async def legacy_entities_preview(ontology_id: int, payload: EntityPlanRequest,
+                                  token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                  service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).preview_entities(ontology_id, payload, user, token))
+
+
+@router.post("/legacy-migration/entities/apply", response_model=EntityResult)
+async def legacy_entities_apply(ontology_id: int, payload: EntityApplyRequest,
+                                token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).apply_entities(ontology_id, payload, user, token))
+
+
+@router.get("/legacy-migration/narrative/preview", response_model=NarrativePreview)
+async def legacy_narrative_preview(ontology_id: int, token: str = Depends(oauth2_scheme),
+                                   user: User = Depends(get_current_user),
+                                   service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).preview_narrative(ontology_id, user, token))
+
+
+@router.post("/legacy-migration/narrative/apply", response_model=NarrativeResult)
+async def legacy_narrative_apply(ontology_id: int, payload: NarrativeApplyRequest,
+                                 token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).apply_narrative(ontology_id, payload, user, token))
+
+
+@router.get("/objects/{object_id}/narrative", response_model=LedgerNarrative)
+async def object_narrative(ontology_id: int, object_id: str, token: str = Depends(oauth2_scheme),
+                           user: User = Depends(get_current_user),
+                           service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).history(ontology_id, object_id, user, token))
+
+
+@router.get("/scenes/{scene_id}/ledgers", response_model=list[SceneLedger])
+async def scene_related_ledgers(ontology_id: int, scene_id: str, token: str = Depends(oauth2_scheme),
+                                user: User = Depends(get_current_user),
+                                service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    return await _call(LegacyGraphMigration(service).related_ledgers(ontology_id, scene_id, user, token))

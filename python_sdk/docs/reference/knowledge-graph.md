@@ -76,3 +76,23 @@ What importing an exported document would do; nothing is stored.
 ### `import_file(self, ontology_id, file, *, idempotency_key, preview, use=None, owner_id=None)`
 
 Store what `preview_import()` with the same arguments showed; 409 when that no longer holds.
+
+## Legacy migration
+
+Use the KnowledgeGraphAPI instance to inspect and review, without modifying production data:
+
+```python
+inventory = await kg.legacy_inventory(ontology_id)
+decisions = [{"legacy_id": legacy_id, "action": "create", "blueprint_id": blueprint_id}]
+preview = await kg.preview_legacy_entities(ontology_id, decisions)
+# Inspect preview["items"] and preview["blocked"].
+# Only after approval and verified backup:
+# await kg.apply_legacy_entities(ontology_id, decisions,
+#     fingerprint=preview["fingerprint"], backup_confirmed=True)
+narrative = await kg.preview_legacy_narrative(ontology_id)
+# Inspect issues/pending_entities; separately approve before apply_legacy_narrative.
+```
+
+All migration endpoints require an administrator. A fresh preview is mandatory if the
+state changes. For ordinary world readers, narrative(ontology_id, object_id) and
+scene_ledgers(ontology_id, scene_id) return authorized narrative associations.

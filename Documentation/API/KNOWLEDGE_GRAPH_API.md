@@ -3,8 +3,8 @@
 The Knowledge Graph stores real **objects** built from the blueprints a World Builder defines in
 [Ontology Studio](ONTOLOGY_STUDIO_API.md). Sir Percival, a Pendragon Player Knight, is one example.
 Objects are Neo4j nodes in a separate, logically isolated graph next to the
-existing `:EntityInstance` data. Moving that older data into this graph is
-planned for a later release.
+existing `:EntityInstance` data. An additive, administrator-approved [legacy migration](#legacy-identity-and-narrative-migration)
+now bridges those identities without switching existing graph consumers.
 
 Owners:
 
@@ -430,3 +430,55 @@ holds, the answer is 409. The file, what belongs to an object, and when an impor
 Related: [Ontology Studio](ONTOLOGY_STUDIO_API.md), [The market](../Architecture/MARKET.md),
 [Export and import](../Architecture/KNOWLEDGE_GRAPH_TRANSFER.md),
 [Shrecknet architecture](../Architecture/SHRECKNET_ARCHITECTURE.md).
+
+## Legacy identity and narrative migration
+
+The admin-only Migration Center can now copy legacy identities into the Ledger in two
+separately approved stages. This is additive: the old graph, source hierarchy, scenes,
+milestones and existing legacy links are not edited or deleted. Existing retrieval and
+Architect/agent pipelines continue to use legacy labels; moving those consumers is a
+separate release. The world scope is the same integer ontology ID as the Ledger API.
+
+All paths below are relative to /knowledge-graph/ontologies/{ontology_id}.
+
+| Method and path | Contract |
+| --- | --- |
+| GET /legacy-migration/inventory | Read legacy types, identities, visibility, existing Ledger candidates, Blueprint revision and persisted mapping status. Admin only. |
+| POST /legacy-migration/entities/preview | Accept 1–200 decisions: legacy_id, action (create, merge, ignore), blueprint_id, target_id for merge, optional alias for create, description and portrait policies, allow_duplicate. Returns items, warnings, errors, blocked and a SHA-256 fingerprint. |
+| POST /legacy-migration/entities/apply | Same decisions plus fingerprint and backup_confirmed: true. Admin only. Revalidates preview in a Neo4j transaction; stale plans return 409. |
+| GET /legacy-migration/narrative/preview | Counts scenes, milestones, ready/existing/unresolved relationships and pending identities; returns issues and fingerprint. |
+| POST /legacy-migration/narrative/apply | fingerprint and backup_confirmed: true. Requires all identities mapped or explicitly ignored; adds and verifies narrative edges transactionally. |
+| GET /objects/{object_id}/narrative | World-member read, normal Ledger visibility. Returns events (scene, milestone, scene_id, source_id and label) and original migrated descriptions/images. |
+| GET /scenes/{scene_id}/ledgers | World-member read; returns visible Ledger IDs, names, types, event IDs and labels for a scene and its milestones. |
+
+Choose/import blueprints first, map legacy types to them in the frontend, inspect the
+proposed changes, then confirm a restorable backup and apply. Matches are suggestions
+not automatic migration. A namesake requires explicit merge or duplicate approval.
+Multiple legacy aliases can be merged into one Ledger in separate approved batches.
+New objects belong to the approving admin, have empty mechanical values and retain
+legacy GM-only status. Existing objects retain their owner, name, sheet values and
+existing relationships. By default distinct legacy passages are appended and an existing
+portrait is preferred. The original alias, both descriptions, and image URL are retained
+in a mapping record even when the new sheet cannot fit them. Images are referenced,
+not duplicated. An ignored entity stays in the old graph; it can be reviewed again.
+Legacy custom properties and entity-to-entity relations are not imported.
+
+Startup adds unique constraints for KGLegacyMigration.key (world:legacy ID) and
+KGLegacyMigrationLock.ontology_id and indexes for mapping scope/target. The lock
+serializes migration writes per world, and Ledger revision checks protect concurrent
+edits to merge targets. Approved batches and mappings are durable; obtain a fresh preview
+after interruption. A missing mapped target is surfaced for explicit repair. Mapping
+records are independent of the Ledger object lifecycle.
+
+Stage 2 reads RELATES_TO edges and valid milestone relates_to_json references, then
+MERGEs RELATES_TO_LEDGER edges to mapped objects, once per event, canonical Ledger,
+and original label. It records contributing legacy IDs. Source IDs, event IDs and
+legacy links are preserved. Ignored/missing/malformed references remain in the report
+rather than inventing destinations. Re-running a completed stage produces zero new edges.
+Narrative-linked objects are not automatically deleted by the let-go sweeper.
+No migration runs at application startup. For rollback, retain the original graph and use
+the verified backup if the newly approved writes must be reverted; do not delete legacy
+data or indiscriminately remove merged Ledger objects.
+
+The Python SDK exposes these operations in KnowledgeGraphAPI; see
+[SDK reference](../../python_sdk/docs/reference/knowledge-graph.md).

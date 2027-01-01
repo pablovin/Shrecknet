@@ -841,7 +841,9 @@ class ElderPreflightReport(BaseModel):
 
 
 class ArchitectAnalysisRequest(BaseModel):
-    ontology_instance_id: str
+    ontology_instance_id: str | None = None
+    source_id: str | None = None
+    section_id: str | None = None
     ontology_id: int | None = None
     max_chunks: int | None = None
     chunk_size: int | None = None
@@ -885,6 +887,7 @@ class ArchitectRunRead(BaseModel):
 
 
 class ArchitectRunSummary(BaseModel):
+    pipeline_version: str | None = None
     id: str
     agent_id: str | None = None
     background_job_id: int | None = None

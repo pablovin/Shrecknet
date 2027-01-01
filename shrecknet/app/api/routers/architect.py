@@ -16,11 +16,11 @@ from app.api.deps import (
     require_roles,
     get_ontology_instance_service,
     get_db_session,
+    oauth2_scheme,
 )
 from app.api.agent_feature_gate import require_ai_agents_enabled
 from app.core.config_store import get_settings, is_shreckllm_configured
 from app.models.agent import Agent
-from app.db.jobs_session import JobsSessionMaker
 from app.db.jobs_session import get_jobs_session
 from app.repositories.background_job_repository import BackgroundJobRepository
 from app.models.architect import ArchitectProposal, ArchitectProposalStatus, ArchitectProposalType
@@ -37,6 +37,10 @@ from app.schemas.architect import (
     ArchitectRunProgressResponse,
 )
 from app.services.architect_service import ArchitectService
+from app.schemas.architect_ledger import VERSION as LEDGER_VERSION, LedgerApproval, LedgerApplyResult, LedgerPlan, LedgerReview
+from app.services.architect_ledger import ArchitectLedgerService, load_source
+from app.services.knowledge_graph_service import KnowledgeGraphError
+from app.integrations.shreckworld_blueprints import BlueprintUnavailable
 from app.tasks.architect_analysis import analyze_instance as architect_task
 
 from app.api.creative_workshop_access import workshop_run_access
@@ -163,6 +167,7 @@ async def _run_summary(
     include_progress: bool,
 ) -> ArchitectAnalysisRunSummary:
     summary = ArchitectAnalysisRunSummary.model_validate(run, from_attributes=True)
+    summary.pipeline_version = (run.settings or {}).get("pipeline_version")
     if include_progress:
         summary.progress = await _run_progress(run, service, jobs_session)
     return summary
@@ -180,58 +185,7 @@ async def request_architect_analysis(
     session: AsyncSession = Depends(get_db_session),
     service: ArchitectService = Depends(get_architect_service),
 ) -> ArchitectAnalysisRunRead:
-    require_ai_agents_enabled()
-    settings = get_settings()
-    if not is_shreckllm_configured(settings):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="shreckLLM is not configured",
-        )
-    agent_repo = AgentRepository(session)
-    agent = await agent_repo.get_by_id(agent_id)
-    if not agent:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found"
-        )
-    if not agent.active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Agent is not active"
-        )
-    if agent.job != "architect":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Agent job type '{agent.job}' is not 'architect'",
-        )
-
-    run = await service.create_run(
-        agent_id=agent.id,
-        ontology_id=payload.ontology_id,
-        ontology_instance_id=payload.ontology_instance_id,
-        settings={
-            "requested_by": current_user.id,
-            "max_chunks": payload.max_chunks,
-            "chunk_size": payload.chunk_size,
-        },
-    )
-
-    architect_task.apply_async(
-        kwargs={
-            "run_id": run.id,
-            "agent_id": agent.id,
-            "request_payload": payload.model_dump(),
-            "author_type": "user",
-            "author_id": str(current_user.id),
-        },
-        expires=max(60, int(settings.celery_expires_architect_seconds)),
-    )
-
-    refreshed = await service.get_run(run.id, include_proposals=True)
-    if not refreshed:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Architect run not found after creation",
-        )
-    return ArchitectAnalysisRunRead.model_validate(refreshed)
+    raise HTTPException(status_code=410, detail="Legacy Architect analysis is read-only. Select a narrative source in the world Architect workshop.")
 
 
 @router.get(
@@ -280,9 +234,12 @@ async def list_architect_runs(
     await _get_architect_agent_or_404(agent_id, session)
 
     runs = await service.list_runs_for_agent(agent_id, limit=limit, offset=offset)
+    from app.services.knowledge_graph_service import _is_admin
     return [
         await _run_summary(run, service, jobs_session, include == "progress")
         for run in runs
+        if (run.settings or {}).get("pipeline_version") != LEDGER_VERSION
+        or str((run.settings or {}).get("requested_by")) == str(actor.id) or _is_admin(actor)
     ]
 
 
@@ -444,47 +401,7 @@ async def generate_entities_from_validated_proposals(
     current_user: User = Depends(get_current_user),
     service: ArchitectService = Depends(get_architect_service),
 ) -> dict[str, Any]:
-    require_ai_agents_enabled()
-    """
-    Step 2: Generate/update entities from validated proposals.
-    
-    This endpoint accepts validated proposals from the client and triggers
-    entity generation/update based on the approved proposals.
-    """
-    run = await service.get_run(run_id, include_proposals=False)
-    if not run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Architect run not found"
-        )
-    if payload.run_id != run_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Path run_id must match payload.run_id",
-        )
-
-    # Import here to avoid circular imports
-    from app.tasks.architect_generation import generate_entities as generation_task
-
-    # Trigger the background task
-    agent_author_id = run.agent_id or str(current_user.id)
-    settings = get_settings()
-    result = generation_task.apply_async(
-        kwargs={
-            "run_id": run_id,
-            "reviewed_pipeline_output": payload.reviewed_pipeline_output.model_dump(),
-            "author_type": "agent" if run.agent_id else "user",
-            "author_id": agent_author_id,
-            "embody_agents": payload.embody_agents,
-        },
-        expires=max(60, int(settings.celery_expires_architect_seconds)),
-    )
-
-    return {
-        "status": "accepted",
-        "task_id": result.id,
-        "run_id": run_id,
-        "message": "Entity generation task started",
-    }
+    raise HTTPException(status_code=410, detail="Legacy Architect generation is retired. Run a Ledger analysis and approve its narrative plan.")
 
 
 @router.post(
@@ -497,49 +414,7 @@ async def retry_enrichment_for_run(
     current_user: User = Depends(get_current_user),
     service: ArchitectService = Depends(get_architect_service),
 ) -> dict[str, Any]:
-    require_ai_agents_enabled()
-    run = await service.get_run(run_id, include_proposals=False)
-    if not run:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Architect run not found")
-    reviewed: dict[str, Any] | None = None
-    if run.generation_job_id is not None:
-        async with JobsSessionMaker() as jobs_session:
-            jobs_repo = BackgroundJobRepository(jobs_session)
-            job = await jobs_repo.get_by_id(int(run.generation_job_id))
-            if job and isinstance(job.details, str):
-                try:
-                    payload = json.loads(job.details)
-                except Exception:
-                    payload = {}
-                if isinstance(payload, dict):
-                    meta = payload.get("generation_metadata")
-                    if isinstance(meta, dict):
-                        candidate = meta.get("reviewed_pipeline_output")
-                        if isinstance(candidate, dict):
-                            reviewed = candidate
-    if not isinstance(reviewed, dict):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No stored reviewed pipeline output found in generation job details for this run",
-        )
-    from app.tasks.architect_generation import generate_entities as generation_task
-    settings = get_settings()
-    result = generation_task.apply_async(
-        kwargs={
-            "run_id": run_id,
-            "reviewed_pipeline_output": reviewed,
-            "author_type": "user",
-            "author_id": str(current_user.id),
-            "retry_enrichment_only": True,
-        },
-        expires=max(60, int(settings.celery_expires_architect_seconds)),
-    )
-    return {
-        "status": "accepted",
-        "task_id": result.id,
-        "run_id": run_id,
-        "message": "Enrichment retry task started",
-    }
+    raise HTTPException(status_code=410, detail="Legacy enrichment is retired. Ledger Architect never changes game mechanics.")
 
 
 @router.get("/worlds/{ontology_id}/sources")
@@ -559,32 +434,34 @@ async def list_world_architect_sources(
         raise HTTPException(status_code=503, detail="ShreckWorld Sources are unavailable") from exc
     rows = documents
     if rows:
-        result = await instances.graph_session.run("""
-            MATCH (scene:Scene)
-            WHERE toInteger(scene.ontology_id) = $ontology_id
-              AND scene.source_id IS NOT NULL
+        from app.services.knowledge_graph_service import KnowledgeGraphService
+        from app.services.knowledge_graph_store import KnowledgeGraphStore, _visible
+        from app.services.legacy_graph_store import EVENTS, rows as graph_rows
+        viewer = KnowledgeGraphService(session, KnowledgeGraphStore(instances.graph_session))._viewer(actor)
+        stats = await graph_rows(instances.graph_session, f"""
+            CALL {{ {EVENTS} }}
+            WITH event,scene,kind
+            WHERE scene.source_id IS NOT NULL AND
+                ($sees_all OR (NOT coalesce(scene.gm_only,false) AND NOT coalesce(event.gm_only,false)))
+            OPTIONAL MATCH (event)-[r:RELATES_TO_LEDGER]->(o:KGObject {{ontology_id:$world}})
+            WHERE {_visible('o')} AND NOT coalesce(r.suppressed,false)
             RETURN scene.source_id AS source_id, scene.source_section_id AS section_id,
-                   count(scene) AS scene_count
-        """, ontology_id=ontology_id)
-        counts: dict[tuple[str, str | None], int] = {}
-        totals: dict[str, int] = {}
-        for record in await result.data():
-            source_id = str(record["source_id"])
-            section_id = record.get("section_id")
-            count = int(record["scene_count"])
-            counts[(source_id, str(section_id) if section_id is not None else None)] = count
-            totals[source_id] = totals.get(source_id, 0) + count
+                count(DISTINCT scene) AS scenes,
+                count(DISTINCT CASE WHEN kind='milestone' THEN event END) AS milestones,
+                count(DISTINCT r) AS links
+            """, world=ontology_id, **viewer.params)
         for row in rows:
-            section_count = counts.get((row["source_id"], row["section_id"]), 0)
-            source_count = totals.get(row["source_id"], 0)
-            row["scene_count"] = source_count
-            row["section_scene_count"] = section_count
-            row["has_scenes"] = source_count > 0
+            matching = [item for item in stats if item["source_id"] == row["source_id"]]
+            row["scene_count"] = sum(item["scenes"] for item in matching)
+            row["section_scene_count"] = sum(item["scenes"] for item in matching if item["section_id"] == row["section_id"])
+            row["milestone_count"] = sum(item["milestones"] for item in matching)
+            row["ledger_link_count"] = sum(item["links"] for item in matching)
+            row["has_scenes"] = row["scene_count"] > 0
     return rows
 
 
 class WorldArchitectAnalysisRequest(ArchitectAnalysisRequest):
-    ontology_instance_id: str | None = Field(default=None, min_length=1, description="Optional manual graph destination")
+    ontology_instance_id: str | None = Field(default=None, min_length=1, description="Deprecated legacy destination; must be omitted for Ledger analysis")
 
 
 @router.post(
@@ -596,6 +473,7 @@ async def request_world_architect_analysis(
     ontology_id: int,
     payload: WorldArchitectAnalysisRequest,
     actor: User = Depends(require_roles("world_builder")),
+    token: str = Depends(oauth2_scheme),
     session: AsyncSession = Depends(get_db_session),
     service: ArchitectService = Depends(get_architect_service),
     instances: OntologyInstanceService = Depends(get_ontology_instance_service),
@@ -607,29 +485,102 @@ async def request_world_architect_analysis(
     await require_workshop_world(session, ontology_id)
     if payload.ontology_id is not None and payload.ontology_id != ontology_id:
         raise HTTPException(status_code=400, detail="Payload world must match selected world")
-    destination = payload.ontology_instance_id
-    if destination is None:
-        if not payload.source_id:
-            raise HTTPException(status_code=422, detail="Select a narrative Source or graph destination")
-        from app.services.architect_service import resolve_world_source_destination
-        destination = await resolve_world_source_destination(ontology_id, payload.source_id, payload.section_id, instances)
-    payload = ArchitectAnalysisRequest.model_validate({
-        **payload.model_dump(), "ontology_id": ontology_id, "ontology_instance_id": destination,
-    })
-    run = await service.create_world_run(ontology_id, payload, str(actor.id), instances)
+    if not payload.source_id:
+        raise HTTPException(status_code=422, detail="Select a narrative Markdown source")
+    if payload.ontology_instance_id:
+        raise HTTPException(status_code=422, detail="Ledger Architect does not use a legacy graph destination")
+    try:
+        source, _ = await load_source(ontology_id, payload.source_id, payload.section_id)
+        bp, types = await ArchitectLedgerService(session, instances.graph_session).blueprint(ontology_id, token)
+    except BlueprintUnavailable as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not types:
+        raise HTTPException(status_code=422, detail="Create or import Blueprints before running Architect")
+    # The historic run column remains non-null. This is a source reference,
+    # not a graph page or EntityInstance; ownership is created only on approval.
+    destination = f"source:{source.source_id}"
+    run = await service.create_run(
+        agent_id=None, ontology_id=ontology_id, ontology_instance_id=destination,
+        settings={
+            "pipeline_version": LEDGER_VERSION, "requested_by": actor.id,
+            "source_id": source.source_id, "section_id": source.section_id,
+            "source_revision": source.source_revision, "source_content_sha256": source.content_sha256,
+            "markdown_asset_id": source.markdown_asset_id,
+            "blueprint_revision": bp.revision, "blueprint_types": [item.model_dump() for item in types],
+        },
+    )
     architect_task.apply_async(
         kwargs={
-            "run_id": run.id,
-            "agent_id": None,
-            "request_payload": payload.model_dump(),
-            "author_type": "user",
-            "author_id": str(actor.id),
+            "run_id": run.id, "agent_id": None,
+            "request_payload": {"ontology_instance_id": destination, "source_id": source.source_id,
+                                "section_id": source.section_id},
+            "author_type": "user", "author_id": str(actor.id),
         },
         expires=max(60, int(settings.celery_expires_architect_seconds)),
     )
     return ArchitectAnalysisRunRead.model_validate(
         await service.get_run(run.id, include_proposals=True)
     )
+
+
+async def _ledger_run_plan(run_id: str, service: ArchitectService, jobs_session: AsyncSession):
+    run = await service.get_run(run_id, include_proposals=False)
+    if not run:
+        raise HTTPException(status_code=404, detail="Architect run not found")
+    if (run.settings or {}).get("pipeline_version") != LEDGER_VERSION:
+        raise HTTPException(status_code=409, detail="Historical legacy run; start a new Ledger analysis")
+    if not run.background_job_id:
+        raise HTTPException(status_code=409, detail="Analysis is not ready")
+    job = await BackgroundJobRepository(jobs_session).get_by_id(run.background_job_id)
+    try:
+        data = json.loads(job.details) if job and isinstance(job.details, str) else {}
+        plan = LedgerPlan.model_validate(data["pipeline_output"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Analysis is not ready or failed; check run progress") from exc
+    return run, plan
+
+
+@router.get("/runs/{run_id}/ledger-review", response_model=LedgerReview)
+async def get_ledger_architect_review(
+    run_id: str,
+    actor: User = Depends(require_roles("world_builder")),
+    token: str = Depends(oauth2_scheme),
+    session: AsyncSession = Depends(get_db_session),
+    jobs_session: AsyncSession = Depends(get_jobs_session),
+    service: ArchitectService = Depends(get_architect_service),
+    instances: OntologyInstanceService = Depends(get_ontology_instance_service),
+) -> LedgerReview:
+    run, plan = await _ledger_run_plan(run_id, service, jobs_session)
+    await require_workshop_world(session, run.ontology_id)
+    try:
+        return await ArchitectLedgerService(session, instances.graph_session).review(run, plan, actor, token)
+    except (BlueprintUnavailable, KnowledgeGraphError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/runs/{run_id}/ledger-apply", response_model=LedgerApplyResult)
+async def apply_ledger_architect_review(
+    run_id: str, payload: LedgerApproval,
+    actor: User = Depends(require_roles("world_builder")),
+    token: str = Depends(oauth2_scheme),
+    session: AsyncSession = Depends(get_db_session),
+    jobs_session: AsyncSession = Depends(get_jobs_session),
+    service: ArchitectService = Depends(get_architect_service),
+    instances: OntologyInstanceService = Depends(get_ontology_instance_service),
+) -> LedgerApplyResult:
+    require_ai_agents_enabled()
+    run, plan = await _ledger_run_plan(run_id, service, jobs_session)
+    await require_workshop_world(session, run.ontology_id)
+    try:
+        return await ArchitectLedgerService(session, instances.graph_session).apply(run, plan, payload, actor, token)
+    except (BlueprintUnavailable, KnowledgeGraphError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get(

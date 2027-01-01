@@ -119,7 +119,7 @@ Detailed API documentation for specific features
 - [ShreckWorld upload API](./API/SHRECKWORLD_UPLOAD_API.md) - Metadata autofill, frontend multipart fields, and authenticated covers
 - [Backup API](./API/BACKUP_API.md)
 - [Admin Clear Endpoints](./API/ADMIN_CLEAR_ENDPOINTS.md)
-- [Architect workshop endpoints](./Agents/Architect/Architect%20-%20Endpoints.md) — direct world/source analysis, review, generation, and legacy compatibility
+- [Architect workshop endpoints](./Agents/Architect/Architect%20-%20Endpoints.md) — Ledger-based world/source analysis, review, atomic approval, and archived legacy routes
 - [Architect API Examples](./API/ARCHITECT_API_EXAMPLES.md)
 - [Favorite Ontology Instances API](./API/FAVORITE_ONTOLOGY_INSTANCES_API.md)
 - [Foundry Integration API](./API/FOUNDRY_INTEGRATION_API.md)

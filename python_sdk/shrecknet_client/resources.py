@@ -9,6 +9,7 @@ import time
 import httpx
 
 from .client import AsyncShrecknetClient
+from .architect_ledger import LedgerApproval, LedgerReview, LedgerApplyResult
 from .atlas import (
     AtlasWorldWeb,
     AtlasAuthor,
@@ -1426,6 +1427,16 @@ class ArchitectAPI:
     async def analyze_world(self, ontology_id: int, payload: ArchitectAnalysisRequest) -> ArchitectRunRead:
         data = await self._client.raw_request("POST", f"/jobs/architect/worlds/{ontology_id}/analyze", json=payload.model_dump(exclude_none=True))
         return ArchitectRunRead.model_validate(data)
+
+    async def review_ledger(self, run_id: str) -> LedgerReview:
+        data = await self._client.raw_request("GET", f"/jobs/architect/runs/{run_id}/ledger-review")
+        return LedgerReview.model_validate(data)
+
+    async def apply_ledger(self, run_id: str, approval: LedgerApproval) -> LedgerApplyResult:
+        """Commit explicit reviewed decisions. Identical retries return the stored result."""
+        data = await self._client.raw_request("POST", f"/jobs/architect/runs/{run_id}/ledger-apply",
+                                              json=approval.model_dump(mode="json"))
+        return LedgerApplyResult.model_validate(data)
 
     async def list_world_runs(self, ontology_id: int, *, limit: int = 20, offset: int = 0) -> list[ArchitectRunSummary]:
         data = await self._client.raw_request("GET", f"/jobs/architect/worlds/{ontology_id}/runs", params={"limit": limit, "offset": offset})

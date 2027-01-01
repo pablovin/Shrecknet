@@ -1,4 +1,24 @@
-# Architect Workshop Endpoints
+# Architect Workshop Endpoints — Ledger pipeline
+
+All paths use the existing Shrecknet auth and World Builder/admin workshop gate. New Ledger runs are accessible only to their requester or an administrator. The legacy entity endpoints below are historical reference; the old analysis, generate and retry-enrichment POST routes return HTTP 410.
+
+- `GET /jobs/architect/worlds/{ontology_id}/sources`: Markdown-backed narrative source sections, readiness, scene, milestone and canonical Ledger-link counts.
+- `POST /jobs/architect/worlds/{ontology_id}/analyze` (202): body `{"source_id":"uuid","section_id":"section-id","ontology_id":1}`. Omit legacy `ontology_instance_id`. Fetches the actor-authorized Blueprint snapshot, pins source revision and starts Celery analysis. The returned run records `settings.pipeline_version="ledger-scene-v2"`.
+- `GET /jobs/architect/worlds/{ontology_id}/runs`: existing pagination and compact progress; summary includes `pipeline_version`.
+- `GET /jobs/architect/runs/{run_id}/progress`: analysis job progress. Wait for status `done`.
+- `GET /jobs/architect/runs/{run_id}/ledger-review`: typed `LedgerReview` containing stored plan, current compact Blueprints, accessible Ledger/event candidates, source title/revision/section, freshness flags and optional persisted result.
+- `POST /jobs/architect/runs/{run_id}/ledger-apply` (200): strict `LedgerApproval` body, e.g.:
+
+```json
+{"ledgers":{"proposal-uuid":{"action":"create","blueprint_id":"blueprint-uuid","name":"Edric","description":"Royal herald"}},
+ "events":{"scene-proposal-uuid":{"action":"reuse","target_id":"existing-scene-uuid"}},
+ "link_ids":["association-uuid"],"gm_only":false}
+```
+
+Ledger actions: create (name/description/Blueprint), link (existing Ledger id), merge (another proposal id), ignore. Event actions: create, reuse (existing event id of matching kind/source/parent), ignore. Unknown keys/IDs, invalid dependencies, disabled creation, or orphan new Ledgers are refused. No mechanics fields accepted. The response is `LedgerApplyResult` with create/reuse counts, created/existing/suppressed connection counts, and proposal-to-real Ledger/event mappings. Approval is one atomic graph transaction, not a second LLM job; identical retry returns the stored receipt. Stale source/Blueprint, duplicate targets or changed approval after commit return 409. Invalid decisions return 422. Blueprint-service outages fail closed. No bearer token is stored.
+
+## Historical endpoints
+
 
 This document reflects the real endpoints implemented in:
 - shrecknet/app/api/routers/architect.py

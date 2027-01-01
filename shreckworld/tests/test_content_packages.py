@@ -170,4 +170,4 @@ def test_modular_hand_authored_package_selects_only_referenced_records(db):
     assert [r.name for r in db.scalars(select(GameRule).where(GameRule.ontology_id==8))]==["Roll"]
     row=db.scalar(select(PlayInterface).where(PlayInterface.ontology_id==8))
     assert row.key=="knight-action" and row.published_version_id and row.is_default
-    assert interface_documents.source_of(db,8)==interface_documents.INTERFACES
+    assert interface_documents.source_of(db,8)==interface_documents.MIXED

@@ -1,7 +1,7 @@
 """Portable interface drafts and immutable publication history."""
 from sqlalchemy import select
 from fastapi import HTTPException
-from app.models.play_interfaces import PlayInterface, PlayInterfaceVersion, PlayInterfaceSource
+from app.models.play_interfaces import PlayInterface, PlayInterfaceVersion
 from app.services import play_interfaces as interfaces, interface_documents as documents, ontology_studio as studio
 from app.services.game_rule_engine import Blueprint, digest
 from app.services.game_engine import now
@@ -49,18 +49,7 @@ def validate(item):
 
 def apply(session, world, principal, items, decisions, type_names, rule_names):
     if documents.source_of(session,world)==documents.BLUEPRINT:
-        # Empty/new worlds can safely use the registry. Never silently hide
-        # existing legacy Blueprint documents, which require explicit migration.
-        plan=interfaces.migration(session,world)
-        if plan["create"] or plan["blocked"] or plan["kept"]:
-            raise HTTPException(409,"Migrate existing Blueprint interfaces before importing interfaces")
-        setting=session.get(PlayInterfaceSource,world)
-        if setting is None:
-            session.add(PlayInterfaceSource(ontology_id=world,source=documents.INTERFACES,updated_by=principal.user_id))
-        else:
-            setting.source=documents.INTERFACES
-            setting.updated_by=principal.user_id
-        session.flush()
+        raise HTTPException(409,"Enable the Play Interface registry before importing interfaces")
     existing={row.key:row for row in session.scalars(select(PlayInterface).where(PlayInterface.ontology_id==world))}
     records=[]
     used=set(existing)

@@ -75,6 +75,9 @@ def _validate(parts, assets):
             content_ledgers.validate(parts["ledgers"], assets)
             if parts["ledgers"].get("objects") and "blueprints" not in parts:
                 raise ValueError("Ledger entities require Blueprints")
+            source_ids = {row["id"] for kind in ("narrative","books") for row in parts.get(kind,{}).get("sources",[])}
+            if any(row.get("source_id") and row["source_id"] not in source_ids for row in parts["ledgers"]["events"]):
+                raise ValueError("Ledger events require their narrative source dependencies")
         for kind in ("narrative", "books"):
             if kind in parts:
                 content_sources.validate(parts[kind], kind, assets)

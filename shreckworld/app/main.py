@@ -29,6 +29,7 @@ from app.api.routers.play_table import router as play_table_router
 from app.api.routers.shrecktables import router as shrecktables_router
 from app.api.routers.shrecktables_google import router as shrecktables_google_router
 from app.api.routers.ontology_studio import router as ontology_studio_router
+from app.api.routers.content_packages import router as content_packages_router
 from app.core.config import get_settings
 from app.db.session import create_schema
 from app.services.embedding import EmbeddingUnavailable, get_embedder
@@ -154,5 +155,7 @@ app.include_router(play_table_router)
 app.include_router(play_interfaces_router)
 app.include_router(shrecktables_google_router)
 app.include_router(ontology_studio_router)
+app.include_router(content_packages_router)
 # Source and cover files are deliberately not mounted as public static media.
 # Their download endpoints must apply the same Shrecknet authorization boundary.
+

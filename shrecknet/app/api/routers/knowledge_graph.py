@@ -388,3 +388,32 @@ async def scene_gallery_content(ontology_id: int, scene_id: str, image_id: str,
                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
     path = await _call(SceneDossier(service).content(ontology_id, scene_id, image_id, user, token, media))
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, no-store"})
+
+
+
+@router.post("/content-package/catalog")
+async def content_package_catalog(ontology_id: int, user: User = Depends(get_current_user),
+                                  service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    from app.services import world_content_ledger as ledger
+    return await _call(ledger.catalog(service, ontology_id, user))
+
+
+@router.post("/content-package/export")
+async def content_package_export(ontology_id: int, payload: dict, token: str = Depends(oauth2_scheme),
+                                 user: User = Depends(get_current_user),
+                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+                                 media: MediaService = Depends(get_media_service)):
+    from app.services import world_content_ledger as ledger
+    return await _call(ledger.export(service, ontology_id, user, token, media, payload.get("selected", [])))
+
+
+@router.post("/content-package/import")
+async def content_package_import(ontology_id: int, payload: dict, token: str = Depends(oauth2_scheme),
+                                 user: User = Depends(get_current_user),
+                                 service: KnowledgeGraphService = Depends(get_knowledge_graph_service),
+                                 media: MediaService = Depends(get_media_service)):
+    from app.services import world_content_ledger as ledger
+    try:
+        return await _call(ledger.apply(service, ontology_id, user, token, media, payload))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(422, "Invalid Ledger package") from exc

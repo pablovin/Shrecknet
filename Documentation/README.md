@@ -4,6 +4,8 @@ Welcome to the Shrecknet documentation! This directory contains all organized do
 
 ## ShreckWorld Sources
 
+- [World content packages](API/WORLD_CONTENT_PACKAGES.md) — scoped game-system ZIP export, preview and transactional additive import.
+
 - [Shreckworld identity and shared table knowledge](API/SHRECKWORLD_IDENTITY_API.md)
 - [Sources workspace API](API/SHRECKWORLD_SOURCES_WORKSPACE_API.md) — authored and explanatory sources, template revisions, editorial organization, graph source mappings and compatibility boundaries.
 - [Scene and Milestone Source-reference migration](API/SCENE_SOURCE_PROVENANCE_MIGRATION.md) — explicit operator migration, direct Source references, Architect paragraph evidence recovery, audit reports and rollback.
@@ -217,3 +219,4 @@ See the main [README](../README.md) for contribution guidelines.
 - [Shared Browser CORS](./Deployment/BROWSER_CORS.md) - File-only `.env` policy, container mounts, retired database settings, and deployment
 
 - [Protected first deployment](Deployment/FIRST_RUN.md) — host owner claim, resumable setup, starter content and bounded worker/model verification.
+

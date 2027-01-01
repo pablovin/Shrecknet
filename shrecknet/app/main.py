@@ -7,7 +7,9 @@ import re
 from urllib.parse import unquote
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from app.services.maintenance_gate import lock, Busy
 from fastapi.middleware.cors import CORSMiddleware
 from shreckconfig import load_cors_policy
 from app.services.media_service import PublicMediaFiles
@@ -444,3 +446,13 @@ def health() -> dict[str, str | None]:
         "embedding_runtime_status": runtime_status,
         "embedding_runtime_reason": runtime.get("reason"),
     }
+
+@app.middleware("http")
+async def maintenance_write_fence(request: Request, call_next):
+    if request.method in {"GET", "HEAD", "OPTIONS"} or request.url.path.endswith("/management/graph-cleanup"):
+        return await call_next(request)
+    try:
+        with lock(get_settings().media_root):
+            return await call_next(request)
+    except Busy as exc:
+        return JSONResponse(status_code=423, content={"detail": str(exc)})

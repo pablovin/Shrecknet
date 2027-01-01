@@ -1,10 +1,19 @@
-from celery import Celery
+from celery import Celery, Task
+from app.services.maintenance_gate import lock
 
 from app.core.config import get_settings
 
+class MaintenanceTask(Task):
+    abstract = True
+
+    def __call__(self, *args, **kwargs):
+        with lock(get_settings().media_root, wait=True):
+            return super().__call__(*args, **kwargs)
+
+
 settings = get_settings()
 celery_app = Celery(
-    "shreckworld",
+    "shreckworld", task_cls=MaintenanceTask,
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
     # Workers start from this module without importing the HTTP routers that

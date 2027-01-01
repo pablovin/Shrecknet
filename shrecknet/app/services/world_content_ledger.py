@@ -6,10 +6,12 @@ import hashlib
 import json
 from pathlib import Path
 from uuid import uuid4
+from urllib.parse import urlsplit, unquote
 
 from app.schemas.knowledge_graph import KGObjectCreate
 from app.schemas.knowledge_graph_transfer import KGTransferObject
 from app.schemas.scene_dossier import StoredSceneImage
+from app.schemas.ledger_world import GalleryImage
 from app.services import knowledge_graph_rules as rules, knowledge_graph_transfer as transfer
 from app.services.knowledge_graph_service import KGInvalid, KGForbidden, KGConflict, _is_admin, _now, _normalized_name
 from app.services.knowledge_graph_store import _OBJECT_FIELDS, _object, encode_values, KnowledgeGraphStore, LinkRejected, RevisionConflict
@@ -79,13 +81,20 @@ class Media:
         if not url:
             return None
         prefix = self.media._build_url(Path("knowledge-graph")).rsplit("/",1)[0] + "/"
-        if not url.startswith(prefix):
-            # External addresses remain references; never make outbound requests.
-            if url.startswith(("https://", "http://")):
-                return url
-            raise KGInvalid("Unsupported Ledger image reference")
-        path = self.media.base_path / url[len(prefix):]
-        return self.export_path(path)
+        if url.startswith(prefix):
+            return self.export_path(self.media.base_path / url[len(prefix):])
+        # Recognize the local upload route even if the public hostname changed.
+        parsed=urlsplit(url)
+        path=unquote(parsed.path)
+        if "/media/" in path:
+            relative=path.split("/media/",1)[1]
+            target=(self.media.base_path/relative).resolve()
+            if self.media.base_path.resolve() in target.parents and target.is_file():
+                return self.export_path(target)
+        # External addresses remain references; never make outbound requests.
+        if parsed.scheme in ("https","http") and parsed.netloc and not parsed.username and not parsed.password:
+            return url
+        raise KGInvalid("Unsupported Ledger image reference")
 
     def decode(self, value):
         key = value[6:]
@@ -103,7 +112,8 @@ class Media:
         if not isinstance(value, str):
             raise KGInvalid("Invalid image reference")
         if not value.startswith("asset:"):
-            if not filename_only and value.startswith(("https://", "http://")):
+            parsed=urlsplit(value)
+            if not filename_only and parsed.scheme in ("https","http") and parsed.netloc and not parsed.username and not parsed.password:
                 return value
             raise KGInvalid("Invalid image reference")
         raw = self.decode(value)
@@ -147,6 +157,26 @@ class Media:
         return values
 
 
+def reference_slots(bp, entity, values, transform):
+    """Only typed references are remapped; unrelated text is never rewritten."""
+    for name,entry in values.items():
+        prop=bp.property_named(entity,name)
+        if not prop: continue
+        specs=rules.slot_spec(prop)
+        for slot,value in list(entry.items()):
+            if value is None: continue
+            if (slot==rules.CURRENT_VALUE and prop.get("data_type")=="reference") or specs.get(slot,{}).get("type")=="reference":
+                entry[slot]=[transform(v) for v in value] if isinstance(value,list) else transform(value)
+            if slot==rules.CURRENT_VALUE and isinstance(value,list):
+                fields=rules.entry_fields(prop) or {}
+                for row in value:
+                    if isinstance(row,dict):
+                        for field,info in fields.items():
+                            if info.get("type")=="reference" and row.get(field):
+                                row[field]=transform(row[field])
+    return values
+
+
 def select_part(part, selected):
     keys = set(selected)
     known = {"ledger:"+r["ref"] for r in part["objects"]} | {r["kind"]+":"+r["id"] for r in part["events"]}
@@ -163,11 +193,15 @@ def select_part(part, selected):
         for event in part["events"]:
             if event["id"] in events or event["scene_id"] in events:
                 events.update((event["id"],event["scene_id"]))
+        for link in part["chronology"]:
+            if {link["source"],link["target"]}&events:
+                events.update((link["source"],link["target"]))
         for link in part["narrative"]:
             if link["ledger"] in objects or link["event"] in events:
                 objects.add(link["ledger"]); events.add(link["event"])
         for obj in part["objects"]:
             if obj["ref"] in objects:
+                objects.update(obj.get("ledger_refs",[]))
                 for image in obj["gallery"]:
                     if image.get("context_id"):
                         if image.get("context_kind") in ("scene","milestone"):
@@ -197,37 +231,63 @@ async def export(kg, world, actor, token, media, selected):
     m = Media(media)
     part = {"objects":[], "events":[], "links":[], "narrative":narrative,"chronology":chronology}
     gallery_urls = {}
+    invalid_objects={}
+    invalid_relationships=set()
+    object_ids={r["id"] for r in objects}
     for row in objects:
         obj = _object(row)
         name = bp.name_of(obj["entity_id"])
         if not name or obj["entity_id"] not in bp.entities:
-            raise KGInvalid("Ledger uses a retired Blueprint")
-        omitted = []
-        values = transfer.export_values(bp,obj,omitted)
-        if omitted:
-            raise KGInvalid("Ledger has incompatible Blueprint fields: "+obj["alias"])
+            invalid_objects[obj["id"]]="Ledger uses a retired Blueprint: "+obj["alias"]
+            name=name or obj["entity_id"]
+            values={}
+        else:
+            omitted = []
+            values = transfer.export_values(bp,obj,omitted)
+            if omitted:
+                invalid_objects[obj["id"]]="Ledger has incompatible Blueprint fields: "+obj["alias"]
+        for name, portable in values.items():
+            prop=bp.property_named(obj["entity_id"],name)
+            if prop and rules.entry_fields(prop) is not None:
+                original=obj["values"].get(prop["id"],{}).get(rules.CURRENT_VALUE)
+                exported=portable.get(rules.CURRENT_VALUE)
+                if isinstance(original,list) and isinstance(exported,list):
+                    for before,after in zip(original,exported):
+                        if isinstance(before,dict) and isinstance(after,dict) and before.get("id"):
+                            after["id"]=before["id"]
         galleries = []
         for raw_image in row.get("gallery") or []:
             image = json.loads(raw_image)
             gallery_urls[(obj["id"],image["id"])] = image["url"]
             galleries.append({k:image.get(k) for k in ("id","url","caption","context_kind","context_id","created_at")})
+        references=[]
+        def remember(value):
+            if isinstance(value,str) and value in object_ids:
+                references.append(value)
+            return value
+        reference_slots(bp,obj["entity_id"],values,remember)
         part["objects"].append({"ref":obj["id"],"entity":name,"alias":obj["alias"],"text":obj["text"],
-            "node_avatar_url":obj["node_avatar_url"],"values":values,"gm_only":obj["gm_only"],"gallery":galleries})
+            "node_avatar_url":obj["node_avatar_url"],"values":values,"gm_only":obj["gm_only"],"gallery":galleries,
+            "ledger_refs":sorted(set(references))})
     for row in events:
         node = row["node"]
         galleries = []
         for raw_image in node.get("scene_gallery_images") or []:
             image = StoredSceneImage.model_validate_json(raw_image).model_dump()
             galleries.append(image)
-        part["events"].append({"id":row["id"],"kind":row["kind"],"scene_id":row["scene_id"],"container_ref":node.get("instance_id") or row["scene_id"],
+        part["events"].append({"id":row["id"],"kind":row["kind"],"scene_id":row["scene_id"],"container_ref":node.get("instance_id") or row["scene_id"],"observation_group":node.get("observation_group_id"),
             **{k:node.get(k) for k in EVENT_FIELDS},"gallery":galleries,"cover_id":node.get("scene_gallery_cover")})
     for link in links:
         rel = bp.relationships.get(link["relationship"])
         if rel is None:
-            raise KGInvalid("Ledger relationship uses a retired Blueprint")
-        part["links"].append({**link,"relationship":rel["name"]})
+            invalid_relationships.add(link["relationship"])
+        part["links"].append({**link,"relationship":rel["name"] if rel else link["relationship"]})
     part=select_part(part,selected)
+    if any(link["relationship"] in invalid_relationships for link in part["links"]):
+        raise KGInvalid("Selected Ledger relationship uses a retired Blueprint")
     for obj in part["objects"]:
+        if obj["ref"] in invalid_objects:
+            raise KGInvalid(invalid_objects[obj["ref"]])
         obj["node_avatar_url"]=m.export_url(obj["node_avatar_url"])
         entity=bp.entity_named(obj["entity"])
         m.values(bp,entity["id"],obj["values"])
@@ -270,9 +330,20 @@ def _merge(old, new):
     if isinstance(old,dict) and isinstance(new,dict):
         return {**new,**{k:_merge(v,new[k]) if k in new else v for k,v in old.items()}}
     if isinstance(old,list) and isinstance(new,list):
-        return old+[v for v in new if v not in old]
+        return merge_lists(old,new)
     return old
 
+
+def merge_lists(old,new):
+    result=list(old)
+    for value in new:
+        match=next((i for i,row in enumerate(result) if isinstance(row,dict) and isinstance(value,dict)
+                    and value.get("id") and row.get("id")==value["id"]),None)
+        if match is not None:
+            result[match]=_merge(result[match],value)
+        elif value not in result:
+            result.append(value)
+    return result
 
 def _choose(decisions, key, match):
     value=decisions.get("ledgers/"+key,"keep" if match else "create")
@@ -320,6 +391,7 @@ async def apply(kg, world, actor, token, media, payload):
     decisions=payload.get("decisions",{})
     source_mapping=payload.get("source_mapping",{})
     source_revisions=payload.get("source_revisions",{})
+    incompatible_sources=set(payload.get("incompatible_sources",[]))
     assets=payload.get("assets",{})
     m=Media(media,assets,preview)
     # Strictly scope the portable data to allowed record types and known dependency IDs.
@@ -329,7 +401,7 @@ async def apply(kg, world, actor, token, media, payload):
     if len(identifiers)>20000 or len(set(identifiers))!=len(identifiers):
         raise KGInvalid("Duplicate or excessive Ledger records")
     part=select_part(part,["ledger:"+r["ref"] for r in part["objects"]]+[r["kind"]+":"+r["id"] for r in part["events"]])
-    receipt_digest=digest({"part":part,"decisions":decisions,"sources":source_mapping,"source_revisions":source_revisions})
+    receipt_digest=digest({"part":part,"decisions":decisions,"sources":source_mapping,"source_revisions":source_revisions,"incompatible_sources":sorted(incompatible_sources)})
     tx=await kg.store.session.begin_transaction()
     try:
         # Receipt and all graph writes share one transaction.
@@ -367,9 +439,11 @@ async def apply(kg, world, actor, token, media, payload):
         actions={}
         gallery_updates=[]
         event_updates=[]
+        observation_groups={}
         now=_now()
+        object_plan=[]
         for raw in part["objects"]:
-            item=KGTransferObject.model_validate({k:v for k,v in raw.items() if k!="gallery"})
+            item=KGTransferObject.model_validate({k:v for k,v in raw.items() if k not in ("gallery","ledger_refs")})
             entity=bp.entity_named(item.entity)
             if not entity: raise KGInvalid("Missing Blueprint "+item.entity)
             entity_id=entity["id"]
@@ -379,6 +453,8 @@ async def apply(kg, world, actor, token, media, payload):
             ident=match["id"] if match and action!="both" else str(uuid4())
             mapping[item.ref]=ident
             report.append({"id":"ledger:"+item.ref,"label":item.alias,"status":"conflict" if match else "new","action":action})
+            object_plan.append((raw,item,entity_id,match,action,ident))
+        for raw,item,entity_id,match,action,ident in object_plan:
             if action=="keep":
                 new_objects[ident]=match
                 continue
@@ -387,8 +463,18 @@ async def apply(kg, world, actor, token, media, payload):
             if omitted: raise KGInvalid("Incompatible values for "+item.alias)
             # Convert image slots on the portable name representation, then validate remapped values.
             value_names=m.values(bp,entity_id,item.values,importing=True)
+            value_names=reference_slots(bp,entity_id,value_names,lambda v:mapping.get(v,source_mapping.get(v,v)))
             values=transfer.import_values(bp,entity_id,item.model_copy(update={"values":value_names}),omitted)
             if omitted: raise KGInvalid("Incompatible values for "+item.alias)
+            for name,portable in value_names.items():
+                prop=bp.property_named(entity_id,name)
+                if prop and rules.entry_fields(prop) is not None:
+                    source_entries=portable.get(rules.CURRENT_VALUE)
+                    normalized=values.get(prop["id"],{}).get(rules.CURRENT_VALUE)
+                    if isinstance(source_entries,list) and isinstance(normalized,list):
+                        for before,after in zip(source_entries,normalized):
+                            if isinstance(before,dict) and isinstance(after,dict) and before.get("id"):
+                                after["id"]=before["id"]
             avatar=m.import_url(item.node_avatar_url)
             if match and action=="merge":
                 values=_merge(match["values"],values)
@@ -423,18 +509,22 @@ async def apply(kg, world, actor, token, media, payload):
             mapping[ev["id"]]=ident
             report.append({"id":ev["kind"]+":"+ev["id"],"label":name,"status":"conflict" if match else "new","action":action})
             if action=="keep": continue
+            if ev.get("source_id") in incompatible_sources:
+                raise KGInvalid("Scene source differs from the kept local source; use incoming source or keep both")
             node=_remap_source(ev,source_mapping,source_revisions)
             node["gm_only"]=bool(node.get("gm_only") or (match and match["node"].get("gm_only")))
             if action=="merge":
                 node={k:_merge(match["node"].get(k),v) for k,v in node.items()}
                 node["gm_only"]=bool(ev.get("gm_only") or match["node"].get("gm_only"))
+            if ev["kind"]=="scene" and ev.get("observation_group"):
+                node["observation_group_id"]=observation_groups.setdefault(ev["observation_group"],str(uuid4()))
             node.update(id=ident,ontology_id=world,updated_at=now)
             if action=="both": node["name"]=name+" (import "+ident[:8]+")"
             if match and action in ("incoming","merge"):
                 label="Scene" if ev["kind"]=="scene" else "Milestone"
                 await (await tx.run(f"MATCH (e:{label} {{id:$id}}) WHERE toInteger(e.ontology_id)=$world SET e += $node",id=ident,world=world,node=node)).consume()
             else:
-                node.update(created_at=now,created_by_type="user",created_by_author=str(actor.id))
+                node.update(created_at=now,created_by_type="human",created_by_author=str(actor.id))
                 if ev["kind"]=="scene":
                     owner="content-package:"+str(node.get("source_id") or (key or "preview")+":"+str(ev.get("container_ref") or ident))
                     owner_id=str(uuid4())
@@ -461,7 +551,9 @@ async def apply(kg, world, actor, token, media, payload):
                     img["context_id"]=mapping[img["context_id"]]
                 img["url"]=m.import_url(image["url"])
                 img["id"]=str(uuid4())
-                images.append(json.dumps(img,ensure_ascii=False))
+                images.append(GalleryImage.model_validate(img).model_dump_json())
+            if len(images)>100:
+                raise KGInvalid("Merged Ledger gallery exceeds its image limit")
             await (await tx.run("MATCH (o:KGObject {ontology_id:$world,entity_instance_id:$id}) SET o.gallery_images=$images",world=world,id=ident,images=images)).consume()
         for ev,ident,action,match in event_updates:
             if ev["kind"]!="scene": continue
@@ -475,6 +567,8 @@ async def apply(kg, world, actor, token, media, payload):
                 img["ledger_ids"]=[mapping[i] for i in image.get("ledger_ids",[])]
                 img["filename"]=m.import_url(image["asset"],SCENE_GALLERY_DIRECTORY,True)
                 images.append(StoredSceneImage.model_validate(img).model_dump_json())
+            if len(images)>100:
+                raise KGInvalid("Merged scene gallery exceeds its image limit")
             cover=(old.get("scene_gallery_cover") if action=="merge" else None) or image_ids.get(ev.get("cover_id"))
             await (await tx.run("""MATCH (s:Scene {id:$id}) WHERE toInteger(s.ontology_id)=$world
                 SET s.scene_gallery_images=$images,s.scene_gallery_revision=coalesce(s.scene_gallery_revision,0)+1,s.scene_gallery_cover=$cover""",

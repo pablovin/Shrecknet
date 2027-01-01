@@ -12,6 +12,7 @@ import json
 import math
 from datetime import datetime, timezone
 from uuid import uuid4
+from urllib.parse import urlsplit, unquote
 
 from sqlalchemy import select, text
 from app.core.config import get_settings
@@ -99,12 +100,33 @@ def _item_export(session, item, assets):
     for identifier in sorted(attached):
         row = source_assets.read_asset(session, item.id, identifier)
         section_assets.append({"id": row.id, "section_id": row.section_id, "kind": row.kind, "mime_type": row.mime_type,
-                               "file": export_file(assets, row.storage_path, extensions={".md", ".png", ".jpg", ".webp"})})
-    # Legacy image URLs are not local paths. Never download arbitrary URLs.
+                               "file": export_file(assets, row.storage_path, extensions={".md", *IMAGE_EXTENSIONS})})
+    # Resolve legacy Shrecknet media only from the configured, read-only media
+    # mount. External images stay references; no URL is fetched.
     for node in nodes:
-        if node["metadata"].get("legacy_image_url") and not node["metadata"].get("image_asset_id"):
-            raise ValueError(f"{item.title}: section has a legacy image; migrate it to a protected source asset before export")
-        node["metadata"]["legacy_image_url"] = None
+        metadata=node["metadata"]
+        legacy=metadata.get("legacy_image_url")
+        if not legacy or metadata.get("image_asset_id"):
+            metadata["legacy_image_url"]=None
+            continue
+        address=urlsplit(legacy)
+        path=unquote(address.path)
+        candidate=None
+        root=getattr(get_settings(),"legacy_media_root",None)
+        if root and "/media/" in path:
+            relative=path.split("/media/",1)[1]
+            candidate=(Path(root)/relative).resolve()
+            if Path(root).resolve() not in candidate.parents or not candidate.is_file():
+                candidate=None
+        if candidate:
+            identifier=source_assets.asset_id(item.id,node["id"],"image")
+            ref=export_file(assets,candidate,root=root,extensions=IMAGE_EXTENSIONS)
+            mime={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".bmp":"image/bmp"}[ref["extension"]]
+            section_assets.append({"id":identifier,"section_id":node["id"],"kind":"image","mime_type":mime,"file":ref})
+            metadata["image_asset_id"]=identifier
+            metadata["legacy_image_url"]=None
+        elif address.scheme not in ("http","https") or not address.netloc or address.username or address.password:
+            raise ValueError(f"{item.title}: unavailable legacy image")
     docs = list(session.scalars(select(Document).where(Document.library_item_id == item.id)))
     return {"id": item.id, **_fields(item, ITEM_FIELDS), "revision": item.source_revision,
             "source_hash": item.source_sha256, "template": _template(session, item, assets),
@@ -237,6 +259,9 @@ def validate(part, category, assets):
         _strict_fields(item, ("id", *ITEM_FIELDS, "revision", "source_hash", "template", "file", "cover", "nodes", "assets", "documents"))
         if item["id"] in ids:
             raise ValueError("Duplicate source ID")
+        filename=item.get("original_filename")
+        if filename and (Path(filename).name!=filename or any(c in filename for c in ("\r","\n","\x00"))):
+            raise ValueError("Invalid portable source filename")
         ids.add(item["id"])
         _validate_template(item["template"], category, assets)
         raw = checked_asset(assets, item["file"], SOURCE_EXTENSIONS)
@@ -278,6 +303,11 @@ def validate(part, category, assets):
                 raise ValueError("Invalid source section asset")
             asset_ids[asset["id"]] = (asset["section_id"], asset["kind"])
             checked_asset(assets, asset["file"], {".md"} if asset["kind"] == "markdown" else IMAGE_EXTENSIONS)
+            expected={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".gif":"image/gif",".bmp":"image/bmp"}
+            if asset["kind"]=="image" and asset["mime_type"]!=expected.get(asset["file"]["extension"]):
+                raise ValueError("Invalid section image MIME type")
+            if asset["kind"]=="markdown" and asset["mime_type"] not in ("text/markdown","text/plain","text/markdown; charset=utf-8"):
+                raise ValueError("Invalid Markdown MIME type")
         for node in org.nodes:
             if node.content_reference.kind == "extracted":
                 doc = docs.get(node.content_reference.document_id)
@@ -287,7 +317,9 @@ def validate(part, category, assets):
                 if identifier and asset_ids.get(identifier) != (node.id, kind):
                     raise ValueError("Missing source section media")
             if node.metadata.legacy_image_url:
-                raise ValueError("Unresolved legacy source image")
+                address=urlsplit(node.metadata.legacy_image_url)
+                if address.scheme not in ("http","https") or not address.netloc or address.username or address.password:
+                    raise ValueError("Invalid external image reference")
     collections = set()
     for row in part["collections"]:
         _strict_fields(row, ("id", "name", "description", "revision", "archived", "template", "nodes"))
@@ -396,6 +428,82 @@ def _candidate(rows, raw, name):
     return matches[0] if matches else None
 
 
+def _merge_source(session, item, raw, files, mapping):
+    """Merge a matching source binary without losing the destination organization/index."""
+    from app.services.content_conflicts import merge
+    from copy import deepcopy
+    mapping[raw["id"]] = item.id
+    root_id = "source-" + item.id
+    mapping["source-" + raw["id"]] = root_id
+    original = [n.model_dump(mode="json") for n in source_workspace.get_organization(session,item).nodes]
+    nodes = {n["id"]:n for n in original}
+    occupied = {(n["parent_id"],n["order"]) for n in original}
+    template = session.get(SourceHierarchy,(item.hierarchy_template_id,item.hierarchy_template_version))
+    if not template or any(n["section_type"] not in [*template.section_types,"Source"] for n in raw["nodes"]):
+        raise ValueError("Source hierarchy differs; use incoming or keep both")
+    active = session.scalar(select(Document).where(Document.library_item_id==item.id,Document.is_active.is_(True)))
+    imported_indexes=[]
+    for document in raw["documents"]:
+        # Keep the existing active index. Additional historic generations are
+        # retained for any incoming extracted-section references.
+        copy=deepcopy(document)
+        if active:
+            copy["is_active"]=False
+        mapping[copy["id"]]=_id()
+        for group in ("pages","sections","blocks"):
+            for entry in copy[group]:
+                mapping[entry["id"]]=_id()
+        for chunk in _chunks(copy,files.assets):
+            mapping[chunk["id"]]=_id()
+        imported=_import_document(session,item,copy,mapping,files)
+        if imported.is_active and copy.get("index_asset"):
+            imported_indexes.append(imported.id)
+            active=imported
+    for incoming in raw["nodes"]:
+        if incoming["parent_id"] is not None:
+            mapping[incoming["id"]]=incoming["id"]
+    root=get_settings().media_root / "ontologies" / str(item.ontology_id) / item.id
+    for asset in raw["assets"]:
+        section_id=mapping[asset["section_id"]]
+        field="image_asset_id" if asset["kind"]=="image" else "markdown_asset_id"
+        prior=nodes.get(section_id,{}).get("metadata",{}).get(field)
+        if prior:
+            mapping[asset["id"]]=prior
+            continue
+        asset_id=source_assets.asset_id(item.id,section_id,asset["kind"])
+        mapping[asset["id"]]=asset_id
+        existing=session.get(SourceAsset,asset_id)
+        if existing:
+            continue
+        path=files.store(asset["file"],root/"assets"/asset_id,{".md",*IMAGE_EXTENSIONS})
+        session.add(SourceAsset(id=asset_id,source_id=item.id,section_id=section_id,kind=asset["kind"],
+                               storage_path=path,mime_type=asset["mime_type"],content_sha256=asset["file"]["hash"]))
+    for raw_node in raw["nodes"]:
+        node=_remap(raw_node,mapping)
+        old=nodes.get(node["id"])
+        if old:
+            # Keep conflicting section identity/order and extracted content;
+            # add only missing metadata and authored paragraphs.
+            old["metadata"]=merge(old["metadata"],node["metadata"])
+            if old["content_reference"]["kind"]==node["content_reference"]["kind"]=="authored":
+                old["content_reference"]=merge(old["content_reference"],node["content_reference"])
+            continue
+        while (node["parent_id"],node["order"]) in occupied:
+            node["order"]+=1
+        occupied.add((node["parent_id"],node["order"]))
+        nodes[node["id"]]=node
+    merged=OrganizationInput(expected_revision=item.source_revision,nodes=list(nodes.values()))
+    item.source_revision+=1
+    session.add(SourceOrganization(source_id=item.id,revision=item.source_revision,nodes=[n.model_dump(mode="json") for n in merged.nodes]))
+    for field in ("authors","description"):
+        if not getattr(item,field):
+            setattr(item,field,raw[field])
+    if not item.cover_path and raw["cover"]:
+        item.cover_path=files.store(raw["cover"],root,IMAGE_EXTENSIONS)
+    session.flush()
+    return {"index_documents":imported_indexes,"destination_id":item.id}
+
+
 def apply(session, world, category, part, files, decisions, templates):
     """Create/reuse source or hierarchy records. Return portable ID mappings for Ledger provenance."""
     items, collections = _records(session, world, category)
@@ -427,21 +535,8 @@ def apply(session, world, category, part, files, decisions, templates):
             if action == "merge" and raw["source_hash"] != current.source_sha256:
                 raise ValueError("Different source files cannot be merged; keep both or use incoming")
             if action == "merge":
-                mapping[raw["id"]] = current.id
-                mapping["source-" + raw["id"]] = "source-" + current.id
-                current_nodes = {node.id:node for node in source_workspace.get_organization(session, current).nodes}
-                for old_node in raw["nodes"]:
-                    node = current_nodes.get(mapping.get(old_node["id"], old_node["id"]))
-                    if node:
-                        mapping[old_node["id"]] = node.id
-                        for field in ("image_asset_id", "markdown_asset_id"):
-                            if old_node["metadata"].get(field) and getattr(node.metadata, field):
-                                mapping[old_node["metadata"][field]] = getattr(node.metadata, field)
-                # Merge non-conflicting metadata, never silently change the indexed document or section tree.
-                for field in ("authors", "description"):
-                    if not getattr(current, field):
-                        setattr(current, field, raw[field])
-                report.append({"id": key, "label": raw["title"], "status": "conflict", "action": action})
+                report.append({"id": key, "label": raw["title"], "status": "conflict", "action": action,
+                               **_merge_source(session, current, raw, files, mapping)})
                 continue
         else:
             action = "create"
@@ -458,6 +553,8 @@ def apply(session, world, category, part, files, decisions, templates):
             session.add(item)
         for field in ITEM_FIELDS:
             setattr(item, field, raw[field])
+        item.mime_type={".pdf":"application/pdf",".docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        ".md":"text/markdown",".txt":"text/plain",".html":"text/html",".htm":"text/html"}[raw["file"]["extension"]]
         if action == "both":
             base = raw["title"][:230]
             suffix = 2
@@ -491,7 +588,7 @@ def apply(session, world, category, part, files, decisions, templates):
             section_id = mapping.get(asset["section_id"], asset["section_id"])
             asset_id = source_assets.asset_id(ident, section_id, asset["kind"])
             mapping[asset["id"]] = asset_id
-            path = files.store(asset["file"], root / "assets" / asset_id, {".md", ".png", ".jpg", ".webp"})
+            path = files.store(asset["file"], root / "assets" / asset_id, {".md", *IMAGE_EXTENSIONS})
             target = session.get(SourceAsset, asset_id)
             if target:
                 target.storage_path, target.content_sha256, target.mime_type = path, asset["file"]["hash"], asset["mime_type"]
@@ -539,12 +636,22 @@ def apply(session, world, category, part, files, decisions, templates):
         collection.hierarchy_template_id, collection.hierarchy_template_version = template_id, version
         if not current or action != "merge":
             collection.name, collection.description, collection.archived = raw["name"], raw["description"], raw["archived"]
-        nodes = list(current.nodes or []) if current and action == "merge" else []
+        from copy import deepcopy
+        nodes = deepcopy(current.nodes or []) if current and action == "merge" else []
         ids = {n["id"] for n in nodes}
         positions = {(n.get("parent_id"), n["order"]) for n in nodes}
         for entry in raw["nodes"]:
             node = _remap({k: v for k, v in entry.items() if k != "artwork"}, mapping)
             if node["id"] in ids:
+                if current and action=="merge":
+                    existing_node=next(n for n in nodes if n["id"]==node["id"])
+                    existing_node["source_ids"]=list(dict.fromkeys([*existing_node.get("source_ids",[]),*node.get("source_ids",[])]))
+                    if not existing_node.get("description"):
+                        existing_node["description"]=node.get("description")
+                    if not existing_node.get("image_key") and entry.get("artwork"):
+                        name=uuid4().hex+entry["artwork"]["extension"]
+                        files.store(entry["artwork"],get_settings().media_root/"source-collections"/str(world)/collection.id/node["id"],{".png",".jpg",".webp"},filename=name)
+                        existing_node["image_key"]=name
                 continue
             while (node.get("parent_id"), node["order"]) in positions:
                 node["order"] += 1

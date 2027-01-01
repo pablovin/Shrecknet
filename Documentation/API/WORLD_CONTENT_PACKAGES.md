@@ -31,11 +31,13 @@ Prefix `/api/v1/content-packages/ontologies/{ontology_id}`. Endpoints resolve th
 | --- | --- |
 | GET /catalog | Category arrays and labels |
 | POST /inspect | Multipart ZIP file; inventory |
+| POST /review | Read-only preliminary duplicate inventory when default preview cannot complete |
 | POST /import | Multipart ZIP and JSON `selection`, without confirmation; dry-run report and fingerprint |
 | POST /jobs/export | JSON selection; persistent job |
 | POST /jobs/import | Multipart ZIP, JSON `selection`, preview `confirmation`; persistent job |
 | GET /jobs | Recent actor-owned jobs for the existing ontology |
 | GET /jobs/{id} | Progress, phase, report, error, download readiness |
+| POST /jobs/{id}/recheck | Review remaining Ledger conflicts after a committed SQL stage |
 | POST /jobs/{id}/resume | Resume failed/interrupted job using current authorization |
 | GET /jobs/{id}/download | Completed ZIP |
 
@@ -47,4 +49,4 @@ Python SDK: `from shrecknet_client.world_content import WorldContentPackages`, i
 
 Format `shreckworld-content/2` contains `manifest.json`, selected category JSON and binary members named `assets/<sha256>`. Content-addressed media and indexing data deduplicate across the package. Old format 1 game-system archives are accepted. Arbitrary archive paths, duplicate names, unexpected members, encrypted ZIPs, unsupported compression, non-finite JSON, missing or tampered assets and oversized packages are rejected. Current guardrails: 768 MiB compressed, 1 GiB expanded, 32 MiB per category JSON, 300 MiB per binary asset, 16,000 members; existing Blueprint/rule validators also apply. External image URLs are retained as references, never fetched by the importer. Missing/unavailable local media produces a validation error rather than a silently incomplete archive.
 
-Job records are additive SQL schema (`content_package_jobs`); the package artifact and worker lock live under the media root's private `.content-package-jobs` directory. Only the authenticated actor's job endpoint exposes the artifact. Retrying after a process restart requires reauthorization. A cross-service import is recoverable, not a distributed ACID transaction: if the SQL stage succeeds and graph validation subsequently fails, the job reports the partial state, keeps the ZIP and allows a retry of the remaining stage. Deploy the backend before enabling the matching frontend. Run `pytest tests/test_content_archive.py tests/test_content_packages.py` from `shreckworld/`.
+Job records are additive SQL schema (`content_package_jobs`); the package artifact and worker lock live under the media root's private `.content-package-jobs` directory. Only the authenticated actor's job endpoint exposes the artifact. Retrying after a process restart requires reauthorization. A cross-service import is recoverable, not a distributed ACID transaction: if the SQL stage succeeds and graph validation subsequently fails, the job reports the partial state, keeps the ZIP and allows a retry of the remaining stage. If the destination graph changed, use the remaining-stage recheck and confirm its fresh fingerprint before resuming. Deploy the backend before enabling the matching frontend. Run `pytest tests/test_content_archive.py tests/test_content_packages.py` from `shreckworld/`.

@@ -83,13 +83,15 @@ def job_status(job_id: str, ontology_id: int = Depends(authorized_world),
 
 
 @router.post("/jobs/{job_id}/resume", status_code=202)
-def resume_job(job_id: str, tasks: BackgroundTasks, ontology_id: int = Depends(authorized_world),
+def resume_job(job_id: str, tasks: BackgroundTasks, confirmation: str | None = None, ontology_id: int = Depends(authorized_world),
                principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db),
                token: str = Depends(oauth2_scheme)):
     job=jobs.get(session,ontology_id,principal,job_id)
     if jobs.running(job_id):
         return jobs.view(job)
     if job.status!="complete":
+        if confirmation:
+            jobs.approve_recovery(session,job,confirmation)
         job.status,job.error="queued",None
         session.commit()
         tasks.add_task(jobs.run,job.id,principal,token)
@@ -104,3 +106,22 @@ def download_job(job_id: str, ontology_id: int = Depends(authorized_world),
     if job.mode!="export" or job.status!="complete" or not path.is_file():
         raise HTTPException(409,"Package download is not ready")
     return FileResponse(path,media_type="application/zip",filename="world-content.shreckworld.zip")
+
+
+@router.post("/jobs/{job_id}/recheck")
+def recheck_job(job_id: str, selection: ContentSelection, ontology_id: int = Depends(authorized_world),
+                principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db),
+                token: str = Depends(oauth2_scheme)):
+    job=jobs.get(session,ontology_id,principal,job_id)
+    return jobs.recheck_ledger(session,job,token,selection.decisions)
+
+
+@router.post("/review")
+def review_content(file: UploadFile = File(...), selection: str = Form(...),
+                   ontology_id: int = Depends(authorized_world), session: Session = Depends(get_db),
+                   token: str = Depends(oauth2_scheme)):
+    try:
+        selected=ContentSelection.model_validate_json(selection)
+    except ValidationError as exc:
+        raise HTTPException(422,"Invalid content selection") from exc
+    return content_packages.review(session,ontology_id,_data(file),selected,token)

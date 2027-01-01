@@ -58,9 +58,12 @@ def catalog(session, ontology_id, token=None):
         result[kind] = [r["id"] for r in records]
         result["labels"].update({r["id"]: r["label"] for r in records})
     if token:
-        ledgers = content_ledgers.catalog(ontology_id, token)
-        result["ledgers"] = [r["id"] for r in ledgers]
-        result["labels"].update({r["id"]:r["label"] for r in ledgers})
+        try:
+            ledgers = content_ledgers.catalog(ontology_id, token)
+            result["ledgers"] = [r["id"] for r in ledgers]
+            result["labels"].update({r["id"]:r["label"] for r in ledgers})
+        except HTTPException:
+            result["warnings"] = ["Ledger service unavailable; Ledger catalog cannot be loaded right now."]
     return result
 
 
@@ -247,9 +250,11 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
         type_names, rule_names = {}, {}
         if "blueprints" in parts:
             report["blueprints"], type_names = content_conflicts.blueprints_import(session, ontology_id, parts["blueprints"], principal, selection.decisions)
+        progress(50, "Validating game rules")
         if "rules" in parts:
             pack = packs.read_pack(archive.canonical(parts["rules"]))
             report["rules"], rule_names = content_conflicts.rules_import(session, ontology_id, pack, principal, selection.decisions, type_names)
+        progress(60, "Validating Play Interfaces")
         if "interfaces" in parts:
             report["interfaces"] = content_interfaces.apply(session, ontology_id, principal, parts["interfaces"], selection.decisions, type_names, rule_names)
         if "ledgers" in parts:
@@ -261,13 +266,16 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
         if "ledgers" in parts or ("blueprints" in parts and token):
             from app.models.shreckworld import ShreckWorldLibraryItem
             revisions = {}
+            incompatible_sources = []
             for raw in [r for kind in ("narrative", "books") for r in parts.get(kind, {}).get("sources", [])]:
                 ident = source_mapping.get(raw["id"])
                 target = session.get(ShreckWorldLibraryItem, ident) if ident else None
                 if target:
                     revisions[ident] = target.source_revision
+                    if target.source_sha256 != raw["source_hash"]:
+                        incompatible_sources.append(raw["id"])
             progress(65, "Checking Ledger conflicts and relationships")
-            graph_payload = {"source_mapping":source_mapping,"source_revisions":revisions}
+            graph_payload = {"source_mapping":source_mapping,"source_revisions":revisions,"incompatible_sources":incompatible_sources}
             graph_check = content_ledgers.apply(ontology_id, token, parts.get("ledgers", {"objects":[],"events":[],"links":[],"narrative":[],"chronology":[]}),
                 assets, selection.decisions, **graph_payload, preview=True, blueprint=studio.graph(session, ontology_id))
             report["ledgers"] = graph_check["records"]
@@ -315,6 +323,7 @@ def finish_ledger(session, job, token, parts, assets, selection, progress=lambda
         import copy
         part = copy.deepcopy(parts["ledgers"])
         options = dict(job.graph_payload)
+        options.pop("recovery_preview", None)
         names = options.pop("type_names", {})
         for record in part["objects"]:
             record["entity"] = names.get(record["entity"], record["entity"])
@@ -323,4 +332,31 @@ def finish_ledger(session, job, token, parts, assets, selection, progress=lambda
         report["ledgers"] = result["records"]
     job.report, job.phase = report, "graph_committed"
     session.commit()
+    return report
+
+
+def review(session, ontology_id, data, selection, token):
+    """Read-only duplicate inventory for recovery from an invalid default preview.
+
+    The actual transactional preview is still mandatory before confirmation.
+    """
+    parts,assets=unpack(data)
+    parts=_select(parts,selection,assets)
+    inventory=_inventory(parts)
+    report={"fingerprint":"","selection":inventory,"dry_run":True,"blueprints":{"records":[]},"rules":{"records":[]},
+            "interfaces":[],"ledgers":[],"narrative":[],"books":[]}
+    existing=catalog(session,ontology_id,token)
+    for category in archive.CATEGORIES:
+        rows=[]
+        present=existing[category]
+        labels=existing["labels"]
+        for key in inventory[category]:
+            label=inventory["labels"].get(key,key)
+            duplicate=key in present or any(labels.get(other,other).casefold()==label.casefold() for other in present)
+            action=selection.decisions.get(category+"/"+key,"merge" if duplicate and category=="blueprints" else "keep" if duplicate else "create")
+            rows.append({"id":key,"label":label,"status":"conflict" if duplicate else "new","action":action})
+        if category in ("blueprints","rules"):
+            report[category]={"records":rows}
+        else:
+            report[category]=rows
     return report

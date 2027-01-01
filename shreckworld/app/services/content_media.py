@@ -1,6 +1,7 @@
 """Bounded file staging for portable content. Import cannot choose any storage path."""
 from pathlib import Path
 import os
+from io import BytesIO
 from uuid import uuid4
 
 from app.core.config import get_settings
@@ -28,6 +29,16 @@ def checked_asset(assets, ref, extensions):
     raw = assets.get(ref["hash"])
     if raw is None:
         raise ValueError("Package is missing a referenced file")
+    if ref["extension"] in IMAGE_EXTENSIONS:
+        from PIL import Image, UnidentifiedImageError
+        expected={".jpg":"JPEG",".jpeg":"JPEG",".png":"PNG",".webp":"WEBP",".gif":"GIF",".bmp":"BMP"}
+        try:
+            with Image.open(BytesIO(raw)) as im:
+                if im.format != expected[ref["extension"]] or im.width*im.height > 100_000_000:
+                    raise ValueError("Invalid package image dimensions or format")
+                im.verify()
+        except (OSError,UnidentifiedImageError,Image.DecompressionBombError) as exc:
+            raise ValueError("Invalid package image") from exc
     return raw
 
 

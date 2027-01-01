@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -85,10 +86,21 @@ def running(job_id):
 
 def view(job):
     status=job.status
-    if status=="running" and not running(job.id):
+    updated=job.updated_at
+    if updated.tzinfo is None:
+        updated=updated.replace(tzinfo=timezone.utc)
+    if status in ("running","queued") and not running(job.id) and (status=="running" or (datetime.now(timezone.utc)-updated).total_seconds()>30):
         status="interrupted"
-    return {"id":job.id,"mode":job.mode,"status":status,"phase":job.phase,"progress":job.progress,
-            "detail":job.detail,"error":job.error,"report":job.report,"updated_at":job.updated_at.isoformat(),
+    percent,detail=job.progress,job.detail
+    if status in ("running","interrupted"):
+        try:
+            progress=json.loads((directory(job.id)/"progress.json").read_text())
+            if int(progress["progress"])>=percent:
+                percent,detail=min(99,int(progress["progress"])),str(progress["detail"])[:255]
+        except (OSError,ValueError,TypeError,KeyError):
+            pass
+    return {"id":job.id,"mode":job.mode,"status":status,"phase":job.phase,"progress":percent,
+            "detail":detail,"error":job.error,"report":job.report,"updated_at":job.updated_at.isoformat(),
             "download_ready":job.mode=="export" and status=="complete"}
 
 
@@ -107,6 +119,11 @@ def run(job_id, principal, token):
                 db.commit()
 
                 def progress(percent, detail):
+                    # Durable sidecar progress avoids a second SQLite writer and
+                    # does not commit the staged SQL transaction early.
+                    temp=path/"progress.tmp"
+                    temp.write_text(json.dumps({"progress":percent,"detail":detail}))
+                    temp.replace(path/"progress.json")
                     # SQL phase runs atomically. Do not commit unrelated staged data merely for progress.
                     if job.mode=="export" or job.phase in ("sql_committed","graph_committed"):
                         job.progress,job.detail=percent,detail
@@ -146,3 +163,40 @@ def run(job_id, principal, token):
                 # Never persist stack traces, credentials, or raw source content in job errors.
                 import logging
                 logging.getLogger(__name__).exception("Content package job %s failed",job_id)
+
+
+def recheck_ledger(session, job, token, decisions):
+    """Review remaining graph work after the SQL checkpoint. Never replay SQL."""
+    if job.phase!="sql_committed" or not job.graph_payload or running(job.id):
+        raise HTTPException(409,"This job has no paused Ledger stage")
+    from copy import deepcopy
+    from app.services import content_ledgers, ontology_studio
+    parts,assets=content_packages.unpack(artifact(job.id).read_bytes())
+    selection=ContentSelection.model_validate(job.selection)
+    part=content_packages._select(parts,selection,assets)["ledgers"]
+    options=deepcopy(job.graph_payload)
+    names=options.pop("type_names",{})
+    options.pop("recovery_preview",None)
+    options.pop("state",None)
+    for record in part["objects"]:
+        record["entity"]=names.get(record["entity"],record["entity"])
+    selected={**selection.decisions,**{k:v for k,v in decisions.items() if k.startswith("ledgers/")}}
+    updated=ContentSelection.model_validate({**job.selection,"decisions":selected})
+    result=content_ledgers.apply(job.ontology_id,token,part,assets,updated.decisions,
+        **options,preview=True,blueprint=ontology_studio.graph(session,job.ontology_id))
+    fingerprint=archive.digest({"job":job.id,"state":result["state"],"decisions":updated.decisions})
+    # Preview is persisted, but the job cannot apply the new choices without the
+    # matching confirmation token. SQL choices remain fixed.
+    job.graph_payload={**job.graph_payload,"recovery_preview":{"state":result["state"],
+                "selection":updated.model_dump(),"fingerprint":fingerprint}}
+    session.commit()
+    return {"fingerprint":fingerprint,"records":result["records"]}
+
+
+def approve_recovery(session, job, fingerprint):
+    preview=(job.graph_payload or {}).get("recovery_preview")
+    if not preview or preview["fingerprint"]!=fingerprint:
+        raise HTTPException(409,"Review remaining Ledger changes again")
+    job.selection=preview["selection"]
+    job.graph_payload={k:v for k,v in job.graph_payload.items() if k!="recovery_preview"} | {"state":preview["state"]}
+    session.commit()

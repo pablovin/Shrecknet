@@ -98,3 +98,36 @@ def test_merge_keeps_local_scalar_and_appends_stable_records():
     assert content_conflicts.merge({"name":"Local","steps":[{"id":"a","value":"local"}]},
         {"name":"Incoming","steps":[{"id":"a","value":"new","field":1},{"id":"b"}]}) == {
         "name":"Local","steps":[{"id":"a","value":"local","field":1},{"id":"b"}]}
+
+
+def test_index_restore_projects_remapped_chunk_ids(db, monkeypatch):
+    from app.services import content_source_indexes as indexes
+    item=source_workspace.create_authored_source(db,OntologyScope(7,"World"),
+        SourceCreate(title="Indexed",source_type="narrative",hierarchy_template_id="story",hierarchy_template_version=1))
+    doc=ShreckWorldDocument(id="destination-doc",library_item_id=item.id,is_active=True,source_sha256=item.source_sha256,
+        parser_name="test",parser_version="test",embedding_version="book-map-v4-e5-context-v1",embedding_model="test",
+        embedding_fingerprint="a"*64,embedding_dimension=2,manifest_path="/temp")
+    db.add(doc);db.flush()
+    db.add(ShreckWorldDocumentChunk(id="destination-chunk",library_item_id=item.id,document_id=doc.id,page_number=1,
+        ordinal=0,text="Evidence",embedding_json="[0.6,0.8]",chunk_role="child"))
+    db.commit()
+    monkeypatch.setattr(indexes,"get_embedder",lambda:SimpleNamespace(ensure_ready=lambda:{"fingerprint":"a"*64},
+        settings=SimpleNamespace(embedding_dimension=2)))
+    calls=[]
+    monkeypatch.setattr(indexes,"upsert_item_chunks",lambda item,chunks,document:calls.append((item.id,[r.id for r in chunks],document.id)))
+    job=SimpleNamespace(ontology_id=7,report={"narrative":[{"label":"Indexed","destination_id":item.id,"index_documents":[doc.id]}]})
+    indexes.restore(db,job,lambda *_:None)
+    assert calls==[(item.id,["destination-chunk"],doc.id)]
+    assert item.embedding_status==item.index_status=="ready"
+    assert job.report["indexing"][0]["status"]=="restored"
+
+
+def test_recovery_requires_matching_fingerprint(db):
+    from app.services import content_package_jobs as jobs
+    from fastapi import HTTPException
+    job=SimpleNamespace(graph_payload={"state":"old","recovery_preview":{"fingerprint":"new","state":"new-state","selection":{"ledgers":["x"]}}})
+    with pytest.raises(HTTPException):
+        jobs.approve_recovery(db,job,"wrong")
+    jobs.approve_recovery(db,job,"new")
+    assert job.graph_payload=={"state":"new-state"}
+    assert job.selection=={"ledgers":["x"]}

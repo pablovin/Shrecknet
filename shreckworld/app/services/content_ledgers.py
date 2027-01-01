@@ -76,11 +76,15 @@ def select_part(part, selected):
         for event in part["events"]:
             if event["id"] in events or event["scene_id"] in events:
                 events.update((event["id"],event["scene_id"]))
+        for link in part["chronology"]:
+            if {link["source"],link["target"]}&events:
+                events.update((link["source"],link["target"]))
         for link in part["narrative"]:
             if link["ledger"] in objects or link["event"] in events:
                 objects.add(link["ledger"]); events.add(link["event"])
         for obj in part["objects"]:
             if obj["ref"] in objects:
+                objects.update(obj.get("ledger_refs",[]))
                 for image in obj["gallery"]:
                     if image.get("context_id"):
                         if image.get("context_kind") in ("scene","milestone"):

@@ -9,7 +9,8 @@ from app.models.play_interfaces import PlayInterface
 from app.schemas.content_packages import ContentSelection
 from app.services import content_archive as archive, ontology_bundles as bundles, ontology_studio as studio
 from app.services import game_rule_packs as packs, game_rules, game_rule_engine as engine
-from app.services import play_interfaces as interfaces, interface_documents
+from app.services import play_interfaces as interfaces, interface_documents, content_sources
+from app.services.content_media import StagedFiles
 
 
 def _invalid(message):
@@ -35,7 +36,11 @@ def _published(session, ontology_id):
 
 
 def _inventory(parts):
+    sources = {kind: content_sources.inventory(parts.get(kind, {})) for kind in ("narrative", "books")}
     return {
+        "ledgers": [],
+        **{kind: [item["id"] for item in rows] for kind, rows in sources.items()},
+        "labels": {item["id"]: item["label"] for rows in sources.values() for item in rows},
         "blueprints": [item["name"] for item in parts.get("blueprints", {}).get("blueprints", [])],
         "rules": [item["name"] for item in parts.get("rules", {}).get("rules", [])],
         "interfaces": [item["document"]["key"] for item in parts.get("interfaces", [])],
@@ -45,13 +50,23 @@ def _inventory(parts):
 def catalog(session, ontology_id):
     blueprints, _ = _blueprints(session, ontology_id)
     rules = game_rules.list_rules(session, ontology_id)
-    return _inventory({"blueprints": blueprints, "rules": {"rules": [{"name": r.name} for r in rules]},
+    result = _inventory({"blueprints": blueprints, "rules": {"rules": [{"name": r.name} for r in rules]},
                        "interfaces": _published(session, ontology_id)})
+    for kind in ("narrative", "books"):
+        records = content_sources.catalog(session, ontology_id, kind)
+        result[kind] = [r["id"] for r in records]
+        result["labels"].update({r["id"]: r["label"] for r in records})
+    return result
 
 
-def _validate(parts):
+def _validate(parts, assets):
     # Reuse the standalone strict contracts and document validation. Package metadata is not imported.
     try:
+        if "ledgers" in parts:
+            raise ValueError("Ledger packages are not supported by this adapter yet")
+        for kind in ("narrative", "books"):
+            if kind in parts:
+                content_sources.validate(parts[kind], kind, assets)
         if "blueprints" in parts:
             bundles.read_bundle(archive.canonical(parts["blueprints"]))
         if "rules" in parts:
@@ -78,14 +93,14 @@ def _validate(parts):
 
 def unpack(data):
     try:
-        parts = archive.read(data)
+        parts, assets = archive.read_with_assets(data)
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
-    _validate(parts)
-    return parts
+    _validate(parts, assets)
+    return parts, assets
 
 
-def _select(parts, selection: ContentSelection):
+def _select(parts, selection: ContentSelection, assets):
     known = _inventory(parts)
     wanted = {kind: set(getattr(selection, kind)) for kind in archive.CATEGORIES}
     for kind in archive.CATEGORIES:
@@ -138,7 +153,10 @@ def _select(parts, selection: ContentSelection):
         result["rules"] = {**rule_pack, "source": {}, "rules": [r for r in rule_pack["rules"] if r["name"] in wanted["rules"]]}
     if wanted["interfaces"]:
         result["interfaces"] = [i for i in parts["interfaces"] if i["document"]["key"] in wanted["interfaces"]]
-    _validate(result)
+    for kind in ("narrative", "books"):
+        if wanted[kind]:
+            result[kind] = content_sources.select_part(parts[kind], wanted[kind])
+    _validate(result, assets)
     return result
 
 
@@ -151,15 +169,20 @@ def export(session, ontology_id, selection):
             parts["rules"] = rule_pack
     if selection.interfaces:
         parts["interfaces"] = _published(session, ontology_id)
-    result = _select(parts, selection)
+    assets = {}
     try:
-        return archive.write(result)
+        for kind in ("narrative", "books"):
+            if getattr(selection, kind):
+                parts[kind] = content_sources.export(session, ontology_id, kind, getattr(selection, kind), assets)
+        result = _select(parts, selection, assets)
+        return archive.write(result, assets)
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
 
 
 def inspect(data):
-    return _inventory(unpack(data))
+    parts, _ = unpack(data)
+    return _inventory(parts)
 
 
 def _interface_rows(session, ontology_id):
@@ -170,7 +193,12 @@ def _state(session, ontology_id):
     graph = studio.graph(session, ontology_id)
     for key in ("entities", "properties", "relationships"):
         graph[key] = sorted(graph[key], key=lambda item: item["id"])
-    return archive.digest({"graph": graph,
+    sources = {}
+    for kind in ("narrative", "books"):
+        items, collections = content_sources._records(session, ontology_id, kind)
+        sources[kind] = {"items": sorted((r.id, r.source_revision, r.source_sha256, r.title) for r in items),
+                         "collections": sorted((r.id, r.revision, r.name) for r in collections)}
+    return archive.digest({"graph": graph, "sources": sources,
         "rules": sorted((r.id, r.revision, r.digest) for r in game_rules.list_rules(session, ontology_id)),
         "interfaces": sorted((i.id, i.revision) for i in _interface_rows(session, ontology_id)),
         "source": interface_documents.source_of(session, ontology_id)})
@@ -178,14 +206,20 @@ def _state(session, ontology_id):
 
 def apply(session, ontology_id, principal, data, selection, confirmation=None):
     """Preview using the identical write path, rolling back all writes. Apply requires the preview fingerprint."""
-    parts = _select(unpack(data), selection)
+    all_parts, assets = unpack(data)
+    parts = _select(all_parts, selection, assets)
     fingerprint = archive.digest({"ontology": ontology_id, "actor": principal.user_id, "package": parts,
-                                  "destination": _state(session, ontology_id)})
+                                  "destination": _state(session, ontology_id), "decisions": selection.decisions})
     if confirmation is not None and confirmation != fingerprint:
         raise HTTPException(409, "Destination or package selection changed; preview again")
     report = {"fingerprint": fingerprint, "selection": _inventory(parts), "blueprints": {}, "rules": {}, "interfaces": [],
-              "dry_run": confirmation is None}
+              "dry_run": confirmation is None, "narrative": [], "books": [], "ledgers": []}
+    files = StagedFiles(assets, preview=confirmation is None)
     try:
+        templates = {}
+        for kind in ("narrative", "books"):
+            if kind in parts:
+                report[kind], _ = content_sources.apply(session, ontology_id, kind, parts[kind], files, selection.decisions, templates)
         if "blueprints" in parts:
             bundle = bundles.read_bundle(archive.canonical(parts["blueprints"]))
             revision = studio.stored_graph(session, ontology_id)["revision"]
@@ -236,7 +270,13 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None):
         return report
     except IntegrityError as exc:
         session.rollback()
+        files.rollback()
         raise HTTPException(409, "Destination changed; preview again") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        session.rollback()
+        files.rollback()
+        raise _invalid(str(exc)) from exc
     except Exception:
         session.rollback()
+        files.rollback()
         raise

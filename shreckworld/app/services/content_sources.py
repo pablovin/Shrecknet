@@ -1,0 +1,475 @@
+"""Portable Narrative Sources / Books and References adapter.
+
+Only ontology-scoped source records and explicitly owned files are read. Templates
+are copied/reused without changing globally shared hierarchy definitions. Derived
+vectors are never transferred. Source, document, section and asset references are
+remapped before persistence in the caller's transaction.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+from sqlalchemy import select
+from app.core.config import get_settings
+from app.models.sources import SourceHierarchy, SourceOrganization, SourceAsset
+from app.models.source_collection import SourceCollection
+from app.models.shreckworld import ShreckWorldLibraryItem as Item
+from app.models.document import (
+    ShreckWorldDocument as Document, ShreckWorldDocumentPage as Page,
+    ShreckWorldDocumentSection as Section, ShreckWorldDocumentBlock as Block,
+    ShreckWorldDocumentBookMap as BookMap,
+)
+from app.schemas.sources import HierarchyInput, OrganizationInput
+from app.repositories.source_scope import OntologyScope
+from app.schemas.source_collections import CollectionUpdate
+from app.services import source_workspace, source_assets, source_collections, content_archive as archive
+from app.services.content_media import export_file, SOURCE_EXTENSIONS, IMAGE_EXTENSIONS, checked_asset
+
+TYPES = {"narrative": "narrative", "books": "explanatory"}
+ITEM_FIELDS = ("title", "authors", "description", "authored", "authority_tier", "authority_priority", "original_filename", "mime_type")
+TEMPLATE_FIELDS = ("source_type", "name", "description", "section_types", "archived")
+DOCUMENT_FIELDS = ("is_active", "source_sha256", "parser_name", "parser_version", "embedding_version", "embedding_model",
+                   "embedding_fingerprint", "embedding_dimension")
+PAGE_FIELDS = ("page_number", "page_label", "width", "height")
+SECTION_FIELDS = ("parent_section_id", "heading", "heading_level", "heading_path")
+BLOCK_FIELDS = ("section_id", "block_type", "display_text", "reading_order", "docling_reference", "provenance", "block_metadata")
+
+
+def _fields(row, names):
+    return {name: getattr(row, name) for name in names}
+
+
+def _id():
+    return str(uuid4())
+
+
+def _records(session, world, category):
+    source_type = TYPES[category]
+    items = list(session.scalars(select(Item).where(Item.ontology_id == world, Item.source_type == source_type)))
+    collections = list(session.scalars(select(SourceCollection).where(SourceCollection.ontology_id == world,
+                                                                      SourceCollection.source_type == source_type)))
+    return items, collections
+
+
+def _key(kind, row):
+    return f"{kind}:{row.id}"
+
+
+def catalog(session, world, category):
+    items, collections = _records(session, world, category)
+    return [{"id": _key("source", r), "label": r.title} for r in items] + [
+        {"id": _key("collection", r), "label": r.name + " (hierarchy)"} for r in collections]
+
+
+def _template(session, row, assets):
+    template = session.get(SourceHierarchy, (row.hierarchy_template_id, row.hierarchy_template_version))
+    if template is None:
+        raise ValueError("Source hierarchy template is missing")
+    return {"id": template.id, "version": template.version, **_fields(template, TEMPLATE_FIELDS),
+            "image": export_file(assets, template.image_path, extensions=IMAGE_EXTENSIONS)}
+
+
+def _doc_export(session, doc):
+    result = {"id": doc.id, **_fields(doc, DOCUMENT_FIELDS)}
+    for kind, model, fields in (("pages", Page, PAGE_FIELDS), ("sections", Section, SECTION_FIELDS), ("blocks", Block, BLOCK_FIELDS)):
+        result[kind] = [{"id": r.id, **_fields(r, fields)}
+                        for r in session.scalars(select(model).where(model.document_id == doc.id))]
+    bookmap = session.get(BookMap, doc.id)
+    result["bookmap"] = {"map_version": bookmap.map_version, "payload": bookmap.payload} if bookmap else None
+    return result
+
+
+def _item_export(session, item, assets):
+    organization = source_workspace.get_organization(session, item)
+    if organization.unresolved_section_ids:
+        raise ValueError(f"{item.title}: unresolved section references")
+    nodes = [node.model_dump(mode="json") for node in organization.nodes]
+    attached = {asset for node in organization.nodes for asset in
+                (node.metadata.image_asset_id, node.metadata.markdown_asset_id) if asset}
+    section_assets = []
+    for identifier in sorted(attached):
+        row = source_assets.read_asset(session, item.id, identifier)
+        section_assets.append({"id": row.id, "section_id": row.section_id, "kind": row.kind, "mime_type": row.mime_type,
+                               "file": export_file(assets, row.storage_path, extensions={".md", ".png", ".jpg", ".webp"})})
+    # Legacy image URLs are not local paths. Never download arbitrary URLs.
+    for node in nodes:
+        if node["metadata"].get("legacy_image_url") and not node["metadata"].get("image_asset_id"):
+            raise ValueError(f"{item.title}: section has a legacy image; migrate it to a protected source asset before export")
+        node["metadata"]["legacy_image_url"] = None
+    docs = list(session.scalars(select(Document).where(Document.library_item_id == item.id)))
+    return {"id": item.id, **_fields(item, ITEM_FIELDS), "revision": item.source_revision,
+            "source_hash": item.source_sha256, "template": _template(session, item, assets),
+            "file": export_file(assets, item.storage_path or item.pdf_path, extensions=SOURCE_EXTENSIONS),
+            "cover": export_file(assets, item.cover_path, extensions=IMAGE_EXTENSIONS),
+            "nodes": nodes, "assets": section_assets, "documents": [_doc_export(session, r) for r in docs]}
+
+
+def _collection_export(session, collection, assets):
+    nodes = []
+    for node in collection.nodes or []:
+        entry = dict(node)
+        entry.pop("graph_source_entity_ids", None)
+        entry["artwork"] = (export_file(assets, source_collections.entry_image(session,
+            OntologyScope(collection.ontology_id, ""), collection.id, entry["id"]),
+            extensions=IMAGE_EXTENSIONS) if entry.get("image_key") else None)
+        entry["image_key"] = None
+        nodes.append(entry)
+    return {"id": collection.id, "name": collection.name, "description": collection.description,
+            "revision": collection.revision, "archived": collection.archived,
+            "template": _template(session, collection, assets), "nodes": nodes}
+
+
+def export(session, world, category, keys, assets):
+    items, collections = _records(session, world, category)
+    items_by_id = {r.id: r for r in items}
+    collection_by_id = {r.id: r for r in collections}
+    known = {_key("source", r) for r in items} | {_key("collection", r) for r in collections}
+    if set(keys) - known:
+        raise ValueError("Unknown selected source or collection")
+    source_ids = {k[7:] for k in keys if k.startswith("source:")}
+    collection_ids = {k[11:] for k in keys if k.startswith("collection:")}
+    # A chosen collection requires its attached documents. A chosen source
+    # retains its containing collection and hence its full hierarchy context.
+    changed = True
+    while changed:
+        before = (len(source_ids), len(collection_ids))
+        for row in collections:
+            attached = {sid for node in row.nodes or [] for sid in node.get("source_ids", [])}
+            if row.id in collection_ids or attached & source_ids:
+                collection_ids.add(row.id)
+                source_ids.update(attached)
+        changed = before != (len(source_ids), len(collection_ids))
+    if source_ids - items_by_id.keys():
+        raise ValueError("A hierarchy references a missing or foreign source")
+    return {"sources": [_item_export(session, items_by_id[i], assets) for i in sorted(source_ids)],
+            "collections": [_collection_export(session, collection_by_id[i], assets) for i in sorted(collection_ids)]}
+
+
+def inventory(part):
+    return [{"id": "source:" + r["id"], "label": r["title"]} for r in part.get("sources", [])] + [
+        {"id": "collection:" + r["id"], "label": r["name"] + " (hierarchy)"} for r in part.get("collections", [])]
+
+
+def select_part(part, keys):
+    if set(keys) - {r["id"] for r in inventory(part)}:
+        raise ValueError("Unknown selected source")
+    source_ids = {k[7:] for k in keys if k.startswith("source:")}
+    collection_ids = {k[11:] for k in keys if k.startswith("collection:")}
+    changed = True
+    while changed:
+        before = (len(source_ids), len(collection_ids))
+        for row in part["collections"]:
+            attached = {sid for node in row["nodes"] for sid in node["source_ids"]}
+            if row["id"] in collection_ids or attached & source_ids:
+                source_ids.update(attached)
+                collection_ids.add(row["id"])
+        changed = before != (len(source_ids), len(collection_ids))
+    if source_ids - {r["id"] for r in part["sources"]}:
+        raise ValueError("Collection source missing from package")
+    return {"sources": [r for r in part["sources"] if r["id"] in source_ids],
+            "collections": [r for r in part["collections"] if r["id"] in collection_ids]}
+
+
+def _remap(value, mapping):
+    if isinstance(value, str):
+        return mapping.get(value, value)
+    if isinstance(value, list):
+        return [_remap(v, mapping) for v in value]
+    if isinstance(value, dict):
+        return {mapping.get(key, key): _remap(v, mapping) for key, v in value.items()}
+    return value
+
+
+def _strict_fields(raw, allowed):
+    if not isinstance(raw, dict) or set(raw) - set(allowed):
+        raise ValueError("Unexpected portable source fields")
+
+
+def validate(part, category, assets):
+    """Validate all portable references before choosing what to import."""
+    _strict_fields(part, ("sources", "collections"))
+    ids = set()
+    for item in part["sources"]:
+        _strict_fields(item, ("id", *ITEM_FIELDS, "revision", "source_hash", "template", "file", "cover", "nodes", "assets", "documents"))
+        if item["id"] in ids:
+            raise ValueError("Duplicate source ID")
+        ids.add(item["id"])
+        _validate_template(item["template"], category, assets)
+        raw = checked_asset(assets, item["file"], SOURCE_EXTENSIONS)
+        if archive.blob_digest(raw) != item["source_hash"]:
+            raise ValueError("Source hash mismatch")
+        if item["cover"]:
+            checked_asset(assets, item["cover"], IMAGE_EXTENSIONS)
+        org = OrganizationInput(expected_revision=1, nodes=item["nodes"])
+        if next(n.id for n in org.nodes if n.parent_id is None) != "source-" + item["id"]:
+            raise ValueError("Invalid source root")
+        docs = {}
+        for doc in item["documents"]:
+            _strict_fields(doc, ("id", *DOCUMENT_FIELDS, "pages", "sections", "blocks", "bookmap"))
+            if doc["id"] in docs:
+                raise ValueError("Duplicate source document")
+            docs[doc["id"]] = doc
+            document_ids = {doc["id"]}
+            for key, fields in (("pages", PAGE_FIELDS), ("sections", SECTION_FIELDS), ("blocks", BLOCK_FIELDS)):
+                for entry in doc[key]:
+                    _strict_fields(entry, ("id", *fields))
+                    if entry["id"] in document_ids:
+                        raise ValueError("Duplicate structured document ID")
+                    document_ids.add(entry["id"])
+            section_ids = {r["id"] for r in doc["sections"]}
+            if any(r["parent_section_id"] is not None and r["parent_section_id"] not in section_ids for r in doc["sections"]):
+                raise ValueError("Missing document parent section")
+            if any(r["section_id"] not in section_ids for r in doc["blocks"]):
+                raise ValueError("Missing document block section")
+            if doc["bookmap"]:
+                from app.services.book_map_contract import read_book_map
+                _strict_fields(doc["bookmap"], ("map_version", "payload"))
+                read_book_map(doc["bookmap"]["payload"])
+        node_ids = {node.id for node in org.nodes}
+        asset_ids = {}
+        for asset in item["assets"]:
+            _strict_fields(asset, ("id", "section_id", "kind", "mime_type", "file"))
+            if asset["id"] in asset_ids or asset["section_id"] not in node_ids or asset["kind"] not in ("markdown", "image"):
+                raise ValueError("Invalid source section asset")
+            asset_ids[asset["id"]] = (asset["section_id"], asset["kind"])
+            checked_asset(assets, asset["file"], {".md"} if asset["kind"] == "markdown" else IMAGE_EXTENSIONS)
+        for node in org.nodes:
+            if node.content_reference.kind == "extracted":
+                doc = docs.get(node.content_reference.document_id)
+                if doc is None or doc["source_sha256"] != node.content_reference.source_sha256 or not doc["bookmap"]:
+                    raise ValueError("Missing extracted document reference")
+            for kind, identifier in (("image", node.metadata.image_asset_id), ("markdown", node.metadata.markdown_asset_id)):
+                if identifier and asset_ids.get(identifier) != (node.id, kind):
+                    raise ValueError("Missing source section media")
+            if node.metadata.legacy_image_url:
+                raise ValueError("Unresolved legacy source image")
+    collections = set()
+    for row in part["collections"]:
+        _strict_fields(row, ("id", "name", "description", "revision", "archived", "template", "nodes"))
+        if row["id"] in collections:
+            raise ValueError("Duplicate collection")
+        collections.add(row["id"])
+        _validate_template(row["template"], category, assets)
+        nodes = []
+        for entry in row["nodes"]:
+            portable = dict(entry)
+            image = portable.pop("artwork", None)
+            if image:
+                checked_asset(assets, image, {".png", ".jpg", ".webp"})
+            if set(portable["source_ids"]) - ids:
+                raise ValueError("Collection references a missing source")
+            if portable.get("image_key") or portable.get("graph_source_entity_ids"):
+                raise ValueError("Invalid portable collection entry")
+            nodes.append(portable)
+        CollectionUpdate(expected_revision=1, name=row["name"], description=row["description"], archived=row["archived"], nodes=nodes)
+
+
+def _validate_template(template, category, assets):
+    _strict_fields(template, ("id", "version", *TEMPLATE_FIELDS, "image"))
+    model = HierarchyInput(**{k: template[k] for k in TEMPLATE_FIELDS})
+    if model.source_type != TYPES[category]:
+        raise ValueError("Incorrect hierarchy category")
+    if template["image"]:
+        checked_asset(assets, template["image"], IMAGE_EXTENSIONS)
+
+
+def _import_template(session, template, files, mappings):
+    key = (template["id"], template["version"])
+    if key in mappings:
+        return mappings[key]
+    current = session.get(SourceHierarchy, key)
+    # Reuse only when definition and artwork match. Do not edit global templates.
+    image_hash = template["image"]["hash"] if template["image"] else None
+    existing_hash = None
+    if current and current.image_path:
+        try:
+            path = Path(current.image_path).resolve()
+            if get_settings().media_root.resolve() not in path.parents:
+                raise ValueError("Invalid hierarchy artwork")
+            existing_hash = archive.blob_digest(path.read_bytes())
+        except OSError:
+            existing_hash = "missing"
+    if current and _fields(current, TEMPLATE_FIELDS) == {k: template[k] for k in TEMPLATE_FIELDS} and existing_hash == image_hash:
+        chosen = current.id, current.version
+    else:
+        ident = _id()
+        path = files.store(template["image"], get_settings().media_root / "hierarchies" / ident, IMAGE_EXTENSIONS) if template["image"] else None
+        session.add(SourceHierarchy(id=ident, version=1, image_path=path, **{k: template[k] for k in TEMPLATE_FIELDS}))
+        session.flush()
+        chosen = ident, 1
+    mappings[key] = chosen
+    return chosen
+
+
+def _import_document(session, item, raw, mapping, files):
+    ident = mapping[raw["id"]]
+    root = get_settings().media_root / "ontologies" / str(item.ontology_id) / item.id / "parsed" / ident
+    # Derived embeddings are intentionally invalidated; the BookMap and structured text remain readable.
+    fields = {k: raw[k] for k in DOCUMENT_FIELDS}
+    fields.update(embedding_version="portable-unindexed", embedding_model="portable-unindexed",
+                  embedding_fingerprint="0" * 64, embedding_dimension=1)
+    doc = Document(id=ident, library_item_id=item.id, manifest_path=str(root / "ingestion_manifest.json"), **fields)
+    session.add(doc)
+    session.flush()
+    for key, model, fields in (("pages", Page, PAGE_FIELDS), ("sections", Section, SECTION_FIELDS), ("blocks", Block, BLOCK_FIELDS)):
+        for entry in raw[key]:
+            session.add(model(id=mapping[entry["id"]], document_id=ident,
+                              **_remap({k: entry[k] for k in fields}, mapping)))
+    if raw["bookmap"]:
+        session.add(BookMap(document_id=ident, map_version=raw["bookmap"]["map_version"],
+                            payload=_remap(raw["bookmap"]["payload"], mapping)))
+
+
+def _candidate(rows, raw, name):
+    by_id = [r for r in rows if str(r.id) == raw["id"]]
+    if by_id:
+        return by_id[0]
+    matches = [r for r in rows if getattr(r, name).casefold() == raw[name].casefold()]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous duplicate; rename the destination record before import")
+    return matches[0] if matches else None
+
+
+def apply(session, world, category, part, files, decisions, templates):
+    """Create/reuse source or hierarchy records. Return portable ID mappings for Ledger provenance."""
+    items, collections = _records(session, world, category)
+    mapping, report = {}, []
+    for raw in part["sources"]:
+        current = _candidate(items, raw, "title")
+        key = "source:" + raw["id"]
+        action = decisions.get(category + "/" + key, "keep" if current else "create")
+        if current:
+            if action == "keep":
+                mapping[raw["id"]] = current.id
+                mapping["source-" + raw["id"]] = "source-" + current.id
+                # Preserve exact matching section IDs. Different section content is not guessed.
+                for node in source_workspace.get_organization(session, current).nodes:
+                    mapping.setdefault(node.id, node.id)
+                report.append({"id": key, "label": raw["title"], "status": "identical" if current.source_sha256 == raw["source_hash"] else "conflict", "action": action})
+                continue
+            if action not in ("both", "incoming", "merge"):
+                raise ValueError("Unsupported source conflict decision")
+            if action == "merge" and raw["source_hash"] != current.source_sha256:
+                raise ValueError("Different source files cannot be merged; keep both or use incoming")
+            if action == "merge":
+                mapping[raw["id"]] = current.id
+                mapping["source-" + raw["id"]] = "source-" + current.id
+                # Merge non-conflicting metadata, never silently change the indexed document or section tree.
+                for field in ("authors", "description"):
+                    if not getattr(current, field):
+                        setattr(current, field, raw[field])
+                report.append({"id": key, "label": raw["title"], "status": "conflict", "action": action})
+                continue
+        else:
+            action = "create"
+        ident = current.id if current and action == "incoming" else _id()
+        mapping[raw["id"]] = ident
+        template_id, template_version = _import_template(session, raw["template"], files, templates)
+        if action == "incoming":
+            item = current
+            for doc in session.scalars(select(Document).where(Document.library_item_id == item.id)):
+                doc.is_active = False
+            item.source_revision += 1
+        else:
+            item = Item(id=ident, ontology_id=world, shreckworld_id=None, source_revision=1)
+            session.add(item)
+        for field in ITEM_FIELDS:
+            setattr(item, field, raw[field])
+        if action == "both":
+            base = raw["title"][:230]
+            suffix = 2
+            used = {r.title.casefold() for r in items}
+            while f"{base} (import {suffix})".casefold() in used:
+                suffix += 1
+            item.title = f"{base} (import {suffix})"
+        item.hierarchy_template_id, item.hierarchy_template_version = template_id, template_version
+        item.source_type = TYPES[category]
+        item.source_sha256 = raw["source_hash"]
+        item.index_status, item.embedding_status = "unindexed", "not_embedded"
+        item.index_error = item.embedding_error = item.embedded_at = item.indexing_provenance = None
+        root = get_settings().media_root / "ontologies" / str(world) / ident
+        item.pdf_path = item.storage_path = files.store(raw["file"], root, SOURCE_EXTENSIONS)
+        item.file_size = len(files.assets[raw["file"]["hash"]])
+        item.cover_path = files.store(raw["cover"], root, IMAGE_EXTENSIONS) if raw["cover"] else None
+        session.flush()
+        mapping["source-" + raw["id"]] = "source-" + ident
+        # Keep non-root section IDs (they are source-scoped), preserving graph paragraph anchors.
+        for node in raw["nodes"]:
+            if node["parent_id"] is not None:
+                mapping[node["id"]] = node["id"]
+        for doc in raw["documents"]:
+            mapping[doc["id"]] = _id()
+            for group in ("pages", "sections", "blocks"):
+                for entry in doc[group]:
+                    mapping[entry["id"]] = _id()
+        for asset in raw["assets"]:
+            section_id = mapping.get(asset["section_id"], asset["section_id"])
+            asset_id = source_assets.asset_id(ident, section_id, asset["kind"])
+            mapping[asset["id"]] = asset_id
+            path = files.store(asset["file"], root / "assets" / asset_id, {".md", ".png", ".jpg", ".webp"})
+            target = session.get(SourceAsset, asset_id)
+            if target:
+                target.storage_path, target.content_sha256, target.mime_type = path, asset["file"]["hash"], asset["mime_type"]
+            else:
+                session.add(SourceAsset(id=asset_id, source_id=ident, section_id=section_id, kind=asset["kind"],
+                                        storage_path=path, mime_type=asset["mime_type"], content_sha256=asset["file"]["hash"]))
+        for doc in raw["documents"]:
+            _import_document(session, item, doc, mapping, files)
+        organization = _remap(raw["nodes"], mapping)
+        session.add(SourceOrganization(source_id=ident, revision=item.source_revision, nodes=organization))
+        items.append(item)
+        session.flush()
+        report.append({"id": key, "label": raw["title"], "status": "conflict" if current else "new", "action": action})
+    for raw in part["collections"]:
+        current = _candidate(collections, raw, "name")
+        key = "collection:" + raw["id"]
+        action = decisions.get(category + "/" + key, "keep" if current else "create")
+        if current and action == "keep":
+            report.append({"id": key, "label": raw["name"], "status": "conflict", "action": action})
+            continue
+        template_id, version = _import_template(session, raw["template"], files, templates)
+        # One collection per world/template: never mutate another assignment.
+        matching = next((r for r in collections if r.hierarchy_template_id == template_id), None)
+        if matching and matching is not current:
+            raise ValueError("A collection for this hierarchy already exists; choose keep existing")
+        if current and action == "both" and matching is current:
+            template = session.get(SourceHierarchy, (template_id, version))
+            new_template = _id()
+            image = files.store(raw["template"]["image"], get_settings().media_root / "hierarchies" / new_template, IMAGE_EXTENSIONS) if raw["template"]["image"] else None
+            session.add(SourceHierarchy(id=new_template, version=1, image_path=image, **_fields(template, TEMPLATE_FIELDS)))
+            session.flush()
+            template_id, version = new_template, 1
+        collection = current if current and action in ("merge", "incoming") else SourceCollection(id=_id(), ontology_id=world,
+                                                                                                    source_type=TYPES[category], revision=1)
+        if collection is current:
+            collection.revision += 1
+        else:
+            session.add(collection)
+        collection.hierarchy_template_id, collection.hierarchy_template_version = template_id, version
+        if not current or action != "merge":
+            collection.name, collection.description, collection.archived = raw["name"], raw["description"], raw["archived"]
+        nodes = list(current.nodes or []) if current and action == "merge" else []
+        ids = {n["id"] for n in nodes}
+        positions = {(n.get("parent_id"), n["order"]) for n in nodes}
+        for entry in raw["nodes"]:
+            node = _remap({k: v for k, v in entry.items() if k != "artwork"}, mapping)
+            if node["id"] in ids:
+                continue
+            while (node.get("parent_id"), node["order"]) in positions:
+                node["order"] += 1
+            if entry.get("artwork"):
+                name = uuid4().hex + entry["artwork"]["extension"]
+                files.store(entry["artwork"], get_settings().media_root / "source-collections" / str(world) / collection.id / node["id"],
+                            {".png", ".jpg", ".webp"}, filename=name)
+                node["image_key"] = name
+            nodes.append(node)
+            ids.add(node["id"])
+            positions.add((node.get("parent_id"), node["order"]))
+        CollectionUpdate(expected_revision=collection.revision, name=collection.name, description=collection.description,
+                         archived=collection.archived, nodes=nodes)
+        collection.nodes = nodes
+        session.flush()
+        collections.append(collection)
+        report.append({"id": key, "label": raw["name"], "status": "conflict" if current else "new", "action": action})
+    return report, mapping

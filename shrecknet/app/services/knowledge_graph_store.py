@@ -1,8 +1,8 @@
 """Neo4j persistence for Knowledge Graph objects (`:KGObject`, `[:KG_RELATES]` and the `:KGBatch` marks).
 
 Cypher only; business rules live in `knowledge_graph_service`. The labels are
-deliberately separate from `:EntityInstance` so Elder, retrieval, Architect and
-CharacterAgent queries never see these objects. Node property names match the
+deliberately separate from `:EntityInstance` so legacy retrieval and CharacterAgent
+queries cannot accidentally see these objects. Elder and the Ledger Architect opt in explicitly. Node property names match the
 ones CharacterAgent code reads on `:EntityInstance` (`entity_instance_id`,
 `ontology_id`, `entity_definition_id`, `alias`, `text`, `node_avatar_url`,
 `properties`) so a later opt-in is a label change, not a data rewrite.

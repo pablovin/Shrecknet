@@ -17,7 +17,7 @@ from app.integrations.llm.runtime_control import (
     fetch_shreckllm_runtime,
 )
 from app.integrations.llm.shreckllm_client import ShreckLLMClient
-from app.integrations.retrieval.neo4j_retriever import HybridNeo4jGraphRetriever, Neo4jGraphRetriever
+from app.integrations.retrieval.ledger_retriever import LedgerElderRetriever
 from app.jobs.elder.elder import ElderOrchestrator
 from app.jobs.elder.schemas import ElderQueryRequest
 from app.jobs.librarian.librarian import LibrarianOrchestrator
@@ -80,7 +80,7 @@ def _build_model_policy(default_target) -> ModelPolicy:
 async def _run_elder_agent(
     *,
     llm_client: ShreckLLMClient,
-    graph_retriever: Neo4jGraphRetriever,
+    graph_retriever: LedgerElderRetriever,
     model_policy: ModelPolicy,
     agent_id: str,
     query: str,
@@ -385,7 +385,12 @@ async def _run_turn(
             async with driver.session(database=settings.neo4j_database) as graph_session:
                 yield graph_session
 
-        graph_retriever = HybridNeo4jGraphRetriever(session_factory=_graph_session_factory)
+        from app.models.user import User
+        async with AsyncSessionMaker() as sql_session:
+            actor = await sql_session.get(User, user_id)
+            if actor is None:
+                raise ValueError("Companion user not found")
+            graph_retriever = LedgerElderRetriever.for_actor(_graph_session_factory, actor)
 
         async def _elder_runner(agent_id: str) -> dict[str, Any]:
             return await _run_elder_agent(

@@ -1,6 +1,6 @@
 # Elder — Site-wide Query and Retrieval Contract
 
-Elder is Shrecknet's retrieval-grounded knowledge assistant for canonical `EntityInstance`, `Scene`, and `Milestone` memory. It returns display-ready answers with deterministic, structured source attribution.
+Elder is Shrecknet's retrieval-grounded knowledge assistant for canonical Ledger (`KGObject`), `Scene`, and `Milestone` memory. It returns display-ready answers with deterministic, structured source attribution.
 
 This page documents the runtime currently in the repository. The proposed next revision is the [Elder Query V3 implementation plan](./ELDER_QUERY_V3_IMPLEMENTATION_PLAN.md).
 
@@ -84,8 +84,8 @@ These compatibility paths require normal authentication, enforce assigned ontolo
 
 `ElderQueryV2` is the stable orchestrator name. Its public pipeline version is `elder-query-retrieval-v3`.
 
-1. The API resolves the caller-selected world snapshot (or a compatibility Agent), validates optional `instance_id` and owned `chat_id`, then loads recent history and scoped ontology definitions.
-2. Query grounding resolves aliases by paginating entities in every resolved ontology and applying Python similarity matching. `grounding.py` caches a supplied definitions payload process-locally, but the API still loads definitions for each request.
+1. The API resolves the caller-selected world snapshot (or a compatibility Agent), validates optional `instance_id` and owned `chat_id`, then loads recent history and caller-readable Blueprint definitions.
+2. Query grounding resolves aliases by paginating entities in every resolved ontology and applying Python similarity matching. `grounding.py` caches a supplied definitions payload process-locally, but the retriever loads current Blueprint definitions for each authenticated request.
 3. A narrow exact-entity overview builds a deterministic plan. Other queries call the retrieval planner.
 4. The executor performs bounded deterministic retrieval waves and applies ontology/instance filtering.
 5. Evidence is consolidated by node and hydrated using `complete_source` mode. Terminal planner evidence types use 12k–100k soft token targets.
@@ -194,3 +194,40 @@ falling back to native node metadata. Canonical source labels remain available t
 Companion final source validation and navigation. This requires updated retrieval
 consumers, including rebuilt Companion workers; no graph migration or reindexing
 is required.
+
+## Ledger cutover
+
+New queries use a request-scoped read-only Ledger projection. Legacy
+`EntityInstance` nodes, legacy `RELATES_TO` links and SQL ontology definitions
+are not read as Elder evidence. The graph remains untouched for rollback.
+The built-in Elder, legacy agent-compatible HTTP routes and Companion Atlas
+retrieval all use the same Ledger adapter.
+
+- Blueprint UUIDs are opaque strings. The current Blueprint catalogue names
+  types, inherited properties and relationship definitions; caller-provided
+  definitions cannot override it. The authenticated request forwards its bearer
+  token only to the existing Blueprint/assignment readers. Queued Companion
+  jobs without a user bearer have descriptive Ledger/scene evidence and
+  public/owner/GM scope, but no Blueprint catalogue or assignment-only grants.
+- The projection checks world scope, object visibility and both parent Scene
+  and Milestone visibility. Suppressed `RELATES_TO_LEDGER` edges are excluded.
+  `KG_RELATES` edges and containment are selectable in both directions. An
+  explicitly focused page restricts results to its events and their linked Ledgers.
+- Hybrid search ranks live descriptions, names and visible neighborhoods and
+  reranks a bounded shortlist with the existing embedding runtime. If the
+  runtime is unavailable, lexical and graph retrieval remain available;
+  legacy embeddings are not used. This is not a persistent Ledger vector
+  index; measure large-world latency before broad rollout.
+- Evidence includes verified stored scalar sheet values only when the current
+  Blueprint names them (not formulas, rules execution or invented defaults).
+  Scene and milestone descriptions are hydrated intact, with current scoped
+  source lineage and verified paragraph windows for GM/admin viewers when the
+  saved source revision still matches. Players receive the visible event
+  text and source reference, not a potentially hidden full document preview.
+- Source labels add `KGObject`; `node_id` is the Ledger ID, `ontology_id` the
+  world, and `scene_id` the parent scene for Milestones. Legacy chat citations
+  remain readable. The public pipeline version and response shape are unchanged.
+- No migration writes or deletions are performed by the Elder. Complete the
+  existing entity and scene/milestone migration for a world before relying
+  on Elder answers: untransferred legacy entities are deliberately excluded.
+  Companion book/rule retrieval remains independent.

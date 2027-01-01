@@ -9,12 +9,13 @@ from app.jobs.elder.schemas import RetrievedChunk
 from app.jobs.elder.v2_schemas import RetrievalPlan, RetrievalStep
 
 
-def labels_for(target: str) -> list[str]:
+def labels_for(target: str, canonical: bool = False) -> list[str]:
+    entity = "KGObject" if canonical else "EntityInstance"
     return {
-        "entity": ["EntityInstance"],
+        "entity": [entity],
         "scene": ["Scene"],
         "milestone": ["Milestone"],
-    }.get(target, ["EntityInstance", "Scene", "Milestone"])
+    }.get(target, [entity, "Scene", "Milestone"])
 
 
 class RetrievalStepError(RuntimeError):
@@ -120,6 +121,9 @@ class ElderRetrievalExecutor:
         # Planner steps such as concept selection may intentionally omit a
         # lexical query. Never send an empty string to Lucene/vector retrieval.
         query = query.strip() or step.purpose.strip() or "Retrieve canonical evidence"
+        canonical = getattr(self.retriever, "canonical_ledger", False) is True
+        if canonical:
+            ontology_ids = [world for world in ontology_ids if not step.filters.ontology_ids or world in step.filters.ontology_ids]
         definition_ids = list(step.filters.entity_definition_ids)
         temporal_property_ids: list[int] = []
         wanted_kinds = {value.casefold() for value in step.filters.source_kinds}
@@ -129,12 +133,14 @@ class ElderRetrievalExecutor:
             if str(definition.get("name") or "").casefold() not in wanted_kinds:
                 continue
             definition_id = definition.get("definition_id", definition.get("id"))
-            if definition_id is not None and int(definition_id) not in definition_ids:
-                definition_ids.append(int(definition_id))
+            if definition_id is not None:
+                definition_id = str(definition_id) if canonical else int(definition_id)
+                if definition_id not in definition_ids:
+                    definition_ids.append(definition_id)
             for prop in definition.get("properties") or []:
                 if str(prop.get("data_type") or "").casefold() == "date":
                     property_id = prop.get("property_id", prop.get("id"))
-                    if property_id is not None:
+                    if property_id is not None and not canonical:
                         temporal_property_ids.append(int(property_id))
 
         if step.operation == "resolve_concept":
@@ -143,7 +149,10 @@ class ElderRetrievalExecutor:
             # Concepts constrain later structural operations; they are not narrative evidence.
             return []
         if step.operation in {"resolve_entity", "exact_lookup"}:
-            chunks = await self.retriever.search_aliases(query, ontology_ids, top_k=step.limit)
+            if canonical and bound_entity_ids:
+                chunks = await self.retriever.lookup_ids(bound_entity_ids, ontology_ids)
+            else:
+                chunks = await self.retriever.search_aliases(query, ontology_ids, top_k=step.limit)
         elif step.operation == "select_nodes":
             selector = getattr(self.retriever, "select_nodes", None)
             if not callable(selector):
@@ -164,7 +173,7 @@ class ElderRetrievalExecutor:
                 chunk.node_id: float(chunk.score)
                 for dependency in step.dependencies
                 for chunk in prior.get(dependency, [])
-                if chunk.node_label == "EntityInstance"
+                if chunk.node_label == ("KGObject" if canonical else "EntityInstance")
             }
             chunks = await self.retriever.expand_timeline_context(
                 query=query,
@@ -202,6 +211,8 @@ class ElderRetrievalExecutor:
             # Hydration is completed centrally after ranking; retain anchors here.
             chunks = [chunk for dep in step.dependencies for chunk in prior.get(dep, [])]
         elif step.operation == "bounded_read_cypher":
+            if canonical:
+                raise RetrievalStepError("Ledger retrieval does not permit generated Cypher")
             runner = getattr(self.retriever, "run_bounded_read", None)
             if not callable(runner):
                 return []
@@ -220,7 +231,7 @@ class ElderRetrievalExecutor:
                 ontology_ids=ontology_ids,
                 top_k=min(step.limit, 6) if bound_entity_ids else step.limit,
                 node_scope="everything",
-                allowed_labels=labels_for(step.target_data_type),
+                allowed_labels=labels_for(step.target_data_type, canonical),
                 candidate_limit=candidate_limit,
                 rerank_limit=rerank_limit,
             )

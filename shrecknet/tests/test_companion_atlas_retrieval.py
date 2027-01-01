@@ -5,11 +5,23 @@ from types import SimpleNamespace
 import pytest
 
 from app.integrations.companion import retrieval
+from app.integrations.retrieval.ledger_retriever import LedgerElderRetriever
+
+ACTOR = SimpleNamespace(id=9, role="player")
+
+
+def stub_retriever(monkeypatch):
+    async def prepare(*args, **kwargs):
+        return []
+    monkeypatch.setattr(LedgerElderRetriever, "for_actor",
+                        lambda *args, **kwargs: SimpleNamespace(prepare=prepare))
+
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['light', 'supplied', 'deep'])
 async def test_atlas_reuses_plans_and_returns_evidence(monkeypatch, mode):
+    stub_retriever(monkeypatch)
     from app.integrations.llm import shreckllm_client
     from app.jobs.elder import planner
     from app.services import elder_retrieval_service
@@ -36,9 +48,9 @@ async def test_atlas_reuses_plans_and_returns_evidence(monkeypatch, mode):
         return planned
 
     row = SimpleNamespace(
-        node_id="node-1", node_label="EntityInstance", node_name="Telmori",
+        node_id="node-1", node_label="KGObject", node_name="Telmori",
         node_alias=None, text="Telmori are a wolf-people of Glorantha.",
-        properties={"updated_at": "2026-01-01", "last_updated_date": "2026-02-01", "description": "A wolf-people of Glorantha."},
+        properties={"updated_at": "2026-01-01", "description": "A wolf-people of Glorantha."},
     )
 
     async def retrieve_plan(*args, **kwargs):
@@ -51,7 +63,7 @@ async def test_atlas_reuses_plans_and_returns_evidence(monkeypatch, mode):
     monkeypatch.setattr(shreckllm_client, "ShreckLLMClient", _Client)
 
     adapter = retrieval.CompanionRetrieval(
-        SimpleNamespace(request={"context": {"ontology_id": 6}}), None)
+        SimpleNamespace(request={"context": {"ontology_id": 6}}), ACTOR)
     call = PlannedCall(id='c1',tool='atlas',query='Tell me about the Telmori',need_ids=['n1'],
                        retrieval_depth='deep' if mode=='deep' else 'light',
                        depth_reason='Chronology' if mode=='deep' else None,
@@ -61,7 +73,7 @@ async def test_atlas_reuses_plans_and_returns_evidence(monkeypatch, mode):
     assert result["status"] == "ok"
     assert result["evidence"][0]["source_type"] == "atlas"
     assert result["evidence"][0]["source_id"] == "node-1"
-    assert result["evidence"][0]["reference"]["updated_at"] == "2026-02-01"
+    assert result["evidence"][0]["reference"]["updated_at"] == "2026-01-01"
     assert result["evidence"][0]["structured_evidence"]["description"] == "A wolf-people of Glorantha."
     assert len(planner_calls) == (1 if mode=='deep' else 0)
     if mode=='supplied':
@@ -73,8 +85,7 @@ async def test_supplied_atlas_plan_rejects_scope_expansion_without_replanning(mo
     from app.jobs.companion.query_contracts import PlannedCall
     from app.jobs.elder import planner
     from app.services import elder_retrieval_service
-    from app.integrations.retrieval import neo4j_retriever
-    monkeypatch.setattr(neo4j_retriever,'HybridNeo4jGraphRetriever',lambda **kw:object())
+    stub_retriever(monkeypatch)
     monkeypatch.setattr(retrieval,'get_settings',lambda: SimpleNamespace(
         companion_tool_timeout_s=600,neo4j_database='neo4j'))
     async def forbidden(*a,**kw):
@@ -90,7 +101,7 @@ async def test_supplied_atlas_plan_rejects_scope_expansion_without_replanning(mo
     plan=planner.single_query_plan('Private world')
     plan.steps[0].filters.ontology_ids=[99]
     call=PlannedCall(id='c1',tool='atlas',query='Private world',need_ids=['n1'],atlas_plan=plan)
-    adapter=retrieval.CompanionRetrieval(SimpleNamespace(request={'context':{'ontology_id':6}}),None)
+    adapter=retrieval.CompanionRetrieval(SimpleNamespace(request={'context':{'ontology_id':6}}),ACTOR)
     result=await adapter.retrieve('atlas',call.query,planned_call=call)
     assert result['status']=='unavailable'
     assert validations==[[6]]
@@ -121,15 +132,18 @@ class _AtlasGraph:
 
     async def run(self, query, **params):
         # Evaluate the typed identity predicate against colliding graph records.
-        label = next(label for label in ('EntityInstance', 'Scene', 'Milestone')
-                     if f'MATCH (n:{label})' in query)
+        label = {'scene':'Scene','milestone':'Milestone'}.get(params.get('kind'))
+        if label is None:
+            label = next(label for label in ('EntityInstance', 'KGObject', 'Scene', 'Milestone')
+                         if f'MATCH (n:{label}' in query)
         assert "n['scene_id']" not in query and 'n.scene_id' not in query
-        assert params['ontology'] == 6
+        world = params.get('ontology', params.get('world'))
+        assert world == 6
         rows = []
         for node in self.nodes:
-            if node['label'] != label or node['ontology_id'] != params['ontology']:
+            if node['label'] != label or node['ontology_id'] != world:
                 continue
-            identifier = (node.get('entity_instance_id') or node.get('id')) if label == 'EntityInstance' else node.get('id')
+            identifier = (node.get('entity_instance_id') or node.get('id')) if label in {'EntityInstance','KGObject'} else node.get('id')
             if identifier != params['id']:
                 continue
             revision = (node.get('last_updated_date') or node.get('updated_at')) if label == 'EntityInstance' else node.get('updated_at')
@@ -141,11 +155,12 @@ class _AtlasGraph:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('label', ['EntityInstance', 'Scene', 'Milestone'])
+@pytest.mark.parametrize('label', ['EntityInstance', 'KGObject', 'Scene', 'Milestone'])
 @pytest.mark.parametrize('state', ['unchanged', 'changed', 'deleted', 'duplicate'])
 async def test_atlas_validation_checks_exact_typed_source(monkeypatch, label, state):
     nodes = [
         {'label':'EntityInstance', 'entity_instance_id':'same', 'ontology_id':6, 'last_updated_date':'entity'},
+        {'label':'KGObject', 'entity_instance_id':'same', 'ontology_id':6, 'updated_at':'ledger'},
         {'label':'Scene', 'id':'same', 'ontology_id':6, 'updated_at':'scene'},
         {'label':'Milestone', 'id':'milestone', 'scene_id':'same', 'ontology_id':6, 'updated_at':'milestone'},
         {'label':'Milestone', 'id':'another', 'scene_id':'same', 'ontology_id':6, 'updated_at':'another'},
@@ -167,7 +182,7 @@ async def test_atlas_validation_checks_exact_typed_source(monkeypatch, label, st
         yield graph
 
     monkeypatch.setattr(retrieval, 'get_driver', lambda: SimpleNamespace(session=session))
-    adapter = retrieval.CompanionRetrieval(SimpleNamespace(request={'context':{'ontology_id':6}}), None)
+    adapter = retrieval.CompanionRetrieval(SimpleNamespace(request={'context':{'ontology_id':6}}), ACTOR)
     source = retrieval.evidence('atlas', identifier, 'Evidence', reference=reference, scope={'ontology_id':6})
     if state == 'unchanged':
         await adapter.validate_sources([source])

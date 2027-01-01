@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db_session
+from app.api.deps import get_current_user, get_db_session, oauth2_scheme
 from app.api.agent_feature_gate import require_ai_agents_enabled
 from app.core.config_store import LLMModelTarget, get_settings, is_shreckllm_configured
 from app.graphrag.embedding_runtime import EmbeddingRuntimeError
@@ -17,10 +17,7 @@ from app.integrations.llm.runtime_control import (
     resolve_effective_architect_concurrency,
 )
 from app.integrations.llm.shreckllm_client import ShreckLLMClient
-from app.integrations.retrieval.neo4j_retriever import (
-    HybridNeo4jGraphRetriever,
-    Neo4jGraphRetriever,
-)
+from app.integrations.retrieval.ledger_retriever import LedgerElderRetriever
 from app.jobs.elder.elder import ElderOrchestrator
 from app.jobs.elder.context import ElderExecutionContext
 from app.services.elder_scope_service import ElderScopeService
@@ -96,7 +93,9 @@ async def get_elder_llm_concurrency() -> int:
         return 1
 
 
-async def get_graph_retriever() -> HybridNeo4jGraphRetriever:
+async def get_graph_retriever(
+    actor: User = Depends(get_current_user), token: str = Depends(oauth2_scheme),
+) -> LedgerElderRetriever:
     """Dependency to get graph retriever."""
     settings = get_settings()
     driver = get_driver()
@@ -106,13 +105,13 @@ async def get_graph_retriever() -> HybridNeo4jGraphRetriever:
         async with driver.session(database=settings.neo4j_database) as session:
             yield session
 
-    return HybridNeo4jGraphRetriever(session_factory=_session_factory)
+    return LedgerElderRetriever.for_actor(_session_factory, actor, token=token)
 
 
 async def get_elder_orchestrator(
     llm_client: ShreckLLMClient = Depends(get_llm_client),
     model_policy: ModelPolicy = Depends(get_model_policy),
-    graph_retriever: Neo4jGraphRetriever = Depends(get_graph_retriever),
+    graph_retriever: LedgerElderRetriever = Depends(get_graph_retriever),
     llm_max_concurrency: int = Depends(get_elder_llm_concurrency),
 ) -> ElderOrchestrator:
     """Dependency to get Elder orchestrator."""
@@ -196,67 +195,8 @@ async def query_elder(
             f"Executing Elder query for agent {agent_id} (user {_current_user.id}): {request.query[:100]}"
         )
 
-        # Build the complete readable ontology catalogue for v2 planning. This is
-        # grounding, not evidence, and intentionally contains no lossy substrings.
-        try:
-            from sqlalchemy import select
-            from app.models.ontology import OntologyEntity, OntologyProperty, OntologyRelationship
-
-            if ontology_ids:
-                entity_result = await db_session.execute(
-                    select(OntologyEntity).where(OntologyEntity.ontology_id.in_(ontology_ids))
-                )
-                entities = entity_result.scalars().all()
-                entity_ids = [entity.id for entity in entities]
-                property_result = await db_session.execute(
-                    select(OntologyProperty).where(OntologyProperty.entity_id.in_(entity_ids))
-                )
-                relationship_result = await db_session.execute(
-                    select(OntologyRelationship).where(
-                        OntologyRelationship.entity_id.in_(entity_ids)
-                    )
-                )
-                properties_by_entity: dict[int, list] = {}
-                for prop in property_result.scalars().all():
-                    properties_by_entity.setdefault(prop.entity_id, []).append(prop)
-                relationships_by_entity: dict[int, list] = {}
-                for relationship in relationship_result.scalars().all():
-                    relationships_by_entity.setdefault(relationship.entity_id, []).append(relationship)
-                definitions: list[dict] = []
-                for ent in entities:
-                    definitions.append(
-                        {
-                            "definition_id": ent.id,
-                            "name": ent.name,
-                            "description": ent.description or "",
-                            "properties": [
-                                {
-                                    "property_id": prop.id,
-                                    "name": prop.name,
-                                    "description": prop.description or "",
-                                    "data_type": prop.data_type.value,
-                                    "cardinality": prop.cardinality.value,
-                                }
-                                for prop in properties_by_entity.get(ent.id, [])
-                            ],
-                            "relationships": [
-                                {
-                                    "relationship_definition_id": relationship.id,
-                                    "name": relationship.name,
-                                    "description": relationship.description or "",
-                                    "target_definition_id": relationship.destiny_entity_id,
-                                    "bi_directional": relationship.bi_directional,
-                                }
-                                for relationship in relationships_by_entity.get(ent.id, [])
-                            ],
-                        }
-                    )
-            else:
-                definitions = []
-        except Exception:
-            definitions = []
-
-        enriched_request = request.model_copy(update={"grounding_definitions": definitions, "entities_hint": None})
+        # Caller-supplied definitions cannot override the current Blueprint catalogue.
+        enriched_request = request.model_copy(update={"grounding_definitions": None, "entities_hint": None})
 
         response = await orchestrator.execute(agent, enriched_request, chat_history)
 

@@ -469,8 +469,9 @@ def test_shared_gm_run_is_only_visible_to_personal_participants(world, admin):
         _as("player", "3")
 
 
-def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, admin, api):
+def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, admin, api, monkeypatch):
     from test_game_rules import _create, _publish
+    monkeypatch.setattr("app.integrations.ontologies.shrecknet_read", lambda *_: {"id": 7, "name": "Factory", "description": None})
     call, _, dice = world
     client, headers, _ = api
     _as("admin")

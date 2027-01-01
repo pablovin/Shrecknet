@@ -44,6 +44,7 @@ def create_schema() -> None:
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,
     )
     from app.models.migration_center import MigrationCenterAudit  # noqa: F401
+    from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion  # noqa: F401
     from app.db.base import Base
 
     engine = _engine()
@@ -73,8 +74,10 @@ def create_schema() -> None:
             if table in inspector.get_table_names() and column not in {found["name"] for found in inspector.get_columns(table)}:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} BOOLEAN"))
         if "game_engine_procedures" in inspector.get_table_names():
-            if "trial" not in {column["name"] for column in inspector.get_columns("game_engine_procedures")}:
-                connection.execute(text("ALTER TABLE game_engine_procedures ADD COLUMN trial JSON"))
+            columns = {column["name"] for column in inspector.get_columns("game_engine_procedures")}
+            for name, definition in {"trial": "JSON", "interface_id": "VARCHAR(36)"}.items():
+                if name not in columns:
+                    connection.execute(text(f"ALTER TABLE game_engine_procedures ADD COLUMN {name} {definition}"))
         if "game_engine_contests" in inspector.get_table_names():
             columns = {column["name"] for column in inspector.get_columns("game_engine_contests")}
             for name, definition in {"prize": "VARCHAR(500) NOT NULL DEFAULT ''", "awards": "JSON NOT NULL DEFAULT '[]'", "background": "VARCHAR(500)"}.items():

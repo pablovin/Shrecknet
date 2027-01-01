@@ -30,10 +30,10 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import BatchWriter, KnowledgeGraphObject, ObjectWriteError
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameTrade
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.game_market import PurchaseCreate, SaleCreate
 from app.schemas.market import MAX_PRICE, MarketDocument
 from app.services import game_rules as rules
+from app.services import interface_documents
 from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
 from app.services.game_rules import ObjectReader
 from app.services.object_requests import entity_named, link_between, values_by_id
@@ -53,13 +53,11 @@ class _Stall:
         self.ontology_id = world.active_ontology_id
         self.trader: KnowledgeGraphObject = read_object(self.ontology_id, object_id, token)
         self.blueprint: Blueprint = rules.world_blueprint(session, self.ontology_id)
-        lineage = self.blueprint.lineage(self.trader.entity_id)
-        owner = next((eid for eid in lineage if self.blueprint.entities[eid].get("has_market")), None)
-        row = session.get(OntologyEntity, owner) if owner else None
-        if row is None:
+        found = interface_documents.opened(session, self.ontology_id, self.blueprint, self.trader.entity_id, "market")
+        if found is None:
             raise HTTPException(404, f"{self.trader.entity_name or 'This type'} has no market in this world")
         try:
-            self.market = MarketDocument.model_validate(row.market)
+            self.market = MarketDocument.model_validate(found.document)
         except ValidationError as exc:
             raise HTTPException(409, "The market of this type was written for another version of ShreckWorld") from exc
 

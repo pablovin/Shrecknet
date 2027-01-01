@@ -30,7 +30,6 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectsChanger, ObjectWriteError
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameProcedure
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.game_procedures import RunFinish, RunNext, RunPage, RunPatch, RunRefresh, RunRoll, RunStart
 from app.schemas.procedure import ProcedureDocument
 from app.services import game_rules as rules
@@ -41,6 +40,8 @@ from app.services.game_engine import now
 from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
 from app.services.game_rules import ObjectReader
 from app.services.guided_drafts import MAX_RECORD_CHARS, agreed_text, is_game_master, placed, settle, times
+from app.services import interface_documents
+from app.services.interface_documents import Found
 from app.services.object_requests import entity_named, values_by_id
 from app.services.step_engine import GameMasterOnly, StepError, bare_key, check_answer
 from shreckrules.expressions import is_number
@@ -78,12 +79,13 @@ def _document(content: Any) -> ProcedureDocument:
         raise HTTPException(409, "This procedure was written for another version of ShreckWorld") from exc
 
 
-def _find_document(session: Session, blueprint: Blueprint, entity_id: str) -> tuple[dict[str, Any], ProcedureDocument]:
-    owner = next((eid for eid in blueprint.lineage(entity_id) if blueprint.entities[eid].get("has_procedure")), None)
-    row = session.get(OntologyEntity, owner) if owner else None
-    if row is None:
-        raise HTTPException(404, f"{blueprint.entity_name(entity_id) or 'This type'} has no procedure in this world")
-    return row.procedure, _document(row.procedure)
+def _find_document(session: Session, ontology_id: int, blueprint: Blueprint, entity_id: str,
+                   interface_id: str | None) -> tuple[Found, ProcedureDocument]:
+    found = interface_documents.opened(session, ontology_id, blueprint, entity_id, "guided", interface_id)
+    if found is None:
+        raise HTTPException(404, f"{blueprint.entity_name(entity_id) or 'This type'} has no "
+                                 f"{'such guided steps' if interface_id else 'procedure'} in this world")
+    return found, _document(found.document)
 
 
 def _document_of(row: GameProcedure) -> ProcedureDocument:
@@ -149,16 +151,16 @@ def _label(document: ProcedureDocument, period: int) -> str:
 
 def summary(row: GameProcedure) -> dict[str, Any]:
     return {"label": row.document["period"]["label"].replace("{period}", str(row.period)),
-            **{key: getattr(row, key) for key in ("id", "object_id", "object_name", "period", "status", "revision",
+            "title": row.document["title"], **{key: getattr(row, key) for key in ("id", "interface_id", "object_id", "object_name", "period", "status", "revision",
                                                   "created_by", "created_at", "updated_at")}}
 
 
 def overview(session: Session, world: WorldScope, object_id: str, principal: ShrecknetPrincipal, token: str,
-             read_object: ObjectReader) -> dict[str, Any]:
+             read_object: ObjectReader, interface_id: str | None = None) -> dict[str, Any]:
     """Whether the object can begin a run now, and the runs it had."""
     obj = _object(world.active_ontology_id, object_id, token, read_object)
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
-    _, document = _find_document(session, blueprint, obj.entity_id)
+    found, document = _find_document(session, world.active_ontology_id, blueprint, obj.entity_id, interface_id)
     rows = list(session.scalars(select(GameProcedure).where(
         GameProcedure.world_id == world.id, GameProcedure.object_id == object_id, GameProcedure.trial.is_(None),
     ).order_by(GameProcedure.created_at.desc(), GameProcedure.id.desc()).limit(MAX_RUNS_SHOWN)))
@@ -180,7 +182,7 @@ def overview(session: Session, world: WorldScope, object_id: str, principal: Shr
             waiting, problem = True, problem or _too_early(label, table)
     except StepError as exc:
         problem = str(exc)
-    return {"title": document.title, "text": document.text, "label": label, "problem": problem, "again": again, "waiting": waiting,
+    return {"interface_id": found.interface_id, "title": document.title, "text": document.text, "label": label, "problem": problem, "again": again, "waiting": waiting,
             "open": next((summary(row) for row in rows if row.open_key), None), "runs": [summary(row) for row in rows], "trials": trials}
 
 
@@ -311,7 +313,7 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
           token: str, read_object: ObjectReader) -> tuple[GameProcedure, KnowledgeGraphObject]:
     obj = _object(world.active_ontology_id, object_id, token, read_object)
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
-    content, document = _find_document(session, blueprint, obj.entity_id)
+    found, document = _find_document(session, world.active_ontology_id, blueprint, obj.entity_id, payload.interface_id)
     begin = _take(blueprint, document, obj, token, read_object)
     try:
         period = engine.period_of(document, begin)
@@ -335,7 +337,7 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
     row = GameProcedure(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=obj.entity_id, object_id=obj.id,
                         object_name=obj.alias, open_key=_trial_key(obj.id, principal.user_id) if trial else obj.id,
                         trial={"key": trial.key, "title": trial.title, "past": []} if trial else None,
-                        document=content, period=period, start=begin, created_by=principal.user_id, created_at=now())
+                        document=found.document, interface_id=found.interface_id, period=period, start=begin, created_by=principal.user_id, created_at=now())
     document = _document_of(row)
     row.closed = _pass(document, _evaluate(row, document), [])
     session.add(row)

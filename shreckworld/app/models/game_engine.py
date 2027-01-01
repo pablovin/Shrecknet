@@ -276,7 +276,7 @@ class GameCreation(Base):
 
 
 class GameProcedure(Base):
-    """One run of a stored object through its type's procedure document, such as a character's winter.
+    """One run of a stored object through a guided steps document, such as a character's year.
 
     An object has one open run at most (`open_key`). Runs are never deleted, only `abandoned`. Contract:
     Documentation/Architecture/PROCEDURES.md.
@@ -294,7 +294,9 @@ class GameProcedure(Base):
     trial: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # The object's id while the run is open or finishing, null afterwards. A trial has one for its user and object.
     open_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
-    # A copy: a later change to the blueprint's document doesn't reach runs that have begun.
+    # The Play Interface that it was started from; null for a document of the blueprint.
+    interface_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # A copy: a later change to that document doesn't reach runs that have begun.
     document: Mapped[dict] = mapped_column(JSON, nullable=False)
     period: Mapped[int] = mapped_column(Integer, nullable=False)
     # The object and its linked objects as the run found them, with their revisions.

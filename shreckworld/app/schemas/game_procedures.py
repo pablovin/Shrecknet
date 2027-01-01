@@ -22,6 +22,8 @@ class RunStart(Strict):
                                                    "administrators only.")
     early: bool = Field(default=False, description="Run a period that the table hasn't ended yet: Game Masters and "
                                                    "administrators only.")
+    interface_id: str | None = Field(default=None, min_length=1, max_length=36, description=(
+        "Which guided steps, where the type has several Play Interfaces of that kind. Without it the one that opens by itself."))
     trial: str | None = Field(default=None, min_length=1, max_length=40, description=(
         "Try out some pages on a copy instead: the key of one of the document's `trials`. Nothing is ever written."))
 
@@ -61,6 +63,9 @@ class RunFinish(_Versioned):
 
 class RunSummary(Strict):
     id: str
+    # The title of the steps, and the Play Interface they came from; null for a document of the blueprint.
+    title: str
+    interface_id: str | None
     object_id: str
     object_name: str
     period: int
@@ -82,6 +87,7 @@ class TrialRead(Strict):
 
 class ProcedureRead(Strict):
     """What an object can go through, and its runs, newest first."""
+    interface_id: str | None
     title: str
     text: str | None
     # The label of the period that the object is in now, and why no run of it can start. `again`: because it

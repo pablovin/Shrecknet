@@ -41,7 +41,8 @@ maximum and a period. That it is a winter, that 40 is the most a court may hold 
 ### 2. The document belongs to the entity type and refers to names
 
 It is stored like the [sheet layout](CHARACTER_SHEETS.md#1-the-layout-belongs-to-the-blueprints-entity-type) and, like the
-market, **inherited**: a type without a procedure uses its nearest ancestor's. An entity type has one procedure.
+market, **inherited**: a type without a procedure uses its nearest ancestor's. An entity type has one procedure on the blueprint; as
+[Play Interfaces](PLAY_INTERFACES.md) it can have several.
 
 Names ignore case. Saving checks the document's shape only; a name that the world lacks is a problem of the run ("Robot has no
 property Rust in this world").

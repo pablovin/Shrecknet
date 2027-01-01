@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import ObjectWriter
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameHunt
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.game_hunts import HuntCreate
 from app.schemas.hunt import HuntDocument, Quarry
 from app.services import contest_common as common
@@ -31,6 +30,7 @@ from app.services import contest_engine
 from app.services import dice_colours, play_event_log
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
+from app.services import interface_documents
 from app.services.contest_engine import ContestError
 from app.services.game_engine import now
 from app.services.game_rule_engine import CURRENT_VALUE
@@ -68,8 +68,7 @@ def _quarry(document: HuntDocument, key: str) -> Quarry:
 
 def overview(session: Session, world: WorldScope) -> dict[str, Any]:
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
-    types = [{"entity_id": eid, "entity_name": entity["name"], "document": session.get(OntologyEntity, eid).hunt}
-             for eid, entity in blueprint.entities.items() if entity.get("has_hunt")]
+    types = interface_documents.types_with(session, world.active_ontology_id, blueprint, "hunt")
     rows = session.scalars(select(GameHunt).where(GameHunt.world_id == world.id, GameHunt.status != "abandoned")
                            .order_by(GameHunt.created_at.desc(), GameHunt.id).limit(MAX_SHOWN))
     return {"types": types, "hunts": [summary(row) for row in rows]}
@@ -102,7 +101,7 @@ def create(call: common.Call, payload: HuntCreate, table_id: int | None = None) 
     if len(owners) != 1 or None in owners:
         raise HTTPException(422, "The hunters need one type that has hunts")
     owner = owners.pop()
-    content = session.get(OntologyEntity, owner).hunt
+    content = interface_documents.opened(session, ontology_id, blueprint, owner, "hunt").document
     document = _document(content)
     with common.refusals():
         common.npc_object(blueprint, _quarry(document, payload.quarry), ontology_id, owner, "quarry", "")  # its values exist

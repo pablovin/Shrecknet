@@ -37,12 +37,12 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import ObjectWriteError, ObjectWriter, write_values
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameExecution, GameRulesetVersion
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.contest import ContestDocument
 from app.schemas.game_rules import LiveRunCreate
 from app.schemas.hunt import HuntDocument
 from app.services import game_rule_engine as engine
 from app.services import game_rules as rules
+from app.services import interface_documents
 from app.services import world_calendar as calendar
 from app.services.game_rules import ObjectReader
 
@@ -82,7 +82,7 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
     published = {data["id"] for data in map(rules.entry_rule_data, entries)}
     loader = rules.version_loader(entries)
     allowed = can_roll(principal, obj)
-    in_bouts = _round_rules(session, blueprint, str(obj["entity_id"]))
+    in_bouts = _round_rules(session, ontology_id, blueprint, str(obj["entity_id"]))
     found = []
     for entry in _runnable(entries):
         if entry["name"] in in_bouts:
@@ -108,14 +108,13 @@ def playable_rules(session: Session, world: WorldScope, object_id: str, principa
             "object": rules.object_summary(obj, blueprint), "can_roll": allowed, "rules": found}
 
 
-def _round_rules(session: Session, blueprint: engine.Blueprint, entity_id: str) -> set[str]:
+def _round_rules(session: Session, ontology_id: int, blueprint: engine.Blueprint, entity_id: str) -> set[str]:
     """Rules that work out the rounds of this type's contests and hunts (CONTESTS.md, decision 10): no sheet offers them."""
     found: set[str] = set()
     for field, model in (("contest", ContestDocument), ("hunt", HuntDocument)):
-        owner = next((eid for eid in blueprint.lineage(entity_id) if (blueprint.entities.get(eid) or {}).get(f"has_{field}")), None)
-        row = session.get(OntologyEntity, owner) if owner else None
+        used = interface_documents.opened(session, ontology_id, blueprint, entity_id, field)
         try:
-            found |= model.model_validate(getattr(row, field)).round_rules() if row is not None and getattr(row, field) else set()
+            found |= model.model_validate(used.document).round_rules() if used else set()
         except ValidationError:
             continue
     return found

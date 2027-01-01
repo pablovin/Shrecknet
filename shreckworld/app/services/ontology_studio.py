@@ -15,9 +15,11 @@ from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
 from app.schemas.market import MAX_MARKET_CHARS, MarketDocument
 from app.schemas.contest import MAX_CONTEST_CHARS, ContestDocument
 from app.schemas.hunt import MAX_HUNT_CHARS, HuntDocument
+from app.schemas.play_interface import KIND_OF_COLUMN
 from app.schemas.play_document import MAX_PLAY_TABLE_CHARS, PlayTableDocument
 from app.schemas.procedure import MAX_PROCEDURE_CHARS, ProcedureDocument
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
+from app.services import interface_documents
 
 TYPES = {"text", "integer", "number", "boolean", "date", "datetime", "json", "image", "url"}
 CARDINALITY = {"one", "many"}
@@ -360,6 +362,12 @@ def ensure_root(session: Session, ontology_id: int) -> WorldOntology:
     return row
 
 def graph(session: Session, ontology_id: int) -> dict:
+    """The blueprint with the documents that count now, which published Play Interfaces can bring."""
+    return interface_documents.overlay(session, ontology_id, stored_graph(session, ontology_id))
+
+
+def stored_graph(session: Session, ontology_id: int) -> dict:
+    """The blueprint as its own tables have it."""
     owner = root(session, ontology_id)
     if owner is None:
         return {"revision": 0, "entities": [], "properties": [], "relationships": []}
@@ -394,7 +402,7 @@ def blueprint(session: Session, ontology_id: int, retired_ids: list[str] | tuple
     """Member-readable blueprint used to validate Knowledge Graph objects.
 
     Same shape as `graph()` without book `evidence`, and with `has_creation`, `has_market` and `has_procedure` in place
-    of each entity type's documents (long, and of no use for reading an object). Plus `retired`: names for
+    of each entity type's documents in force (long, and of no use for reading an object). Plus `retired`: names for
     requested ids that are no longer in the current blueprint, so stored object
     values keyed by a deleted property id can still be labelled.
     """
@@ -458,7 +466,7 @@ def snapshot(session: Session, owner: WorldOntology, author: str) -> None:
     owner.revision += 1
     session.flush()
     session.add(OntologyRevision(root_id=owner.id, revision=owner.revision, author_id=author,
-                                 snapshot=graph(session, owner.ontology_id)))
+                                 snapshot=stored_graph(session, owner.ontology_id)))
 
 def resolve_entity(session: Session, owner: WorldOntology, entity_id: str) -> OntologyEntity:
     row = session.get(OntologyEntity, entity_id)
@@ -490,6 +498,7 @@ def create_entity(session: Session, ontology_id: int, data: dict, expected_revis
     validate_contest(data.get("contest"))
     validate_hunt(data.get("hunt"))
     validate_play_table(data.get("play_table"))
+    interface_documents.require_editable(session, ontology_id, None, [field for field, value in data.items() if value is not None])
     name = data["name"].strip()
     if not name:
         raise HTTPException(422, "Entity name is required")
@@ -521,6 +530,11 @@ def update_entity(session: Session, ontology_id: int, entity_id: str, data: dict
     validate_contest(data.get("contest"))
     validate_hunt(data.get("hunt"))
     validate_play_table(data.get("play_table"))
+    shown = interface_documents.overlay(session, ontology_id, stored_graph(session, ontology_id)) if data.keys() & KIND_OF_COLUMN.keys() else None
+    was = next((entity for entity in shown["entities"] if entity["id"] == entity_id), {}) if shown else {}
+    # Sending back what is shown changes nothing, wherever it comes from.
+    data = {field: value for field, value in data.items() if field not in KIND_OF_COLUMN or value != was.get(field)}
+    interface_documents.require_editable(session, ontology_id, entity_id, data)
     for field in ("name", "description", "aliases", "parent_id", "ai_generation_allowed", "sheet_layout",
                   "creation", "market", "procedure", "contest", "hunt", "play_table"):
         if field in data:

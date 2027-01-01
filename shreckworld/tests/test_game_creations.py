@@ -253,11 +253,10 @@ def test_a_new_object_takes_the_period_of_the_table(world, ids, monkeypatch):
     call, _, _ = world
     document = copy.deepcopy(DOCUMENT)
     document["pages"][0]["steps"][0]["fields"][1].update(table_period=True, agree=False)
-    from app.models.ontology_studio import OntologyEntity
     from app.schemas.world_calendar import CalendarRead
 
     monkeypatch.setattr("app.services.game_creations._types", lambda *_: [
-        OntologyEntity(id=ids["Robot"], name="Robot", creation=document)])
+        {"entity_id": ids["Robot"], "entity_name": "Robot", "document": document}])
     assert begin(call, ids)["document"] == document  # a table without a year: whatever the player types
     monkeypatch.setattr("app.services.world_calendar.read", lambda *_: CalendarRead(enabled=True, period=514, approval=False, revision=1))
     draft = begin(call, ids)
@@ -361,9 +360,8 @@ def test_rolling_takes_back_what_was_chosen_freely_and_slots_reach_the_object(wo
     job = document["pages"][0]["steps"][3]
     job.update(dice="1D6", free=True)
     job["options"][0].update(on=[1, 6], slots={"Oil": {"current_value": 9}, "Arm": {"wings": 1}})
-    from app.models.ontology_studio import OntologyEntity
     monkeypatch.setattr("app.services.game_creations._types", lambda *_: [
-        OntologyEntity(id=ids["Robot"], name="Robot", creation=document)])
+        {"entity_id": ids["Robot"], "entity_name": "Robot", "document": document}])
     draft = fill(call, begin(call, ids), who={"fields": {"name": "Bolt"}}, job={"option": "cook"})
     assert draft["draft"]["values"]["Job"] == "Cook" and draft["rolls"] == {}
     assert graph.dry[-1]["objects"][0]["values"][ids["Oil"]] == {"current_value": 9}

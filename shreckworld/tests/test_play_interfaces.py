@@ -1,0 +1,350 @@
+"""Play Interfaces: drafts, publishing, which document opens, renames, usage and the move from the blueprint (invented content)."""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from app.models.play_interfaces import PlayInterface, PlayInterfaceVersion
+from app.services import interface_documents as documents
+from app.services import ontology_studio as studio
+from app.services import play_interfaces as service
+from app.services.game_rule_engine import Blueprint
+from app.services.interface_references import references
+from test_game_contests import DOCUMENT as CONTEST
+from test_game_creations import DOCUMENT as CREATION
+from test_game_hunts import DOCUMENT as HUNT
+from test_game_procedures import DOCUMENT, OBJECT, answer, changed, edit, ids, roll, up_to_end, world  # noqa: F401 (fixtures)
+from test_game_rules import _as
+from test_market import DOCUMENT as MARKET
+from test_sheet_layouts import LAYOUT
+from test_upload_metadata_api import api  # noqa: F401 (fixture)
+
+URL = "/api/v1/game-engine/ontologies/7/interfaces"
+BODIES = {"sheet_layout": LAYOUT, "procedure": DOCUMENT, "creation": CREATION, "market": MARKET, "contest": CONTEST, "hunt": HUNT}
+
+
+def sheet(*names):
+    return {"format": "shreck-sheet-layout/1", "pages": [{"title": "One", "columns": [{"blocks": [
+        {"type": "list", "fields": list(names)}]}]}]}
+
+
+def envelope(key="robot-sheet", body=None, types=("Robot",), **more):
+    return {"format": "shreck-interface/1", "key": key, "title": key.replace("-", " ").title(), "for": list(types),
+            "body": body or sheet("Oil"), **more}
+
+
+@pytest.fixture
+def admin(api, ids, monkeypatch):  # noqa: F811
+    """`send(method, path, status, **json)` as an administrator, on world 7 with the blueprint of the procedure tests."""
+    client, headers, _ = api
+    monkeypatch.setattr("app.api.routers.game_rules.resolve_ontology", lambda *_: None)
+    monkeypatch.setattr("app.api.routers.migration_center.resolve_ontology", lambda *_: None)
+
+    def send(verb, path="", status=200, url=URL, **body):
+        _as("admin")
+        response = client.request(verb, url + path, headers=headers, json=body or None)
+        _as("player", "3")
+        assert response.status_code == status, response.text
+        return response.json() if response.content else None
+
+    return send
+
+
+def made(send, **about):
+    return send("POST", status=201, document=envelope(**about))
+
+
+def published(send, **about):
+    draft = made(send, **about)
+    return send("POST", f"/{draft['id']}/publish", expected_revision=draft["revision"])
+
+
+def shown(call, path="/objects/bolt/interfaces"):
+    return [(item["kind"], item["title"], item["is_default"]) for item in call("GET", path)]
+
+
+# ---------------------------------------------------------------------------------- administrators
+
+def test_a_draft_is_saved_published_and_changed(admin):
+    draft = made(admin)
+    assert (draft["status"], draft["published_number"], draft["problems"]) == ("draft", None, [])
+    done = admin("POST", f"/{draft['id']}/publish", expected_revision=1)
+    assert (done["status"], done["published_number"], done["is_default"]) == ("published", 1, True)
+    again = admin("POST", f"/{draft['id']}/publish", expected_revision=done["revision"])
+    assert again["published_number"] == 1 and again["revision"] == done["revision"]  # the same again is no new version
+    later = admin("PUT", f"/{draft['id']}", document=envelope(body=sheet("Rust")), expected_revision=done["revision"])
+    assert later["status"] == "changed" and later["published"]["body"] == sheet("Oil")
+    admin("PUT", f"/{draft['id']}", 409, document=envelope(), expected_revision=1)
+    second = admin("POST", f"/{draft['id']}/publish", expected_revision=later["revision"])
+    assert second["published_number"] == 2
+    back = admin("POST", f"/{draft['id']}/restore/1", expected_revision=second["revision"])
+    assert back["draft"]["body"] == sheet("Oil") and back["published"]["body"] == sheet("Rust")
+    assert [item["number"] for item in admin("GET", f"/{draft['id']}/versions")] == [2, 1]
+    admin("POST", f"/{draft['id']}/restore/9", 404, expected_revision=back["revision"])
+    admin("DELETE", f"/{draft['id']}", 409)
+    admin("PUT", f"/{draft['id']}", 422, document=envelope(key="other"), expected_revision=back["revision"])
+
+
+def test_a_draft_may_have_errors_and_says_where_but_isn_t_published(admin):
+    broken = {"format": "shreck-sheet-layout/1", "pages": [{"title": "One", "columns": []}]}
+    draft = made(admin, body=broken, types=("Robot", "Ghost"))
+    assert {(problem["level"], problem["path"]) for problem in draft["problems"]} == {("error", "body.pages.0.columns"), ("error", "for.1")}
+    refused = admin("POST", f"/{draft['id']}/publish", 422, expected_revision=1)
+    assert [error["path"] for error in refused["detail"]["errors"]] == ["body.pages.0.columns", "for.1"]
+    admin("DELETE", f"/{draft['id']}", 204)
+    admin("GET", f"/{draft['id']}", 404)
+
+
+@pytest.mark.parametrize("change,path", [
+    ({"key": "No Spaces"}, "key"), ({"for": []}, "for"), ({"body": {"format": "html/1"}}, ""), ({"extra": 1}, "extra"),
+    ({"repeat": "once"}, ""), ({"for": ["Robot", "robot"]}, "for"),
+])
+def test_an_envelope_that_makes_no_sense_isn_t_saved(admin, change, path):
+    refused = admin("POST", status=422, document={**envelope(), **change})
+    assert refused["detail"]["errors"][0]["path"] == path
+
+
+def test_keys_are_used_once_in_a_world(admin):
+    made(admin)
+    admin("POST", status=409, document=envelope())
+
+
+def test_unknown_names_warn_and_don_t_block(admin):
+    problems = admin("POST", "/validate", document=envelope(body=sheet("Oil", "Halo")))
+    assert problems == [{"level": "warning", "path": "body.pages.0.columns.0.blocks.0.fields.1", "message": "this world has no property 'Halo'"}]
+    assert published(admin, body=sheet("Oil", "Halo"))["status"] == "published"
+
+
+@pytest.mark.parametrize("role", ["world_builder", "gm", "player"])
+def test_only_administrators_author(api, role):  # noqa: F811
+    from app.api.routers import play_interfaces
+    client, headers, _ = api
+    _as(role)
+    routes = [(method, route.path) for route in play_interfaces.router.routes for method in route.methods if "/objects/" not in route.path]
+    routes += [("POST", "/admin/migration-center/interface-preview"), ("POST", "/admin/migration-center/interface-apply")]
+    assert len(routes) > 12
+    for method, path in routes:
+        path = path.format(ontology_id=7, interface_id="x", number=1) if "{" in path else path
+        assert client.request(method, path, headers=headers, json={"ontology_id": 7}).status_code == 403, (method, path)
+
+
+# ------------------------------------------------------------------------------------------ playing
+
+def test_a_type_has_two_guided_interfaces_and_both_are_run(world, admin):  # noqa: F811
+    call, graph, dice = world
+    short = {"format": "shreck-procedure/1", "title": "Oiling", "period": {"label": "Oiling {period}", "value": {"property": "Age"}, "property": "Age"},
+             "pages": [{"key": "one", "title": "One", "steps": [{"key": "more", "kind": "apply", "add": {"Oil": 5}}]}]}
+    service_, oiling = published(admin, key="service", body=DOCUMENT, types=("Machine",)), published(admin, key="oiling", body=short, types=("Machine",))
+    assert service_["is_default"] and not oiling["is_default"]
+    assert shown(call) == [("guided", "Service", True), ("guided", "Oiling", False)]
+    assert call("GET")["title"] == "Service"
+    assert call("GET", params={"interface_id": oiling["id"]})["title"] == "Oiling"
+    call("GET", status=404, params={"interface_id": "nothing"})
+    # Age is its own period here, so the sheet says that this one was done already: a Game Master runs it again.
+    _as("gm", "9")
+    run = call("POST", status=201, interface_id=oiling["id"], again=True)
+    assert (run["title"], run["interface_id"], run["draft"]["values"]["Oil"]) == ("Oiling", oiling["id"], 35)
+    call("DELETE", f"/procedures/{run['id']}?expected_revision={run['revision']}", 204)
+    run = up_to_end(call, dice)
+    assert (run["title"], run["interface_id"]) == ("Service", service_["id"])
+
+
+def test_a_published_sheet_wins_over_the_blueprint_and_goes_when_it_is_switched_off(world, admin):  # noqa: F811
+    call, *_ = world
+    edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Robot"), {"sheet_layout": sheet("Rust")}, revision, "1"))
+    assert layout_of("Robot") == sheet("Rust") and ("sheet", "Robot", True) in shown(call)
+    item = published(admin)
+    assert layout_of("Robot") == sheet("Oil")
+    with pytest.raises(Exception, match="published Play Interface"):
+        edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Robot"), {"sheet_layout": None}, revision, "1"))
+    # What is shown may be sent back, as an editor of the other fields does.
+    edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Robot"), {"sheet_layout": sheet("Oil"), "description": "x"}, revision, "1"))
+    admin("PATCH", f"/{item['id']}", enabled=False, expected_revision=item["revision"])
+    assert layout_of("Robot") is None
+
+
+def test_one_interface_of_a_kind_opens_by_itself(world, admin):  # noqa: F811
+    call, *_ = world
+    first, second = published(admin), published(admin, key="other-sheet", body=sheet("Rust"))
+    assert shown(call)[:2] == [("sheet", "Robot Sheet", True), ("sheet", "Other Sheet", False)]
+    changed_ = admin("PATCH", f"/{second['id']}", is_default=True, expected_revision=second["revision"])
+    assert changed_["is_default"] and not admin("GET", f"/{first['id']}")["is_default"]
+    assert layout_of("Robot") == sheet("Rust")
+    published(admin, key="shop", body=MARKET)
+    other = published(admin, key="other-shop", body={**MARKET, "title": "Other"})
+    assert other["problems"][-1]["message"].startswith("another one of this kind opens")
+    assert [title for kind, title, _ in shown(call) if kind == "market"] == ["Shop"]
+
+
+def test_children_inherit_and_their_own_comes_first(world, admin):  # noqa: F811
+    call, *_ = world
+    published(admin, key="machine", types=("Machine",))
+    assert shown(call)[0] == ("sheet", "Machine", True)
+    published(admin, key="robot")
+    assert shown(call)[:2] == [("sheet", "Robot", True), ("sheet", "Machine", False)]
+
+
+def test_a_rename_doesn_t_break_what_is_published(world, admin, ids):  # noqa: F811
+    call, *_ = world
+    item = published(admin, body=sheet("oil", "Weld"))
+    edit(lambda db, revision: studio.update_property(db, 7, ids["Oil"], {"name": "Grease"}, revision, "1"))
+    assert layout_of("Robot") == sheet("Grease", "Weld")
+    read = admin("GET", f"/{item['id']}")
+    assert read["published"]["body"] == sheet("oil", "Weld")  # what was published never changes
+    assert [problem["path"] for problem in read["problems"]] == ["body.pages.0.columns.0.blocks.0.fields.0"]
+    edit(lambda db, revision: studio.delete_property(db, 7, ids["Weld"], revision, "1"))
+    messages = [problem["message"] for problem in admin("GET", f"/{item['id']}")["problems"]]
+    assert "this world has no property 'Weld'" in messages
+
+
+def test_a_run_goes_on_by_new_names(world, admin, ids):  # noqa: F811
+    """The keys of `add` and the operands of expressions follow a rename too."""
+    call, _, dice = world
+    published(admin, key="service", body=DOCUMENT)
+    edit(lambda db, revision: studio.update_property(db, 7, ids["Oil"], {"name": "Grease"}, revision, "1"))
+    edit(lambda db, revision: studio.update_property(db, 7, ids["Load"], {"name": "Weight"}, revision, "1"))
+    run = up_to_end(call, dice)
+    assert run["draft"]["values"]["Grease"] == 20 and run["draft"]["linked"]["carts"][0]["values"]["Weight"] == 4
+
+
+def test_usage_names_every_place(admin, ids):
+    published(admin)
+    made(admin, key="draft-sheet", body=sheet("Rust", "Oil"))
+    found = admin("GET", url=f"/api/v1/game-engine/ontologies/7/usage?property_id={ids['Oil']}")
+    assert [(item["kind"], item["name"], item["published"]) for item in found] == [
+        ("interface", "Draft Sheet", False), ("interface", "Robot Sheet", True), ("blueprint", "Machine", True)]
+    assert found[1]["paths"] == ["body.pages.0.columns.0.blocks.0.fields.0"]
+    assert {"body.pages.3.steps.1.add.Oil", "body.pages.3.steps.0.needs.0.when.gte.0.property"} <= set(found[2]["paths"])
+    assert admin("GET", url=f"/api/v1/game-engine/ontologies/7/usage?relationship_id={ids['pulls']}")[0]["paths"] == ["body.linked.0.relationship"]
+    admin("GET", status=422, url="/api/v1/game-engine/ontologies/7/usage")
+
+
+@pytest.mark.parametrize("body,wanted", [
+    (sheet("Oil", {"property": "Rust"}), {("property", "Oil", None), ("property", "Rust", None)}),
+    ({"format": "shreck-sheet-layout/1", "pages": [{"title": "P", "columns": [{"blocks": [
+        {"type": "table", "source": {"relationship": "pulls", "entity": "Cart", "where": {"property": "Kind", "in": ["x"]}},
+         "columns": [{"label": "Load", "property": "Load", "roll": "Lift"}]},
+        {"type": "linked", "source": {"relationship": "pulls"}, "fields": ["A", {"property": "B"}]}]}]}]},
+     {("relationship", "pulls", None), ("entity", "Cart", None), ("property", "Kind", "Cart"), ("property", "Load", "Cart"),
+      ("rule", "Lift", None), ("property", "A", ""), ("property", "B", "")}),
+])
+def test_references_say_whose_property_it_is(body, wanted):
+    from app.schemas.play_interface import KIND_OF_FORMAT, KINDS
+    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].model.model_validate(body))
+    assert {(ref.kind, ref.name, ref.about) for ref in found} == wanted
+
+
+@pytest.mark.parametrize("body", BODIES.values(), ids=BODIES)
+def test_every_reference_leads_to_its_name(body):
+    from app.schemas.play_interface import KIND_OF_FORMAT, KINDS
+    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].model.model_validate(body))
+    assert found and len({ref.path for ref in found}) == len(found)
+    for ref in found:
+        node = body
+        for key in ref.path[:-1]:
+            node = node[key]
+        assert ref.path[-1] in node if ref.is_key else node[ref.path[-1]] == ref.name, ref
+
+
+# ------------------------------------------------------------------------------------ the migration
+
+def entity_id(db, name):
+    return next(e["id"] for e in studio.stored_graph(db, 7)["entities"] if e["name"] == name)
+
+
+def layout_of(name):
+    from app.db.session import session_factory
+    with session_factory()() as db:
+        return next(e["sheet_layout"] for e in studio.blueprint(db, 7)["entities"] if e["name"] == name)
+
+
+def in_force():
+    """What every type opens, of every kind."""
+    from app.db.session import session_factory
+    with session_factory()() as db:
+        blueprint = Blueprint(studio.stored_graph(db, 7))
+        return {(name["name"], kind): found.document for eid, name in blueprint.entities.items() for kind in documents.KINDS
+                if (found := documents.opened(db, 7, blueprint, eid, kind))}
+
+
+def count(model):
+    from app.db.session import session_factory
+    with session_factory()() as db:
+        return db.query(model).count()
+
+
+CENTER = "/admin/migration-center"
+
+
+def moved(send):
+    plan = send("POST", "/interface-preview", url=CENTER, ontology_id=7)
+    return plan, send("POST", "/interface-apply", url=CENTER, ontology_id=7, fingerprint=plan["fingerprint"])
+
+
+def test_everything_moves_once_and_opens_as_before(world, admin):  # noqa: F811
+    call, *_ = world
+    edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Robot"), BODIES, revision, "1"))
+    before, listed, types = in_force(), call("GET", "/objects/bolt/interfaces"), call("GET", "/creations/types")
+    assert len(before) == 7  # the Robot's six and the Machine's procedure
+    plan, done = moved(admin)
+    assert count(PlayInterface) == 7 and done["source"] == "interfaces" and plan["source"] == "mixed" and plan["blocked"] == []
+    assert sorted(item["key"] for item in plan["create"]) == [
+        "machine-guided", "robot-contest", "robot-creation", "robot-guided", "robot-hunt", "robot-market", "robot-sheet"]
+    assert in_force() == before and call("GET", "/creations/types") == types
+
+    def told(items):
+        return [{key: value for key, value in item.items() if key not in ("id", "key", "title")} for item in items]
+    assert told(call("GET", "/objects/bolt/interfaces"))[:1] == told(listed)[:1] and len(listed) == 6
+    again, _ = moved(admin)
+    assert again["create"] == [] and len(again["kept"]) == 7 and count(PlayInterface) == count(PlayInterfaceVersion) == 7
+    assert {item["status"] for item in admin("GET")["items"]} == {"published"} and admin("GET")["on_blueprint"] == []
+
+
+def test_a_migrated_world_edits_in_one_place_and_can_go_back(world, admin):  # noqa: F811
+    call, *_ = world
+    _, done = moved(admin)
+    with pytest.raises(Exception, match="Change them there"):
+        edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Dog"), {"sheet_layout": LAYOUT}, revision, "1"))
+    with pytest.raises(Exception, match="Change them there"):
+        edit(lambda db, revision: studio.create_entity(db, 7, {"name": "Cat", "sheet_layout": LAYOUT}, revision, "1"))
+    published(admin, types=("Dog",), key="dog-sheet")
+    told = admin("PUT", "/source", source="blueprint", dry_run=True)
+    assert told == {"source": "interfaces", "disappear": ["Dog Sheet"]} and layout_of("Dog") is not None
+    assert admin("PUT", "/source", source="blueprint", dry_run=False)["source"] == "blueprint"
+    assert layout_of("Dog") is None and call("GET")["title"] == "Service" and call("GET")["interface_id"] is None
+    assert admin("PUT", "/source", source="interfaces", dry_run=False) == {"source": "interfaces", "disappear": []}
+    assert layout_of("Dog") is not None
+
+
+def test_a_document_with_errors_stops_the_move(world, admin):  # noqa: F811
+    from app.db.session import session_factory
+    from app.models.ontology_studio import OntologyEntity
+    with session_factory()() as db:  # as an older release could have stored it
+        db.get(OntologyEntity, entity_id(db, "Dog")).sheet_layout = {"format": "shreck-sheet-layout/1", "pages": []}
+        db.commit()
+    plan = admin("POST", "/interface-preview", url=CENTER, ontology_id=7)
+    assert [item["entity_name"] for item in plan["blocked"]] == ["Dog"]
+    admin("POST", "/interface-apply", 409, url=CENTER, ontology_id=7, fingerprint=plan["fingerprint"])
+    admin("POST", "/interface-apply", 409, url=CENTER, ontology_id=7, fingerprint="0" * 64)
+    admin("PUT", "/source", 409, source="blueprint")
+    assert count(PlayInterface) == 0
+
+
+def test_bundles_bring_documents_to_a_migrated_world_as_interfaces(world, admin):  # noqa: F811
+    from app.db.session import session_factory
+    from app.services import ontology_bundles as bundles
+    edit(lambda db, revision: studio.update_entity(db, 7, entity_id(db, "Robot"), {"sheet_layout": LAYOUT}, revision, "1"))
+    with session_factory()() as db:
+        bundle = bundles.build_bundle(studio.graph(db, 7), "World")
+    moved(admin)
+    with session_factory()() as db:
+        assert bundles.build_bundle(studio.graph(db, 7), "World")["blueprints"] == bundle["blueprints"]
+        incoming = copy.deepcopy(bundle)
+        incoming["blueprints"].append({"name": "Cat", "description": "", "aliases": [], "parent": None, "ai_generation_allowed": True,
+                                       "sheet_layout": sheet("Lives"), "properties": [{"name": "Lives", "data_type": "integer"}]})
+        result = bundles.import_bundle(db, 7, bundles.read_bundle(bundles.write_zip(incoming)), studio.graph(db, 7)["revision"], "1")
+        assert result["created"]["layouts"] == ["Cat"]
+        assert next(e for e in result["graph"]["entities"] if e["name"] == "Cat")["sheet_layout"] == sheet("Lives")
+        assert next(e for e in studio.stored_graph(db, 7)["entities"] if e["name"] == "Cat")["sheet_layout"] is None
+    assert [item["problems"] for item in admin("GET")["items"] if item["key"] == "cat-sheet"] == [[]]

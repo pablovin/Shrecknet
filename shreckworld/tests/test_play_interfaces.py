@@ -467,3 +467,32 @@ def test_shared_gm_run_is_only_visible_to_personal_participants(world, admin):
         graph.objects["bolt"].owner_id = 3
     finally:
         _as("player", "3")
+
+
+def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, admin, api):
+    from test_game_rules import _create, _publish
+    call, _, dice = world
+    client, headers, _ = api
+    _as("admin")
+    rule = _create(client, headers, "Simple roll", {
+        "format": "shreck-rule/1",
+        "inputs": [{"key": "who", "kind": "object", "label": "Who"}],
+        "steps": [{"id": "roll", "op": "roll", "count": 1, "sides": 6}],
+        "outcomes": [{"key": "done", "label": "Done"}],
+    })
+    _publish(client, headers, rule, name="Generic runtime test")
+    body = generic_body()
+    body["pages"][0]["components"] = [{"type": "rule", "key": "roll", "label": "Roll", "rule": "Simple roll",
+                                        "bindings": {"who": "ledger"}}]
+    item = published(admin, key="roll-test", body=body)
+    version = next(x for x in call("GET", "/play-interfaces", params={"object_id": "bolt"}) if x["id"] == item["id"])
+    run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"],
+               version_id=version["version_id"], object_id="bolt")
+    path = "/play-interfaces/instances/" + run["id"] + "/actions"
+    assert run["action_inputs"]["roll"][0]["key"] == "who"
+    payload = {"action": "roll", "expected_revision": run["revision"], "request_id": "a-unique-request"}
+    call("POST", path, 403, inputs={"who": "old"}, **payload)
+    dice.append(4)
+    first = call("POST", path, inputs={"who": "bolt"}, **payload)
+    second = call("POST", path, inputs={"who": "bolt"}, **payload)
+    assert first["id"] == second["id"] and first["dice"][0]["total"] == 4 and not dice

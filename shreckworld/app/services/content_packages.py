@@ -11,6 +11,7 @@ from app.services import content_archive as archive, ontology_bundles as bundles
 from app.services import game_rule_packs as packs, game_rules, game_rule_engine as engine
 from app.services import play_interfaces as interfaces, interface_documents, content_sources
 from app.services.content_media import StagedFiles
+from app.services import content_conflicts, content_interfaces
 
 
 def _invalid(message):
@@ -31,8 +32,7 @@ def _rules(session, ontology_id, names=None):
 
 
 def _published(session, ontology_id):
-    keys = {row.key for row in _interface_rows(session, ontology_id)}
-    return [item for item in interfaces.exported(session, ontology_id) if item["document"]["key"] in keys]
+    return content_interfaces.export(session, ontology_id)
 
 
 def _inventory(parts):
@@ -84,9 +84,7 @@ def _validate(parts, assets):
                 raise ValueError("Invalid interface collection")
             keys = set()
             for item in items:
-                if not isinstance(item, dict) or set(item) != {"document", "is_default"} or type(item["is_default"]) is not bool:
-                    raise ValueError("Invalid interface record")
-                about = interfaces.envelope(item["document"])
+                about = content_interfaces.validate(item)
                 if about.key in keys:
                     raise ValueError("Duplicate interface key")
                 keys.add(about.key)
@@ -246,49 +244,19 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
                 report[kind], mapping = content_sources.apply(session, ontology_id, kind, parts[kind], files, selection.decisions, templates)
                 source_mapping.update(mapping)
         progress(40, "Applying Blueprint definitions")
+        type_names, rule_names = {}, {}
         if "blueprints" in parts:
-            bundle = bundles.read_bundle(archive.canonical(parts["blueprints"]))
-            revision = studio.stored_graph(session, ontology_id)["revision"]
-            result = bundles.import_bundle(session, ontology_id, bundle, revision, principal.user_id, commit=False)
-            report["blueprints"] = {k: result[k] for k in ("created", "unchanged", "conflicts")}
+            report["blueprints"], type_names = content_conflicts.blueprints_import(session, ontology_id, parts["blueprints"], principal, selection.decisions)
         if "rules" in parts:
             pack = packs.read_pack(archive.canonical(parts["rules"]))
-            current = game_rules.list_rules(session, ontology_id)
-            keys = {row.id: row.name for row in current}
-            by_name = {row.name: row for row in current}
-            conflicts = []
-            for rule in pack.rules:
-                old = by_name.get(rule.name)
-                if old is not None:
-                    try:
-                        same = packs._with_calls(old.document, keys) == rule.document and old.description == rule.description
-                    except KeyError:
-                        same = False
-                    conflicts.append({"name": rule.name, "status": "identical" if same else "differs", "action": "keep existing"})
-            result = packs.import_pack(session, ontology_id, pack, principal, commit=False)
-            report["rules"] = {"created": [r["name"] for r in result["created"]],
-                               "skipped": conflicts, "warnings": result["warnings"]}
+            report["rules"], rule_names = content_conflicts.rules_import(session, ontology_id, pack, principal, selection.decisions, type_names)
         if "interfaces" in parts:
-            if interface_documents.source_of(session, ontology_id) == interface_documents.BLUEPRINT:
-                raise HTTPException(409, "Enable the Play Interface registry before importing interfaces")
-            existing = {row.key: row for row in _interface_rows(session, ontology_id)}
-            for item in parts["interfaces"]:
-                doc = item["document"]
-                about = interfaces.envelope(doc)
-                if about.key in existing:
-                    old = existing[about.key]
-                    same = old.draft == doc
-                    report["interfaces"].append({"key": about.key, "action": "keep existing", "status": "identical draft" if same else "differs"})
-                    continue
-                row = PlayInterface(ontology_id=ontology_id, key=about.key, kind=about.kind, draft=doc,
-                                    created_by=principal.user_id, updated_by=principal.user_id)
-                session.add(row)
-                session.flush()
-                version = interfaces._publish(session, interfaces.World(session, ontology_id), row, principal.user_id)
-                row.published_version_id = version.id
-                row.is_default = bool(item["is_default"] and not interfaces._has_default(session, row, version.entity_ids))
-                session.flush()
-                report["interfaces"].append({"key": about.key, "action": "create"})
+            report["interfaces"] = content_interfaces.apply(session, ontology_id, principal, parts["interfaces"], selection.decisions, type_names, rule_names)
+        if "ledgers" in parts:
+            import copy
+            parts = copy.deepcopy(parts)
+            for record in parts["ledgers"]["objects"]:
+                record["entity"] = type_names.get(record["entity"], record["entity"])
         graph_payload = None
         if "ledgers" in parts:
             from app.models.shreckworld import ShreckWorldLibraryItem
@@ -300,10 +268,13 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
                     revisions[ident] = target.source_revision
             progress(65, "Checking Ledger conflicts and relationships")
             graph_payload = {"source_mapping":source_mapping,"source_revisions":revisions}
+            if job is not None:
+                job.selection = {**job.selection} # checkpoint uses portable part; mapping stored below
             graph_check = content_ledgers.apply(ontology_id, token, parts["ledgers"], assets, selection.decisions,
                 **graph_payload, preview=True, blueprint=studio.graph(session, ontology_id))
             report["ledgers"] = graph_check["records"]
             graph_payload["state"] = graph_check["state"]
+            graph_payload["type_names"] = type_names
             fingerprint = archive.digest({"sql": fingerprint, "ledger": graph_check["state"]})
             report["fingerprint"] = fingerprint
         if confirmation is not None and confirmation != fingerprint:
@@ -341,8 +312,14 @@ def finish_ledger(session, job, token, parts, assets, selection, progress=lambda
     report = dict(job.report)
     if job.graph_payload:
         progress(85, "Writing Ledger graph and galleries")
-        result = content_ledgers.apply(job.ontology_id, token, parts["ledgers"], assets, selection.decisions,
-            **job.graph_payload, preview=False, job_id=job.id)
+        import copy
+        part = copy.deepcopy(parts["ledgers"])
+        options = dict(job.graph_payload)
+        names = options.pop("type_names", {})
+        for record in part["objects"]:
+            record["entity"] = names.get(record["entity"], record["entity"])
+        result = content_ledgers.apply(job.ontology_id, token, part, assets, selection.decisions,
+            **options, preview=False, job_id=job.id)
         report["ledgers"] = result["records"]
     job.report, job.phase = report, "graph_committed"
     session.commit()

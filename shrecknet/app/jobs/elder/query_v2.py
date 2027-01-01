@@ -258,6 +258,10 @@ class ElderQueryV2:
             raise ValueError("Elder requires at least one world")
 
         resolve_started = time.monotonic()
+        definitions = request.grounding_definitions
+        if getattr(self.graph_retriever, "canonical_ledger", False) is True:
+            definitions = await self.graph_retriever.prepare(ontology_ids, request.instance_id)
+
         if callable(getattr(self.graph_retriever, "list_entities_by_ontology", None)):
             resolved_entities = await self._match_query_entities(
                 query=request.query, ontology_ids=ontology_ids
@@ -268,7 +272,7 @@ class ElderQueryV2:
             retriever=self.graph_retriever,
             ontology_ids=ontology_ids,
             instance_id=request.instance_id,
-            definitions=request.grounding_definitions,
+            definitions=definitions,
             resolved_entities=resolved_entities,
             chat_history=chat_history,
         )

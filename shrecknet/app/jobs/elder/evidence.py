@@ -105,6 +105,8 @@ async def assemble_evidence(
     sources: list[SourceNode] = []
     for index, row in enumerate(ranked):
         canonical = hydrated.get(row["node_id"], {})
+        if getattr(retriever, "canonical_ledger", False) is True and not canonical:
+            continue  # Fail closed, never fall back to an unverified chunk.
         chunks = sorted(
             canonical.get("chunks") or row["chunks"].values(),
             key=lambda chunk: (chunk.get("chunk_index") is None, chunk.get("chunk_index") or 0),
@@ -147,6 +149,7 @@ async def assemble_evidence(
                 node_label=record.source_kind,
                 node_type=(record.source_kind or "").lower() or None,
                 node_name=record.display_name,
+                scene_id=str(properties["scene_id"]) if properties.get("scene_id") else None,
                 score=record.score,
                 evidence_id=evidence_id,
                 provenance=provenance,

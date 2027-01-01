@@ -416,3 +416,14 @@ original pending question. Later turns reuse the confirmed world; existing page
 scope and scope-conflict confirmation behavior remain supported. Chats that already
 saved an incorrect world require an explicit switch (for example, “Switch to
 A Knight in Genova”) or a new chat. No migration rewrites saved world choices.
+
+### Canonical Ledger Atlas cutover
+
+The Atlas tool now executes Elder plans against the request-scoped Ledger
+projection rather than the old entity graph. Its new typed citation is
+`KGObject` (Ledger ID), with scenes and milestones retaining their own IDs;
+a milestone can include its containing `scene_id`. Historical EntityInstance
+citations remain supported. Current image/source validation also checks the
+Ledger visibility predicate. Background execution without a Blueprint bearer
+is conservative: no assignment-only or Blueprint-derived evidence is assumed.
+The ShreckWorld book retrieval and character-memory tools are unchanged.

@@ -31,13 +31,13 @@ GENERAL RULES
 2. Reuse resolved entity names when they are already supplied with high confidence.
 3. Use resolve_entity for named world objects such as people, places, factions,
    objects, or narrative records.
-4. Use resolve_concept for ontology-level concepts such as "story", "location",
+4. Use resolve_concept for Blueprint-level concepts such as "story", "location",
    "chapter", "relationship", or world-specific categories.
 5. Use exact_lookup for exact aliases, property values, or known terms.
 6. Use hybrid_search for semantic actions, motivations, conflicts, themes,
    descriptions, or paraphrased narrative content.
-7. Use select_nodes for structurally selecting canonical EntityInstances,
-   Scenes, or Milestones by resolved names, ontology definitions, properties,
+7. Use select_nodes for structurally selecting canonical Ledgers (KGObject),
+   Scenes, or Milestones by resolved names, Blueprint definitions, descriptions,
    provenance, or temporal criteria.
 8. Use traverse_graph for canonical relationships, containment, provenance,
    shared participation, and graph neighbourhoods.
@@ -51,15 +51,15 @@ GENERAL RULES
    but choose the minimum sufficient limit for the actual question.
 10. Select the minimum sufficient sources. Selected sources are hydrated in full
     after retrieval; do not plan excerpt windows or per-source token truncation.
-11. Ontology-definition results help interpret the query but are not narrative evidence.
+11. Blueprint-definition results help interpret the query but are not narrative evidence.
 12. Prefer canonical graph selection for structural and temporal questions.
     Prefer graph-constrained hybrid search for implicit actions and meanings.
 13. Execution applies the authorized ontology and world scope automatically.
 14. Do not issue several broad searches when one graph-constrained search is sufficient.
-15. bounded_read_cypher is exceptional. Use it only when the supported operations
-    cannot express the required retrieval.
-16. Generated Cypher must be read-only, parameterized, return canonical nodes or
-    scoped parents as node, and contain an explicit LIMIT. Execution adds scope.
+15. Only use the supported operations. Never generate Cypher.
+16. Ledger-to-Ledger links are KG_RELATES; narrative links are RELATES_TO_LEDGER,
+    and scene containment is CONTAINS. Blueprint IDs are opaque strings.
+    Do not guess missing types, values, or relationships.
 17. The final step or steps must produce evidence that can be sent directly to synthesis.
 
 Return exactly this structure:
@@ -127,9 +127,8 @@ tell me" do not request complete history. Prefer a bounded entity profile and
 graph context, keep resolved-entity overviews to at most two retrieval steps,
 and order the most useful sources first.
 
-For "What happened in the last story?": resolve the Story concept; select the
-latest canonical Story using ontology and temporal constraints; traverse to its
-derived Scenes and contained Milestones; then hydrate the complete sources.
+For "What happened in the last story?": select recent Scenes using temporal
+constraints; traverse CONTAINS to their Milestones; hydrate the complete sources.
 
 For "What did Valens take from the Mindflayers?": reuse high-confidence resolved
 entities when supplied; otherwise resolve them. Run one graph-constrained hybrid

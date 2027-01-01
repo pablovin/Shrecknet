@@ -48,7 +48,7 @@ class QueryIntent(BaseModel):
 class RetrievalFilters(BaseModel):
     ontology_ids: list[int] = Field(default_factory=list)
     instance_id: str | None = None
-    entity_definition_ids: list[int] = Field(default_factory=list)
+    entity_definition_ids: list[int | str] = Field(default_factory=list)
     source_kinds: list[str] = Field(default_factory=list)
     related_entity_ids: list[str] = Field(default_factory=list)
     derived_from_entity_ids: list[str] = Field(default_factory=list)

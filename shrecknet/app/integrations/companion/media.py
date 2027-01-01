@@ -14,10 +14,13 @@ from app.services.companion_authorization import grant
 from app.integrations.companion.atlas_sources import read_atlas_source
 
 
-async def atlas_image(reference, settings):
+async def atlas_image(reference, settings, actor=None):
     """Read the admitted graph node's own artwork, never category fallback artwork."""
     async with get_driver().session(database=settings.neo4j_database) as graph:
-        return await read_atlas_source(graph, reference, reference['ontology_id'])
+        from app.services.knowledge_graph_store import Viewer
+        from app.services.knowledge_graph_service import _is_admin, _is_game_master
+        viewer = Viewer(actor.id, _is_admin(actor) or _is_game_master(actor)) if actor is not None else Viewer(-1, False)
+        return await read_atlas_source(graph, reference, reference['ontology_id'], viewer)
 
 
 def local_image(url, settings):
@@ -48,13 +51,13 @@ async def resolve(turn, actor, evidence, settings):
         if not target: return source['evidence_id'],[]
         ref=target['reference']; kind=source['source_type']; rows=[]
         if kind=='atlas':
-            current=await atlas_image(ref,settings)
+            current=await atlas_image(ref,settings,actor)
             local=await asyncio.to_thread(local_image,current['image'],settings) if current else None
             if local:
                 _,digest=local
                 identifier=stable_id('a',source['evidence_id']+digest)
                 rows=[{'id':identifier,'source_type':'atlas','source_revision':str(current['revision']) if current['revision'] else None,
-                       'provenance_kind':'entity_image' if ref['node_label']=='EntityInstance' else 'scene_image',
+                       'provenance_kind':'entity_image' if ref['node_label'] in {'EntityInstance','KGObject'} else 'scene_image',
                        'attribution':source['title'][:1000],
                        'delivery_ref':{'kind':'service','service':'shrecknet','path':f'/users/me/character-companion/turns/{turn.id}/assets/{identifier}'}}]
         elif kind=='shreckworld' and settings.shreckworld_base_url:

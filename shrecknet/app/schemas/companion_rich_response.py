@@ -20,7 +20,8 @@ class Contract(BaseModel):
 class AtlasReference(Contract):
     ontology_id: int = Field(gt=0)
     node_id: Identifier
-    node_label: Literal['EntityInstance', 'Scene', 'Milestone']
+    node_label: Literal['EntityInstance', 'KGObject', 'Scene', 'Milestone']
+    scene_id: Identifier | None = None
 
 
 class BookReference(Contract):

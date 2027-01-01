@@ -112,13 +112,15 @@ class CompanionRetrieval:
     async def atlas(self, query, *, planned_call=None):
         if not self.scope.get("ontology_id"):
             return []
-        from app.integrations.retrieval.neo4j_retriever import HybridNeo4jGraphRetriever
+        from app.integrations.retrieval.ledger_retriever import LedgerElderRetriever
         from app.services.elder_retrieval_service import retrieve_plan
         @asynccontextmanager
         async def factory():
             async with get_driver().session(database=self.settings.neo4j_database) as graph:
                 yield graph
-        retriever = HybridNeo4jGraphRetriever(session_factory=factory, embedding_timeout_s=self.settings.companion_tool_timeout_s)
+        retriever = LedgerElderRetriever.for_actor(factory, self.actor,
+            embedding_timeout_s=min(6, self.settings.companion_tool_timeout_s))
+        definitions = await retriever.prepare([self.scope["ontology_id"]])
         from app.jobs.elder.planner import create_retrieval_plan, single_query_plan, validate_bounded_cypher
         from app.integrations.llm.shreckllm_client import ShreckLLMClient
         if planned_call is not None and planned_call.atlas_plan is not None:
@@ -129,27 +131,16 @@ class CompanionRetrieval:
                 plan = await create_retrieval_plan(llm_client=client,
                     model=self.settings.model_elder_planner.model_copy(update={"web_search_enabled":False}),
                     repair_model=self.settings.model_agents_repair_json.model_copy(update={"web_search_enabled":False}),
-                    query=query, grounding={"ontology_ids":[self.scope["ontology_id"]]},
+                    query=query, grounding={"ontology_ids":[self.scope["ontology_id"]], "definitions":definitions},
                     usage_tag="companion.elder_planning")
         else:
             plan = single_query_plan(query)
         plan = validate_bounded_cypher(plan, [self.scope['ontology_id']])
-        rows, _, _ = await retrieve_plan(retriever, plan=plan, ontology_ids=[self.scope["ontology_id"]], instance_id=None, candidate_limit=30, rerank_limit=COMPANION_TOOL_EVIDENCE_LIMIT)
+        rows, _, _ = await retrieve_plan(retriever, plan=plan, ontology_ids=[self.scope["ontology_id"]], instance_id=None, candidate_limit=30, rerank_limit=COMPANION_TOOL_EVIDENCE_LIMIT, definitions=definitions)
         records = list({row.node_id:row for values in rows.values() for row in values}.values())
-        fields = {}
-        if self.settings.companion_rich_response_active:
-            from app.db.session import AsyncSessionMaker
-            from app.integrations.companion.atlas_properties import fields_for
-            # This call owns its session; parallel adapters never share it.
-            try:
-                async with AsyncSessionMaker() as session:
-                    for row in records:
-                        fields[row.node_id] = await fields_for(row, self.scope['ontology_id'], session)
-            except Exception:
-                fields = {}  # Optional structured presentation cannot fail text retrieval.
         projected = []
         for row in records:
-            structured = {'fields': fields[row.node_id]} if fields.get(row.node_id) else {}
+            structured = {}
             description = row.properties.get('description')
             if isinstance(description, str) and 0 < len(description) <= 300:
                 structured['description'] = description
@@ -157,6 +148,7 @@ class CompanionRetrieval:
             projected.append(evidence("atlas", row.node_id, row.text,
                 title=getattr(row, "node_name", None) or getattr(row, "node_alias", None) or "Atlas record",
                 reference={"node_id": row.node_id, "ontology_id": self.scope["ontology_id"], "node_label": row.node_label,
+                           **({"scene_id":row.properties["scene_id"]} if row.properties.get("scene_id") else {}),
                            **({'updated_at': str(revision)} if revision else {})},
                 scope={"ontology_id": self.scope["ontology_id"]}, structured=structured or None))
         return projected
@@ -263,7 +255,10 @@ class CompanionRetrieval:
                             result=await graph.run('MATCH (a:CharacterAgent {id:$agent})-[:HAS_PERSPECTIVE]->(p:ScenePerspective {id:$id}) RETURN p.updated_at AS revision',agent=self.turn.character_agent_id,id=ref['id'])
                             row=await result.single()
                         else:
-                            row=await read_atlas_source(graph, ref, self.scope['ontology_id'])
+                            from app.services.knowledge_graph_store import Viewer
+                            from app.services.knowledge_graph_service import _is_admin, _is_game_master
+                            viewer = Viewer(self.actor.id, _is_admin(self.actor) or _is_game_master(self.actor))
+                            row=await read_atlas_source(graph, ref, self.scope['ontology_id'], viewer)
                         if not row or (ref.get('updated_at') and str(row['revision'])!=str(ref['updated_at'])):
                             raise ValueError('source_changed')
             elif tool in {'chronicle','shreckworld'}:

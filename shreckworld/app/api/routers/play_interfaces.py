@@ -20,6 +20,11 @@ from app.schemas.play_interface import (
     ObjectInterface, Problem, SourceChange, SourceRead, UsageRead,
 )
 from app.services import play_interfaces as service
+from app.api.deps import get_current_user
+from app.schemas.interface_runtime import Invoke, Launch, Move
+from app.schemas.game_rules import ExecutionRead
+from app.services import interface_runtime as runtime
+
 
 router = APIRouter(prefix="/api/v1/game-engine", tags=["ShreckWorld play interfaces"])
 INTERFACES = "/ontologies/{ontology_id}/interfaces"
@@ -124,3 +129,54 @@ def object_interfaces(object_id: str, world: WorldScope = Depends(member_world),
     """What can be opened on this record, for everybody who can read it."""
     obj = read_kg_object(world.active_ontology_id, object_id, token)
     return service.for_object(session, world.active_ontology_id, obj.entity_id)
+
+
+# Generic interface runtime. These use the member world, not the authoring routes.
+
+
+class _PlayCall:
+    def __init__(self, world: WorldScope = Depends(member_world), token: str = Depends(oauth2_scheme),
+                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+        self.session, self.world, self.principal, self.token = session, world, principal, token
+
+    @property
+    def args(self):
+        return self.session, self.world, self.principal, self.token
+
+
+RUNTIME = "/worlds/{world_id}/play-interfaces"
+
+
+@router.get(RUNTIME)
+def available_interfaces(call: _PlayCall = Depends(), object_id: str | None = None, table_id: int | None = Query(None, ge=1)):
+    return runtime.catalog(*call.args, object_id, table_id)
+
+
+@router.get(RUNTIME + "/instances")
+def active_instances(call: _PlayCall = Depends(), object_id: str | None = None, table_id: int | None = Query(None, ge=1)):
+    return runtime.instances(*call.args, object_id, table_id)
+
+
+@router.post(RUNTIME + "/instances", status_code=201)
+def launch_interface(payload: Launch, call: _PlayCall = Depends()):
+    return runtime.launch(*call.args, payload)
+
+
+@router.get(RUNTIME + "/instances/{instance_id}")
+def interface_state(instance_id: str, call: _PlayCall = Depends()):
+    return runtime.state(*call.args, instance_id)
+
+
+@router.patch(RUNTIME + "/instances/{instance_id}")
+def change_interface_page(instance_id: str, payload: Move, call: _PlayCall = Depends()):
+    return runtime.move(*call.args, instance_id, payload)
+
+
+@router.post(RUNTIME + "/instances/{instance_id}/finish")
+def finish_interface(instance_id: str, payload: Move, call: _PlayCall = Depends()):
+    return runtime.move(*call.args, instance_id, payload, finish=True)
+
+
+@router.post(RUNTIME + "/instances/{instance_id}/actions", response_model=ExecutionRead)
+def interface_action(instance_id: str, payload: Invoke, call: _PlayCall = Depends()):
+    return runtime.invoke(*call.args, instance_id, payload)

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.game_engine import GameRule
 from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion
+from app.schemas.interface_runtime import Action, GenericBody, Records
 from app.schemas.procedure import CheckStep, ProcedureDocument
 from app.schemas.play_interface import (
     INTERFACE_FORMAT, KINDS, InterfaceDocument, InterfaceSettings,
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 
 MAX_PROBLEMS = 100
 # What a type can have several of and people can choose between. Of the others only the one that opens is used.
-SEVERAL = {"sheet", "guided"}
+SEVERAL = {"sheet", "guided", "generic"}
 
 
 # --- Checking ------------------------------------------------------------------------------
@@ -61,6 +62,25 @@ def envelope(document: Any) -> InterfaceDocument:
 @lru_cache(maxsize=64)
 def _analysed(kind: str, text: str) -> tuple[tuple[dict[str, str], ...], tuple[Reference, ...], tuple[CheckStep, ...]]:
     """The errors of a body, the names that it uses and its `check` steps. Found again by its text: a long one takes a second to check."""
+    if kind == "generic":
+        if len(text) > 500000:
+            return (_problem("error", "body", "larger than 500000 characters"),), (), ()
+        try:
+            body = GenericBody.model_validate_json(text)
+        except ValidationError as exc:
+            return tuple(_errors(exc, ("body",))), (), ()
+        refs = []
+        for i, role in enumerate(body.participants):
+            refs.extend(Reference("entity", name, ("participants", i, "for", j)) for j, name in enumerate(role.for_))
+        for i, page in enumerate(body.pages):
+            for j, component in enumerate(page.components):
+                path = ("pages", i, "components", j)
+                if isinstance(component, Action):
+                    refs.append(Reference("rule", component.rule, (*path, "rule")))
+                elif isinstance(component, Records):
+                    refs.extend(Reference("property", name, (*path, "fields", k), about="")
+                                for k, name in enumerate(component.fields))
+        return (), tuple(refs), ()
     about = KINDS[kind]
     if len(text) > about.max_chars:
         return (_problem("error", "body", f"larger than {about.max_chars} characters"),), (), ()
@@ -129,9 +149,36 @@ def check(world: World, document: Mapping[str, Any]) -> tuple[list[dict[str, str
         for rule in (world.rule(rule_id) for rule_id, name in world.rules.items() if same_name(name, step.rule)):
             problems += [_problem("error", dotted(("body", *path, *place)), message)
                          for place, message in procedure_problems(step, rule, world.rule)]
+    if about.kind == "generic" and not found_errors:
+        body = GenericBody.model_validate(about.body)
+        if about.type != "gm" and body.shareable:
+            problems.append(_problem("error", "body.shareable", "Only GM Side can share a table run"))
+        if about.type == "gm":
+            for page in body.pages:
+                for component in page.components:
+                    if (isinstance(component, Records) and component.role == "ledger" or
+                            isinstance(component, Action) and "ledger" in component.bindings.values()):
+                        problems.append(_problem("error", "body.pages", "GM Side has no primary ledger; declare a participant role"))
+    if about.kind == "generic" and not found_errors:
+        for i, page in enumerate(body.pages):
+            for j, component in enumerate(page.components):
+                if not isinstance(component, Action):
+                    continue
+                rule_ids = [ident for ident, name in world.rules.items() if same_name(name, component.rule)]
+                if component.actor == "participant" and not body.shareable:
+                    problems.append(_problem("error", f"body.pages.{i}.components.{j}.actor", "Participant actions require a shareable GM interface"))
+                if len(rule_ids) != 1:
+                    if len(rule_ids) > 1:
+                        problems.append(_problem("error", f"body.pages.{i}.components.{j}.rule", "Rule name is ambiguous"))
+                    continue
+                inputs = world.rule(rule_ids[0])["document"].get("inputs", [])
+                required = {item["key"] for item in inputs if item["kind"] in {"object", "linked"}}
+                if set(component.bindings) != required:
+                    problems.append(_problem("error", f"body.pages.{i}.components.{j}.bindings",
+                                             "Bind every object or linked rule input, and only those inputs"))
     for ref in resolved:
         if not ref["ids"] and len(problems) < MAX_PROBLEMS:
-            problems.append(_problem("warning", dotted(("body", *ref["path"])), "this world has " + _UNKNOWN[ref["kind"]].format(ref["name"])))
+            problems.append(_problem("error" if about.kind == "generic" else "warning", dotted(("body", *ref["path"])), "this world has " + _UNKNOWN[ref["kind"]].format(ref["name"])))
     return problems, entity_ids, resolved
 
 
@@ -173,7 +220,7 @@ def _summary(row: PlayInterface, version: PlayInterfaceVersion | None, world: Wo
     status = ("disabled" if not row.enabled else "draft" if version is None
               else "changed" if digest(draft) != version.digest else "published")
     return {"id": row.id, "key": row.key, "title": draft["title"], "description": draft.get("description") or "", "kind": row.kind,
-            "for": draft["for"], "status": status, "enabled": row.enabled, "is_default": row.is_default, "revision": row.revision,
+            "type": draft.get("type", "user"), "for": draft.get("for", []), "status": status, "enabled": row.enabled, "is_default": row.is_default, "revision": row.revision,
             "published_number": version and version.number, "updated_by": row.updated_by, "updated_at": row.updated_at,
             "problems": problems[:MAX_PROBLEMS]}
 
@@ -237,7 +284,7 @@ def exported(session: Session, ontology_id: int) -> list[dict[str, Any]]:
         if version is None or not row.enabled or source == documents.BLUEPRINT:
             continue
         types = [blueprint.entities[entity_id]["name"] for entity_id in version.entity_ids if entity_id in blueprint.entities]
-        if types:
+        if types or row.kind == "generic" and version.document.get("type") == "gm":
             body = documents.current(version.document["body"], version.resolved_refs["refs"], blueprint,
                                      lambda: documents.rule_names(session, ontology_id))
             found.append({"is_default": row.is_default, "document": {**version.document, "for": types, "body": body}})
@@ -300,7 +347,7 @@ def configure(session: Session, row: PlayInterface, payload: InterfaceSettings, 
 
 def _types_of(session: Session, row: PlayInterface) -> list[str]:
     version = _version(session, row)
-    return version.entity_ids if version else [found for found in World(session, row.ontology_id).types(row.draft["for"]) if found]
+    return version.entity_ids if version else [found for found in World(session, row.ontology_id).types(row.draft.get("for", [])) if found]
 
 
 def _publish(session: Session, world: World, row: PlayInterface, author: str) -> PlayInterfaceVersion:
@@ -490,8 +537,8 @@ def switch(session: Session, ontology_id: int, source: str, dry_run: bool, princ
         raise HTTPException(409, "This world wasn't moved to Play Interfaces yet")
     stored = {entity["id"]: entity for entity in studio.stored_graph(session, ontology_id)["entities"]}
     gone = [] if source == documents.INTERFACES else [
-        version.document["title"] for item, version in _rows(session, ontology_id) if version and item.enabled and any(
-            (stored.get(entity_id) or {}).get(KINDS[item.kind].column) != version.document["body"] for entity_id in version.entity_ids)]
+        version.document["title"] for item, version in _rows(session, ontology_id) if version and item.enabled and (item.kind == "generic" or any(
+            (stored.get(entity_id) or {}).get(KINDS[item.kind].column) != version.document["body"] for entity_id in version.entity_ids))]
     if not dry_run and row.source != source:
         row.source, row.updated_by = source, principal.user_id
         session.commit()

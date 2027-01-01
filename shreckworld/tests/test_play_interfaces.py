@@ -121,7 +121,7 @@ def test_only_administrators_author(api, role):  # noqa: F811
     from app.api.routers import play_interfaces
     client, headers, _ = api
     _as(role)
-    routes = [(method, route.path) for route in play_interfaces.router.routes for method in route.methods if "/objects/" not in route.path]
+    routes = [(method, route.path) for route in play_interfaces.router.routes for method in route.methods if "/ontologies/" in route.path]
     routes += [("POST", "/admin/migration-center/interface-preview"), ("POST", "/admin/migration-center/interface-apply")]
     assert len(routes) > 12
     for method, path in routes:
@@ -367,3 +367,133 @@ def test_bundles_bring_documents_to_a_migrated_world_as_interfaces(world, admin)
         assert next(e for e in result["graph"]["entities"] if e["name"] == "Cat")["sheet_layout"] == sheet("Lives")
         assert next(e for e in studio.stored_graph(db, 7)["entities"] if e["name"] == "Cat")["sheet_layout"] is None
     assert [item["problems"] for item in admin("GET")["items"] if item["key"] == "cat-sheet"] == [[]]
+
+
+def generic_body(*roles):
+    return {"format": "shreck-play-interface/1", "participants": list(roles), "pages": [
+        {"title": "Welcome", "components": [{"type": "text", "text": "Ready"}]},
+        {"title": "Review", "components": []}]}
+
+
+def test_generic_user_interface_requires_personal_association_and_resumes(world, admin):
+    call, graph, _ = world
+    item = published(admin, key="review", body=generic_body(), type="user")
+    available = call("GET", "/play-interfaces", params={"object_id": "bolt"})
+    assert [entry["id"] for entry in available] == [item["id"]]
+    payload = {"interface_id": item["id"], "version_id": available[0]["version_id"], "object_id": "bolt"}
+    run = call("POST", "/play-interfaces/instances", 201, **payload)
+    path = "/play-interfaces/instances/" + run["id"]
+    assert run["participants"] == {"ledger": ["bolt"]}
+    updated = call("PATCH", path, page=1, expected_revision=run["revision"])
+    assert updated["page"] == 1
+    call("PATCH", path, 409, page=0, expected_revision=run["revision"])
+    assert call("GET", path)["page"] == 1
+    _as("gm", "4")
+    call("GET", path, 404)
+    call("GET", "/play-interfaces", 403, params={"object_id": "bolt"})
+    _as("player", "3")
+    graph.objects["bolt"].owner_id = 4
+    call("GET", path, 403)
+    graph.objects["bolt"].owner_id = 3
+    assert call("POST", path + "/finish", page=1, expected_revision=updated["revision"])["finished"]
+
+
+def test_generic_gm_interface_needs_no_primary_ledger_and_validates_roster(world, admin):
+    call, _, _ = world
+    item = published(admin, key="group", body=generic_body({"key": "group", "label": "Group", "for": ["Robot"], "min": 1, "max": 2}),
+                     types=(), type="gm")
+    assert item["type"] == "gm"
+    call("GET", "/play-interfaces", 403)
+    _as("admin")
+    try:
+        available = call("GET", "/play-interfaces")
+        option = next(x for x in available if x["id"] == item["id"])
+        payload = {"interface_id": item["id"], "version_id": option["version_id"]}
+        call("POST", "/play-interfaces/instances", 422, **payload)
+        call("POST", "/play-interfaces/instances", 422, **payload, participants={"group": ["bolt", "bolt"]})
+        call("POST", "/play-interfaces/instances", 422, **payload, participants={"group": ["old"]})
+        run = call("POST", "/play-interfaces/instances", 201, **payload, participants={"group": ["bolt"]})
+        assert run["participants"] == {"group": ["bolt"]}
+    finally:
+        _as("player", "3")
+
+
+def test_gm_interface_export_does_not_require_a_blueprint(admin):
+    item = published(admin, key="gm-review", body=generic_body(), types=(), type="gm")
+    exported = admin("GET", "/export")["interfaces"]
+    assert any(entry["document"]["key"] == item["key"] and entry["document"]["type"] == "gm" for entry in exported)
+
+
+def test_generic_interface_rejects_unknown_role(admin):
+    doc = generic_body()
+    doc["pages"][0]["components"] = [{"type": "participants", "role": "missing"}]
+    draft = made(admin, key="bad-generic", body=doc)
+    assert any(problem["level"] == "error" for problem in draft["problems"])
+    admin("POST", f"/{draft['id']}/publish", 422, expected_revision=draft["revision"])
+
+
+def test_shared_gm_run_is_only_visible_to_personal_participants(world, admin):
+    from app.db.session import session_factory
+    from app.models.shrecktables import Table, TableMember
+    call, graph, _ = world
+    body = generic_body({"key": "group", "label": "Group", "for": ["Robot"], "min": 1, "max": 2})
+    body["shareable"] = True
+    item = published(admin, key="shared-group", body=body, types=(), type="gm")
+    with session_factory()() as db:
+        table = Table(world_id="world-7", ontology_id=7, name="Test", created_by="1")
+        table.memberships = [TableMember(user_id="3"), TableMember(user_id="4")]
+        db.add(table)
+        db.commit()
+        table_id = table.id
+    _as("admin")
+    try:
+        version = next(x for x in call("GET", "/play-interfaces", params={"table_id": table_id}) if x["id"] == item["id"])
+        run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"],
+                   version_id=version["version_id"], table_id=table_id, shared=True, participants={"group": ["bolt"]})
+        path = "/play-interfaces/instances/" + run["id"]
+        _as("player", "3")
+        shared = call("GET", path)
+        assert shared["shared"] and not shared["can_advance"] and shared["personal_ids"] == ["bolt"]
+        assert [x["id"] for x in call("GET", "/play-interfaces/instances", params={"object_id": "bolt", "table_id": table_id})] == [run["id"]]
+        call("PATCH", path, 403, page=1, expected_revision=run["revision"])
+        _as("player", "4")
+        call("GET", path, 404)
+        _as("admin")
+        assert call("PATCH", path, page=1, expected_revision=run["revision"])["page"] == 1
+        _as("player", "3")
+        assert call("GET", path)["page"] == 1
+        graph.objects["bolt"].owner_id = 4
+        call("GET", path, 404)
+        graph.objects["bolt"].owner_id = 3
+    finally:
+        _as("player", "3")
+
+
+def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, admin, api, monkeypatch):
+    from test_game_rules import _create, _publish
+    monkeypatch.setattr("app.integrations.ontologies.shrecknet_read", lambda *_: {"id": 7, "name": "Factory", "description": None})
+    call, _, dice = world
+    client, headers, _ = api
+    _as("admin")
+    rule = _create(client, headers, "Simple roll", {
+        "format": "shreck-rule/1",
+        "inputs": [{"key": "who", "kind": "object", "label": "Who"}],
+        "steps": [{"id": "roll", "op": "roll", "count": 1, "sides": 6}],
+        "outcomes": [{"key": "done", "label": "Done"}],
+    })
+    _publish(client, headers, rule, name="Generic runtime test")
+    body = generic_body()
+    body["pages"][0]["components"] = [{"type": "rule", "key": "roll", "label": "Roll", "rule": "Simple roll",
+                                        "bindings": {"who": "ledger"}}]
+    item = published(admin, key="roll-test", body=body)
+    version = next(x for x in call("GET", "/play-interfaces", params={"object_id": "bolt"}) if x["id"] == item["id"])
+    run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"],
+               version_id=version["version_id"], object_id="bolt")
+    path = "/play-interfaces/instances/" + run["id"] + "/actions"
+    assert run["action_inputs"]["roll"][0]["key"] == "who"
+    payload = {"action": "roll", "expected_revision": run["revision"], "request_id": "a-unique-request"}
+    call("POST", path, 403, inputs={"who": "old"}, **payload)
+    dice.append(4)
+    first = call("POST", path, inputs={"who": "bolt"}, **payload)
+    second = call("POST", path, inputs={"who": "bolt"}, **payload)
+    assert first["id"] == second["id"] and first["dice"][0]["total"] == 4 and not dice

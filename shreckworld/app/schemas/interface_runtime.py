@@ -1,0 +1,98 @@
+"""Game-independent, declarative components for published Play Interfaces."""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Key = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class Participant(Strict):
+    key: Key
+    label: str = Field(min_length=1, max_length=200)
+    for_: list[str] = Field(default_factory=list, alias="for", max_length=50)
+    min: int = Field(default=1, ge=0, le=100)
+    max: int = Field(default=1, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if self.min > self.max:
+            raise ValueError("min must not exceed max")
+        return self
+
+
+class Text(Strict):
+    type: Literal["text"]
+    text: str = Field(max_length=10000)
+
+
+class Records(Strict):
+    type: Literal["participants"]
+    role: Key
+    fields: list[str] = Field(default_factory=list, max_length=100)
+
+
+class Action(Strict):
+    type: Literal["rule"]
+    key: Key
+    label: str = Field(min_length=1, max_length=200)
+    rule: str = Field(min_length=1, max_length=200)
+    actor: Literal["launcher", "participant"] = "launcher"
+    # Rule object-input key -> participant role. User selects a record in that role.
+    bindings: dict[Key, Key] = Field(default_factory=dict, max_length=20)
+
+
+Component = Annotated[Text | Records | Action, Field(discriminator="type")]
+
+
+class Page(Strict):
+    title: str = Field(min_length=1, max_length=200)
+    components: list[Component] = Field(max_length=100)
+
+
+class GenericBody(Strict):
+    format: Literal["shreck-play-interface/1"]
+    shareable: bool = False
+    participants: list[Participant] = Field(default_factory=list, max_length=20)
+    pages: list[Page] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def unique_keys(self):
+        roles = [role.key for role in self.participants]
+        actions = [c.key for p in self.pages for c in p.components if isinstance(c, Action)]
+        if "ledger" in roles or len(set(roles)) != len(roles):
+            raise ValueError("Participant roles must be unique; ledger is reserved for User Side")
+        if len(set(actions)) != len(actions):
+            raise ValueError("Action keys must be unique")
+        for page in self.pages:
+            for c in page.components:
+                names = [c.role] if isinstance(c, Records) else list(c.bindings.values()) if isinstance(c, Action) else []
+                if any(name not in {*roles, "ledger"} for name in names):
+                    raise ValueError("Component refers to an unknown participant role")
+        return self
+
+
+class Launch(Strict):
+    interface_id: str = Field(max_length=36)
+    version_id: str = Field(max_length=36)
+    object_id: str | None = Field(default=None, max_length=64)
+    table_id: int | None = Field(default=None, gt=0)
+    shared: bool = False
+    participants: dict[Key, Annotated[list[Annotated[str, Field(min_length=1, max_length=64)]], Field(max_length=100)]] = Field(default_factory=dict, max_length=20)
+
+
+class Move(Strict):
+    page: int = Field(ge=0, le=99)
+    expected_revision: int = Field(ge=1)
+
+
+class Invoke(Strict):
+    action: Key
+    expected_revision: int = Field(ge=1)
+    inputs: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
+    request_id: str = Field(min_length=1, max_length=64)

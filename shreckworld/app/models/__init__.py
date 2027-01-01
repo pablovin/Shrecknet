@@ -63,5 +63,5 @@ from app.models.shrecktables import (Table, TableMember, TableSession, TablePoll
     TableAttendance, TableAttachment, TableLedgerAssignment, GoogleConnection, GoogleOAuthState, LegacyTableMap, SessionNarrativeSource)
 
 from app.models.migration_center import MigrationCenterAudit
-from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion
+from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion, PlayInterfaceInstance
 from app.models.play_table import PlayCharacter, PlayMessage, PlayNpc, PlayPicture, PlayScene, PlayShape, PlayTable, PlayToken, PlayUndo

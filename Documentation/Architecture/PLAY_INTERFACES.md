@@ -1,7 +1,7 @@
 # Play Interfaces
 
-Status: built in ShreckWorld (registry, versions, migration) and ShreckOS (Play Interface Studio). Group activities, rules about who
-may open an interface and HTML interfaces aren't part of it. This page is the canonical design and contract.
+Status: registry, versions, migration and the generic launch/runtime contract. Legacy document families remain supported.
+Generic runs support multiple Ledger participants and server-authorized rule actions. GM interfaces can optionally be shared with table participants. Arbitrary executable HTML is not supported. This page is the canonical design and contract.
 
 Related pages: [Character sheets](CHARACTER_SHEETS.md), [Procedures](PROCEDURES.md), [Character creation](CHARACTER_CREATION.md),
 [Market](MARKET.md), [Contests](CONTESTS.md), [Hunts](HUNTS.md), [Game Engine rules](GAME_ENGINE_RULES.md).
@@ -9,7 +9,7 @@ Related pages: [Character sheets](CHARACTER_SHEETS.md), [Procedures](PROCEDURES.
 ## What it does
 
 A Play Interface is something that people open on a record of the World Ledger: its sheet, guided steps such as spending points, a shop.
-An administrator writes it as JSON, tries it and publishes it. The code knows the kinds of interface and no game.
+An administrator writes it as JSON, tries it and publishes it. The table below lists compatibility document formats, not the public launch types.
 
 | Kind | `body.format` | Opens |
 | --- | --- | --- |
@@ -18,7 +18,66 @@ An administrator writes it as JSON, tries it and publishes it. The code knows th
 | `creation` | `shreck-creation/1` | Where new records are made. Not inherited |
 | `market`, `contest`, `hunt` | `shreck-market/1`, `shreck-contest/1`, `shreck-hunt/1` | In their own pages. Of several only the default is used |
 
-## The document
+## Generic interfaces
+
+New interfaces use `type: "user"` (a primary Ledger owned by or assigned to the caller, with at least one Blueprint in `for`) or
+`type: "gm"` (no primary Ledger and an empty `for`; authorized GM of an active table, or administrator for a world-level run).
+Existing envelopes without a type are User Side compatibility documents. Their body formats, versions, runs and migration fingerprints are unchanged.
+
+```json
+{
+  "format": "shreck-interface/1",
+  "key": "group-review",
+  "title": "Group review",
+  "type": "gm",
+  "for": [],
+  "body": {
+    "format": "shreck-play-interface/1",
+    "participants": [{"key":"group","label":"Participants","for":["Robot"],"min":1,"max":8}],
+    "pages": [{"title":"Review","components":[
+      {"type":"text","text":"Review the selected records."},
+      {"type":"participants","role":"group","fields":["Oil"]},
+      {"type":"rule","key":"check","label":"Check","rule":"Check condition","bindings":{"actor":"group"}}
+    ]}]
+  }
+}
+```
+
+A User Side body has an implicit single participant role `ledger`. Other roles are optional, have Blueprint constraints
+(inheritance applies), and a bounded selection cardinality. A GM Side body declares all roles explicitly. Each page contains
+reusable discriminated components: text, participant records with optional named Game Data fields, and rule actions.
+Author names are resolved to definition ids when published; unknown generic references and missing object-input bindings block publication.
+Rule bindings identify the participant role for each object/linked input. The caller chooses one record from each role as needed.
+Other inputs follow the published rule input contract. Rule execution uses the existing live engine for permissions, rolls,
+effect validation, approval, logging and idempotency; the server selects the rule, never the browser.
+No upload or HTML can execute arbitrary code.
+
+`play_interface_instances` records world, ontology, launcher, optional table, version, active ruleset version, participant ids,
+page, revision and finish state. Data is read live from the Ledger, not copied. New runs resolve the published version;
+already started runs use their version. If the active ruleset changes, further rule actions require a new run.
+Only the launcher advances or finishes an instance. A GM Side body can declare `shareable: true` and the GM can launch with `shared: true` at a table. Only enrolled members with a personal Ledger in the roster can open the shared instance; unseen records stay hidden. Actions default to `actor: "launcher"`; a shareable interface can declare `actor: "participant"` for player actions that act for and change only personal Ledgers. Authority, record access, membership and personal association are rechecked on every operation. Conditional page transitions, automatic triggering, reusable transaction/catalog components and conversion
+of legacy body formats to generic components are later extensions. Existing specialized interfaces remain usable without conversion.
+
+### Runtime API
+
+Under `/api/v1/game-engine/worlds/{world_id}/play-interfaces`:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | / | Published launch options; `object_id` for User Side, `table_id` for GM Side |
+| GET | /instances | The caller's active instances for the same object/table scope |
+| POST | /instances | Launch selected `interface_id`, `version_id`, optional `object_id`, `table_id`, `shared`, `participants` role-to-id-list |
+| GET | /instances/{id} | Current page, definition, participant records and active-rule input specs |
+| PATCH | /instances/{id} | Set page with `expected_revision` |
+| POST | /instances/{id}/finish | Finish with page and expected revision |
+| POST | /instances/{id}/actions | Invoke current-page action key, inputs, `expected_revision` and per-click `request_id`; returns existing ExecutionRead |
+
+404 for another user's instance or another world/table; 403 for missing grants or unauthorized participant selection; 409 for
+changed versions, revisions or finished runs; 422 for incompatible participants or unavailable action. Startup creates the new
+instance table without touching legacy data. Switching to Blueprint-only hides generic launch options; active instances remain pinned.
+Portable packages can export/import GM definitions without a Blueprint association. Runtime instances are not exported with game packages.
+
+## Legacy document envelope
 
 ```json
 {
@@ -72,7 +131,7 @@ member blueprint show the documents in force. `play_table` is table configuratio
 
 ### 4. Only administrators author
 
-Every route below but the last needs the `admin` role. Who can read a record sees what opens on it.
+The legacy authoring routes require the `admin` role. Generic runtime routes have separate scoped authorization as above.
 
 ## Moving a world's documents
 

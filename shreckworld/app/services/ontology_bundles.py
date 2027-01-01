@@ -305,7 +305,7 @@ def plan_import(graph: dict, bundle: BlueprintBundle) -> dict:
 
 
 def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
-                  expected_revision: int, author: str, dry_run: bool = False) -> dict:
+                  expected_revision: int, author: str, dry_run: bool = False, *, commit: bool = True) -> dict:
     owner = studio.root(session, ontology_id)
     base_revision = owner.revision if owner else 0
     if base_revision != expected_revision:
@@ -377,6 +377,10 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
     studio.snapshot(session, owner, author)
     for row, kind, document in documents:  # once the names that they use exist
         play_interfaces.adopt(session, ontology_id, row.id, row.name, kind, document, author)
-    session.commit()
+    if commit:
+        session.commit()
+    else:
+        session.flush()
     result = studio.graph(session, ontology_id)
     return {**report, "revision": result["revision"], "graph": result}
+

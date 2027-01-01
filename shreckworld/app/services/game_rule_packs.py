@@ -119,7 +119,7 @@ def read_pack(data: bytes) -> RulePack:
 
 
 def import_pack(session: Session, ontology_id: int, pack: RulePack, principal: ShrecknetPrincipal,
-                dry_run: bool = False) -> dict[str, Any]:
+                dry_run: bool = False, *, commit: bool = True) -> dict[str, Any]:
     """Create the pack's rules missing from the world, in one transaction; see the module docstring."""
     existing = {rule.name: rule for rule in game_rules.list_rules(session, ontology_id)}
     incoming = [rule for rule in pack.rules if rule.name not in existing]
@@ -171,9 +171,13 @@ def import_pack(session: Session, ontology_id: int, pack: RulePack, principal: S
                              revision=1, created_by=principal.user_id, updated_by=principal.user_id,
                              created_at=stamp, updated_at=stamp))
     try:
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            session.flush()
     except IntegrityError as exc:
         session.rollback()
         raise HTTPException(409, "A rule of the pack was created in this world meanwhile. "
                                  "Run the import again.") from exc
     return report
+

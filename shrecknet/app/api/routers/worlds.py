@@ -2,6 +2,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
+from app.graph.neo4j import get_optional_neo4j_session
+from app.models.ontology import OntologyEntity
+from app.models.agent import agent_ontologies
+from app.models.architect import ArchitectAnalysisRun
+from app.models.novelist import NovelistRun
+from app.models.character_embodiment import CharacterEmbodimentDraft
 
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db_session
@@ -68,3 +75,79 @@ async def update_world(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="World not found")
     return world_read(*row)
+
+# The management view is administrator-only: inventory exposes GM-only content.
+@router.get("/{world_id}/management/graph")
+async def management_graph(
+    world_id: str,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+    graph = Depends(get_optional_neo4j_session),
+):
+    row = await world_service.get_world_async(session, world_id)
+    if row is None:
+        raise HTTPException(404, "World not found")
+    _, ids = row
+    if not ids:
+        raise HTTPException(409, "World has no ontology storage scope")
+    async def count(model, condition):
+        return int((await session.execute(select(func.count()).select_from(model).where(condition))).scalar_one())
+    metrics = {
+        "legacy_definitions": await count(OntologyEntity, OntologyEntity.ontology_id.in_(ids)),
+        "architect_runs": await count(ArchitectAnalysisRun, ArchitectAnalysisRun.ontology_id.in_(ids)),
+        "novelist_runs": await count(NovelistRun, NovelistRun.ontology_id.in_(ids)),
+        "agent_associations": await count(agent_ontologies, agent_ontologies.c.ontology_id.in_(ids)),
+        "character_drafts": await count(CharacterEmbodimentDraft, CharacterEmbodimentDraft.ontology_id.in_(ids)),
+    }
+    warnings = []
+    labels = {}
+    if graph is None:
+        warnings.append("Knowledge graph unavailable; graph inventory is unknown.")
+    else:
+        try:
+            result = await graph.run("""
+                MATCH (n) WHERE toInteger(n.ontology_id) IN $ids
+                RETURN labels(n) AS labels, count(n) AS total,
+                       sum(CASE WHEN n.text_embedding IS NOT NULL THEN 1 ELSE 0 END) AS embedded
+            """, ids=ids)
+            records = await result.data()
+            totals = {}
+            for record in records:
+                for label in record["labels"]:
+                    labels[label] = labels.get(label, 0) + record["total"]
+                totals["graph_nodes"] = totals.get("graph_nodes", 0) + record["total"]
+                if "SemanticDocument" in record["labels"]:
+                    totals["semantic_embeddings"] = totals.get("semantic_embeddings", 0) + record["embedded"]
+            result = await graph.run("""
+                MATCH (a)-[r]->(b) WHERE toInteger(a.ontology_id) IN $ids
+                RETURN count(r) AS outgoing,
+                    count(CASE WHEN toInteger(b.ontology_id) IN $ids THEN 1 END) AS internal,
+                    count(CASE WHEN b.ontology_id IS NOT NULL AND NOT (toInteger(b.ontology_id) IN $ids) THEN 1 END) AS cross_scope
+            """, ids=ids)
+            links = await result.single()
+            result = await graph.run("""
+                MATCH (o:KGObject) WHERE toInteger(o.ontology_id) IN $ids
+                OPTIONAL MATCH (o)-[:HAS_SEMANTIC_DOCUMENT]->(d:SemanticDocument)
+                WHERE d.text_embedding IS NOT NULL AND toInteger(d.ontology_id) IN $ids
+                WITH o, count(d) AS embeddings
+                RETURN count(o) AS total, count(CASE WHEN embeddings > 0 THEN 1 END) AS embedded
+            """, ids=ids)
+            ledger = await result.single()
+            metrics.update({
+                "graph_nodes": totals.get("graph_nodes", 0),
+                "ledger_records": labels.get("KGObject", 0),
+                "legacy_graph_nodes": labels.get("OntologyInstance", 0),
+                "scenes": labels.get("Scene", 0), "milestones": labels.get("Milestone", 0),
+                "semantic_documents": labels.get("SemanticDocument", 0),
+                "semantic_embeddings": totals.get("semantic_embeddings", 0),
+                "graph_relationships": links["internal"] if links else 0,
+                "cross_scope_relationships": links["cross_scope"] if links else 0,
+                "ledger_with_semantic_documents": ledger["embedded"] if ledger else 0,
+            })
+            if metrics["cross_scope_relationships"]:
+                warnings.append("Cross-world graph relationships require ownership review before cleanup.")
+        except Exception:
+            labels = {}
+            warnings.append("Knowledge graph inventory could not be completed.")
+    return {"world_id": world_id, "ontology_ids": ids, "metrics": metrics,
+            "graph_labels": labels, "warnings": warnings}

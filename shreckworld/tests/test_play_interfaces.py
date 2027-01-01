@@ -497,3 +497,151 @@ def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, ad
     first = call("POST", path, inputs={"who": "bolt"}, **payload)
     second = call("POST", path, inputs={"who": "bolt"}, **payload)
     assert first["id"] == second["id"] and first["dice"][0]["total"] == 4 and not dice
+
+
+BONUS_ROLL = {
+    "format": "shreck-rule/1",
+    "inputs": [{"key": "who", "kind": "object", "label": "Who"},
+               {"key": "skill", "kind": "property", "label": "Skill", "object": "who", "property": "Weld"},
+               {"key": "modifier", "kind": "number", "label": "Modifier", "default": 0},
+               {"key": "bonds", "kind": "property", "label": "Bonds", "object": "who", "property": "Bonds"},
+               {"key": "ticked", "kind": "entries", "label": "Bonuses", "list": "bonds"}],
+    "steps": [{"id": "stored", "op": "read", "property": "skill"},
+              {"id": "bonus", "op": "sum", "list": "bonds", "field": "strength", "chosen": "ticked"},
+              {"id": "target", "op": "compute", "expr": {"add": [{"var": "stored"}, {"var": "bonus"}, {"var": "modifier"}]}},
+              {"id": "roll", "op": "roll", "count": 1, "sides": 20}],
+    "outcomes": [{"key": "success", "label": "Success", "message": "{who} welds: {skill} holds.", "when": {"lte": [{"var": "roll"}, {"var": "target"}]}},
+                 {"key": "failure", "label": "Failure"}]}
+
+
+@pytest.fixture
+def on_sheet(world, admin, api, monkeypatch):  # noqa: F811
+    """A published interface with one roll for Bolt: the caller, the graph, the dice and the option a sheet gets."""
+    from test_game_rules import _create, _publish
+    monkeypatch.setattr("app.integrations.ontologies.shrecknet_read", lambda *_: {"id": 7, "name": "Factory", "description": None})
+    monkeypatch.setattr("app.services.game_rules.resolve_ontology", lambda *_: None, raising=False)
+    call, graph, dice = world
+    client, headers, _ = api
+    _as("admin")
+    version = _publish(client, headers, _create(client, headers, "Bonus Roll", BONUS_ROLL), name="Sheet test")
+    action = {"type": "rule", "key": "roll", "label": "Roll", "rule": "Bonus Roll", "bindings": {"who": "ledger"}}
+    body = {"format": "shreck-play-interface/1", "pages": [{"title": "Roll", "components": [action]}]}
+    published(admin, key="plain-roll", body=body)
+    # Several pages, or other participants, are a run of their own and not for a click.
+    published(admin, key="long-roll", body={**body, "pages": [*body["pages"], {"title": "Two", "components": []}]})
+    published(admin, key="group-roll", body={**body, "participants": [{"key": "others", "label": "Others", "for": ["Robot"]}]})
+    option, = call("GET", "/play-interfaces/sheet", params={"object_id": "bolt"})
+    rules = call("GET", "/objects/bolt/playable-rules")["version"]["id"]
+
+    def act(status=200, request="one", **more):
+        payload = {"version_id": option["version_id"], "rules_version_id": rules, "object_id": "bolt", "action": "roll", "request_id": request, **more}
+        return call("POST", f"/play-interfaces/{option['id']}/sheet-actions", status, **payload)
+
+    return call, graph, dice, option, act
+
+
+def test_a_sheet_runs_an_interface_action_and_counts_only_the_ticked_entries(on_sheet, ids):  # noqa: F811
+    call, graph, dice, option, act = on_sheet
+    graph.objects["bolt"].values[ids["Bonds"]]["current_value"][0]["id"] = "love"
+    definition = option["action_definitions"]["roll"]
+    choices, = call("POST", f"/rules/{definition}/input-options", inputs={"who": "bolt"})["entries"]
+    assert choices["many"] and choices["ticked"] and len(choices["options"]) == 1
+    bond, skill = choices["options"][0]["id"], {}
+    dice.extend([5, 5, 5])
+    counted = act(inputs={**skill, "modifier": 2})
+    assert counted["outcome"] == {"key": "success", "label": "Success", "message": "Bolt welds: Weld holds."}
+    assert counted["variables"]["target"] == 12 + 9 + 2  # all are ticked unless somebody says otherwise
+    assert act(inputs={**skill, "modifier": 2})["id"] == counted["id"] and len(dice) == 2  # the same click rolls once
+    assert act(request="two", inputs={**skill, "ticked": [bond]})["variables"]["target"] == 21
+    without = act(request="three", inputs={**skill, "ticked": []})
+    assert without["variables"]["target"] == 12 and without["inputs"]["ticked"]["entry_ids"] == []
+    assert graph.objects["bolt"].values[ids["Bonds"]]["current_value"]  # leaving one out doesn't end it
+    act(422, request="four", inputs={**skill, "ticked": ["gone"]})
+    act(422, request="five", inputs={**skill, "ticked": "gone"})
+    act(422, request="six", inputs=skill, action="other")
+    act(403, request="seven", inputs={**skill, "who": "old"})
+    act(409, request="eight", inputs=skill, version_id="older")
+    act(409, request="nine", inputs=skill, rules_version_id="older")
+
+
+def test_a_game_master_uses_a_players_sheet_and_a_stranger_does_not(on_sheet):
+    call, graph, dice, _, act = on_sheet
+    stranger = graph.objects["bolt"]
+    dice.append(5)
+    _as("gm", "4")
+    try:
+        assert len(call("GET", "/play-interfaces/sheet", params={"object_id": "bolt"})) == 1
+        assert act()["actor_id"] == "4"
+        _as("player", "9")
+        stranger.can_edit = stranger.can_change_values = False
+        assert call("GET", "/play-interfaces/sheet", params={"object_id": "bolt"}) == []
+        act(403)
+    finally:
+        _as("player", "3")
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"list": "who"}, "Must name a property input"), ({"default": "some"}, "'all' or 'none'"), ({"where": {}}, "object of 1 to"),
+])
+def test_an_entries_input_is_checked(change, message):
+    from app.services import game_rule_engine as engine
+    engine.validate_document(BONUS_ROLL)
+    document = copy.deepcopy(BONUS_ROLL)
+    document["inputs"][4].update(change)
+    with pytest.raises(engine.RuleDocumentError) as error:
+        engine.validate_document(document)
+    assert message in str(error.value.errors)
+
+
+def test_a_sum_chooses_from_its_own_list():
+    from app.services import game_rule_engine as engine
+    document = copy.deepcopy(BONUS_ROLL)
+    document["steps"][1]["chosen"] = "modifier"
+    with pytest.raises(engine.RuleDocumentError) as error:
+        engine.validate_document(document)
+    assert "Must name an entries input" in str(error.value.errors)
+
+
+@pytest.mark.parametrize("text, message", [
+    ("{nobody} wins", "must name an object"), ("{modifier} more", "must name an object"), ("{who.opposite}", "must name a property input"),
+    ("{Who} wins", "no other braces"), (" ", "non-empty"), ("x" * 301, "non-empty"),
+])
+def test_an_outcomes_message_names_only_what_was_chosen(text, message):
+    from app.services import game_rule_engine as engine
+    document = copy.deepcopy(BONUS_ROLL)
+    document["outcomes"][1]["message"] = text
+    with pytest.raises(engine.RuleDocumentError) as error:
+        engine.validate_document(document)
+    assert message in str(error.value.errors) and "outcomes[1].message" in str(error.value.errors)
+
+
+def test_a_message_says_one_side_of_a_pair():
+    from app.services.game_rule_engine import property_side
+    pair = {"name": "Brave / Cautious", "definition": {"opposite_name": "Cautious"}}
+    assert (property_side(pair), property_side(pair, True)) == ("Brave", "Cautious")
+    assert property_side({"name": "Spear / Lance"}) == "Spear / Lance"
+
+
+def test_an_entry_is_called_by_its_name():
+    from app.services.game_rule_engine import entry_label
+    fields = {"court": {"type": "text"}, "name": {"type": "text"}, "value": {"type": "integer"}}
+    prop = {"cardinality": "many", "value_schema": {"current_value": {"fields": fields}}}
+    assert entry_label(prop, {"court": "Home", "name": "Love", "value": 3}) == "Love"
+    assert entry_label(prop, {"court": "Home", "value": 3}) == "Home" and entry_label(prop, {"value": 3}) is None
+
+
+def test_an_interface_wears_the_colours_of_its_records_sheet_or_its_own(on_sheet, admin):
+    call, _, _, _, _ = on_sheet
+    _as("admin")
+    action = {"type": "rule", "key": "roll", "label": "Roll", "rule": "Bonus Roll", "bindings": {"who": "ledger"}}
+    body = {"format": "shreck-play-interface/1", "pages": [{"title": "Roll", "components": [action]}]}
+    offered = lambda: {item["title"]: item["theme"] for item in call("GET", "/play-interfaces", params={"object_id": "bolt"})}  # noqa: E731
+    _as("player", "3")
+    assert set(offered().values()) == {None}
+    _as("admin")
+    published(admin, key="sheet", title="Sheet", body={**LAYOUT, "theme": {"paper": "#f8e4c5", "ink": "#2a1a12"}})
+    published(admin, key="own", title="Own", body={**body, "theme": {"paper": "#000000"}})
+    _as("player", "3")
+    found = offered()
+    assert found.pop("Own") == {"paper": "#000000"}
+    assert found and all(theme == {"paper": "#f8e4c5", "ink": "#2a1a12"} for theme in found.values())

@@ -268,11 +268,19 @@ class ActionsBlock(_Block):
 
 
 class EntryColumn(_Strict):
-    """One field of the entries. `roll` names the rule that a click on an entry's value starts."""
+    """One field of the entries. `roll` names the rule that a click on an entry's value starts.
+    With `edit`, whoever may change the values changes the field on the sheet."""
     label: Label
     field: RuleKey
     roll: Name | None = None
     units: Units | None = None
+    edit: bool = False
+
+    @model_validator(mode="after")
+    def _one_click(self):
+        if self.edit and self.roll:
+            raise ValueError("a click can't both roll and edit: give 'roll' or 'edit'")
+        return self
 
 
 class EntrySort(_Strict):
@@ -285,12 +293,13 @@ class EntriesBlock(_Block):
     """One row per entry of a list property (wounds), in the order they were added or as `sort` says.
 
     `then` offers another rule for the same entry after the outcomes it lists of a column's rule.
-    `remove` lets whoever may change the values take an entry out by hand; `empty` is the text
+    `add` and `remove` let whoever may change the values add an entry or take one out by hand; `empty` is the text
     of an empty list."""
     type: Literal["entries"]
     property: Name
     columns: list[EntryColumn] = Field(min_length=1, max_length=8)
     sort: EntrySort | None = None
+    add: bool = False
     remove: bool = False
     empty: Label | None = None
     then: NextRules | None = None

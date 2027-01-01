@@ -70,30 +70,43 @@ sides: the weapon stores the *name* of its skill, and the sheet shows the knight
 A `reserved` block draws empty ruled space (history) with the note "Not tracked yet". It
 never shows data, and is replaced when a later slice adds the data model.
 
-### 6. Values are read only on the sheet, except experience checks, removing list entries and pictures
+### 6. Values are read only on the sheet, except checks, list entries the layout opens, and pictures
 
 Everything else is edited in the Ledger, one button away. Two editors of the same object would need
 two sets of validation and conflict handling.
 
-Experience checks are ticked by rolls (write-back) and, since 2026-12-15, also by hand in the dice
-tray: a player at the table adds a check the Game Master grants, or removes one a roll ticked. It is
+Experience checks are ticked by rolls (write-back) and by hand: since 2027-01-02 on the box itself, on
+both sides of a pair (before, in the dice tray). A player at the table adds a check the Game Master grants, or removes one a roll ticked. It is
 an ordinary `PATCH` of the object with its `expected_revision`, so the Knowledge Graph's rule on who
 may change values applies (the owner, Game Masters and administrators). It is not a roll and is not in the roll log.
+Where the table's Game Master approves checks (decision 11), a player's boxes stay read only.
 
 In the same way an `entries` block with `"remove": true` lets them take an entry out of its list, after a second
 click: a wound entered by mistake, or one the Game Master declares healed. Removing a wound doesn't give its hit points back.
+
+Since 2027-01-02 an `entries` block can open more of its list (statuses, wounds, passions):
+
+- `"add": true` puts a button under the list, with one field per column;
+- `"edit": true` on a column lets its value be changed in the row: a true/false field is a check box, any other field a box to type in.
+  Not together with `roll`, because a click can only mean one thing.
 
 Since 2026-12-18 they also [upload, change and remove](../API/KNOWLEDGE_GRAPH_API.md#pictures) the pictures of `portrait` blocks there,
 the portrait included (Manuel: Game Masters too).
 
 The Ledger still follows `can_edit`. So a Game Master changes another player's values from the play sheet, through
-rules, checks, removed entries and pictures, and not by typing in the Ledger.
+rules, checks, opened list entries and pictures, and not by typing in the Ledger.
 
 ### 7. The layout says which rule a click rolls
 
 A block's `roll` names a rule, and a pair's `opposite_roll` the rule of its right side. Rules are
 named like everything else in a layout (decision 2), so the same layout works in every world that
-imported the same rule pack. What a click does:
+imported the same rule pack.
+
+**Since 2027-01-02, in a world with [interfaces for the sheet](PLAY_INTERFACES.md#from-a-sheet), a click never rolls.** It puts the name in the
+tray with the interfaces that can roll it, the one whose rule the layout names first. The player chooses the way, the
+modifier and the bonuses that count, and presses *Roll*. A name that no interface can roll is plain text, also when a rule in play could.
+
+In a world without such interfaces, a click does this:
 
 | The layout | Rules in play for the property | A click |
 | --- | --- | --- |
@@ -115,6 +128,8 @@ right side's rule computes `20 - value` and sets `opposite_improvement_mark`:
 ```
 
 ### 8. One click rolls with what the sheet knows
+
+(Only in worlds without interfaces for the sheet, see decision 7.)
 
 The click supplies the object and the property. Number inputs take their defaults, and the sheet's
 **modifier** goes to the rule's only number input that defaults to 0. A rule that needs anything else
@@ -328,7 +343,7 @@ offers next (decision 15).
 | `list` | Name and value lines, with a check box where the property has an `improvement_mark` slot | fields or group, `roll`, `then`, `style` (`lines`, `table`, `panel`), `columns` (1 to 4), `headers` (two) |
 | `pairs` | Two-sided properties: "Brave / Cautious" with `definition.opposite_name`; marks from `improvement_mark` and `opposite_improvement_mark` | fields or group, `total` (required), `roll` (left side), `opposite_roll` (right side), `then` (both sides) |
 | `table` | One row per linked object | `source`, `columns`: `label` and one of `name: true`, `property`, `own_property_named_by`; `roll`, `rolls`, `then` (decision 12) |
-| `entries` | One row per entry of a list property, oldest first or as `sort` says (decisions 13 and 16) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`, `units`; `sort`: `field`, `descending` (default `false`); `remove` (default `false`), `empty` (the text of an empty list), `then` (needs a column with a `roll`, decision 15) |
+| `entries` | One row per entry of a list property, oldest first or as `sort` says (decisions 13 and 16) | `property` (the list), `columns` (1 to 8): `label`, `field`, `roll`, `units`, `edit` (default `false`, not with `roll`); `add` (default `false`); `sort`: `field`, `descending` (default `false`); `remove` (default `false`), `empty` (the text of an empty list), `then` (needs a column with a `roll`, decision 15) |
 | `actions` | A button per rule of the whole sheet (decision 14) | `buttons` (1 to 12): `roll`, `label` (default: the rule's name), `then`: `{outcome key: {"roll", "numbers"}}` |
 | `linked` | A card per linked object | `source`, `subtitle` (a property), `fields` (of the linked object), `columns` (1 to 4) |
 | `text` | "Label: value" paragraphs; with `description`, the object's own text | `fields`, `description`, `columns` (1 to 3) |
@@ -389,9 +404,11 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - **Rolling**: a name that can roll is a button with a small die. In an attacks row the weapon's name,
   its skill value and its damage roll (decision 12). Permissions, dice and write-back are the Ledger's, and an experience
   check ticked by a roll appears on the sheet at once.
-- **The tray** sits beside the sheet, or sticks to the bottom of a narrow window. It holds the
-  modifier for the next roll, the result (the die, the outcome, the number rolled against, the
-  checks ticked, the trace), one experience check to tick or untick by hand and the recent rolls, which show their result again when chosen. *Roll
+- **The tray** sits beside the sheet, or sticks to the bottom of a narrow window. It wears the layout's `theme` when that has a `paper` and an `ink`. A click on a name opens it there: the
+  interfaces that can roll it, the modifier, and each bonus and penalty with its amount and a check box (an
+  [`entries` input](GAME_ENGINE_RULES.md)). With nothing chosen it lists the interfaces for this sheet. In a world without them it holds the
+  modifier for the next roll. It also shows the result (the die, the outcome, the number rolled against, the
+  checks ticked, the trace) and the recent rolls, which show their result again when chosen. *Roll
   with options* opens the full panel with the other rules and inputs.
 - The result's look follows the outcome key of the d20 templates: `critical`, `success`, `failure`,
   `fumble`. Another key is shown in a neutral card with its label.
@@ -420,6 +437,7 @@ The validator is `shreckworld/app/schemas/sheet_layout.py`.
 - `sort` and `units` (slice 5b) follow the same rule. An older ShreckOS shows the plain number and the stored order.
 - `section` (slice 7) needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS lists the objects among the characters.
 - `needs` of a page needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS ignores it.
+- `add` and `edit` of an `entries` block need no migration. An older ShreckWorld refuses a layout that has them, and an older ShreckOS ignores them.
 - `modifier_steps` needs no migration. An older ShreckWorld refuses a layout that has it, and an older ShreckOS shows ±5 and ±10.
 - `exact` in a source (slice 5b) is refused by an older ShreckWorld. An older ShreckOS ignores it and lists the descendants as well.
 - Pictures need no migration. Deploy Shrecknet before ShreckOS: an older Shrecknet has no upload endpoint and refuses a portrait

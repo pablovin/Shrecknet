@@ -211,6 +211,20 @@ Tournaments and hunts have [a rule of their own](#tournaments-and-hunts). Not co
 **Rolling.** A live roll with `table_id` is an ordinary one that is also told at the table: `play_table.log_run` adds a line of kind `roll` with `run` (the character, the rule, the outcome and the number it was
 rolled against). Its author must be able to open the table, and the table must play in the world's ontology.
 
+**What the line says.** `run` also carries, for a card in the style of the character's sheet:
+
+| Field | Meaning |
+| --- | --- |
+| `message` | The [outcome's own words](GAME_ENGINE_RULES.md#the-message-of-an-outcome), or `null`. |
+| `bonuses` | `[{label, value}]`: the entries that counted in a sum and weren't 0, such as a status. |
+| `changes` | `[{kind, name, asked}]`: a `check` that was ticked, an entry `gained` or `lost`. `asked: true` waits for the Game Master. |
+| `theme` | The colours of the character's sheet, or of the contest or hunt; `null` without any. |
+
+`bonuses` and `changes` tell of the sheet, so they are empty under the same condition that leaves out `target`: when no member plays the
+character. `message` is `null` whenever it could name somebody the players don't know (a hidden sheet, an unseen token, an enemy nobody
+plays). `text` is the property that was rolled, else the name of the chosen entry, else the rule. Lines written before 2027-01-02
+have none of these fields and look as they did.
+
 - The line is written after the roll's changes are on the sheet, so that a page which then reads the sheet sees them.
 - The id of the execution record is the key of the line. When the answer was lost and the request is repeated, nothing is rolled again, and the line is added if it was missing.
 - A `gm_only` roll is a secret line, for who rolled and who is Game Master at this table at that moment. The world's log of rolls keeps its own rule (Game Masters by their role on the site).

@@ -163,6 +163,12 @@ def opened(session: Session, ontology_id: int, blueprint: Blueprint, entity_id: 
     return next((item for item in found if interface_id is None or item.interface_id == interface_id), None)
 
 
+def sheet_theme(session: Session, ontology_id: int, blueprint: Blueprint, entity_id: str) -> dict[str, str] | None:
+    """The colours of the sheet that opens for this type. What is rolled and launched for its records wears them too."""
+    found = opened(session, ontology_id, blueprint, entity_id, "sheet") if entity_id in blueprint.entities else None
+    return {name: colour for name, colour in ((found.document.get("theme") if found else None) or {}).items() if colour} or None
+
+
 def draft(session: Session, ontology_id: int, interface_id: str, kind: str) -> Found:
     """An interface as it is being written, for an administrator to try."""
     row = session.get(PlayInterface, interface_id)

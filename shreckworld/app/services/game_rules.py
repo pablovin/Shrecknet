@@ -270,7 +270,7 @@ class RunInputs:
     """A run request resolved against its document: objects read from the Knowledge Graph.
 
     `properties` holds the ids chosen for property inputs (a property) and entry inputs (a list
-    entry); `numbers` the values of number, check box and text inputs.
+    entry); `numbers` the values of number, check box and text inputs, and the entry ids ticked for entries inputs.
     """
 
     def __init__(self, objects: dict[str, dict[str, Any]], properties: dict[str, str], numbers: dict[str, Any],
@@ -286,7 +286,7 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
     missing = sorted(key for key, item in inputs.items() if key not in given and not engine.has_default(item))
     unknown = sorted(set(given) - set(inputs))
     wrong = sorted(key for key, value in given.items() if key in inputs and (
-        engine.value_kind(value) != engine.VALUE_KINDS.get(inputs[key]["kind"])
+        engine.value_kind(value) != (engine.ENTRIES if inputs[key]["kind"] == engine.ENTRIES else engine.VALUE_KINDS.get(inputs[key]["kind"]))
         or (isinstance(value, str) and inputs[key]["kind"] != "text" and not 1 <= len(value) <= MAX_ID)))
     if missing or unknown or wrong:
         parts = ([f"missing inputs: {', '.join(missing)}"] if missing else []) + \
@@ -304,7 +304,7 @@ def read_run_inputs(ontology_id: int, document: dict[str, Any], given: dict[str,
             if object_id not in cache:
                 cache[object_id] = read_object(ontology_id, object_id, token).model_dump()
             objects[key] = cache[object_id]
-        elif item["kind"] == "text" or item["kind"] in engine.VALUE_KINDS:
+        elif item["kind"] in ("text", engine.ENTRIES) or item["kind"] in engine.VALUE_KINDS:
             if key in given:
                 numbers[key] = given[key]
         else:
@@ -358,8 +358,8 @@ def record_for(execution: GameExecution, viewer: ShrecknetPrincipal) -> Executio
     own = {key for key, given in record.inputs.items() if given.get("object_id") == record.object_id}
     return record.model_copy(update={
         "inputs": {key: given for key, given in record.inputs.items() if key in own or given.get("object") in own},
-        # These don't say whose they are, or mix both sides.
-        "values_read": [], "variables": {}, "trace": [],
+        # These don't say whose they are, mix both sides, or name both (an outcome's message).
+        "values_read": [], "variables": {}, "trace": [], "outcome": {name: record.outcome[name] for name in ("key", "label")},
         "effects": [effect for effect in record.effects if effect.get("object_id") == record.object_id]})
 
 

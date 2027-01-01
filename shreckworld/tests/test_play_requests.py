@@ -16,6 +16,8 @@ ASKER, ANSWERER = "asker-token", "answerer-token"
 # When both succeed equally, both skills get their mark, so that each side's sheet is written.
 MARKING = copy.deepcopy(OPPOSED)
 MARKING["outcomes"][-1]["effects"] = [{"op": "set", "property": side, "slot": "improvement_mark", "value": True} for side in ("character_skill", "opponent_skill")]
+for outcome in MARKING["outcomes"]:
+    outcome["message"] = "{character} meets {opponent} with {opponent_skill}."
 
 
 @pytest.fixture
@@ -112,6 +114,7 @@ def test_nothing_falls_until_the_other_side_accepts(duel):
     assert (line["user_id"], line["text"], line["total"]) == ("3", "Sword", None)
     assert [one["rolls"] for one in line["dice"]] == [[12], [5]]
     assert (line["run"]["against"], line["run"]["outcome"]["key"]) == ("Sir Gawain", "character_wins")
+    assert line["run"]["message"] == "Sir Percival meets Sir Gawain with Sword."
     assert duel.waiting("3") == [] and duel.accept("2", request["id"]).status_code == 404
 
 
@@ -132,6 +135,7 @@ def test_everybody_sees_a_roll_against_an_unknown_enemy_but_not_who_it_is(duel):
     line, = duel.log("4")
     assert line == duel.log("3")[0] == duel.log("2")[0] and [one["rolls"] for one in line["dice"]] == [[3], [14]]
     assert (line["gm_only"], line["run"]["against"], line["run"]["outcome"]["key"]) == (False, "", "opponent_wins")
+    assert line["run"]["message"] is None
     # Nothing tells the players who it was: not the log, and not the record, which only who rolled may read.
     assert "gawain" not in json.dumps(line).lower() and duel.records("4") == []
     record, = duel.records("3")
@@ -152,6 +156,7 @@ def test_an_enemy_is_called_as_its_token(duel, hidden, told):
     assert duel.send("PATCH", "2", f"/tokens/{token}", {"card": card}).status_code == 200
     duel.dice.extend([3, 14])
     assert duel.accept("2", duel.ask().json()["requests"][0]["id"]).status_code == 200
+    assert duel.log("3")[0]["run"]["message"] is None
     assert duel.log("3")[0]["run"]["against"] == told and "gawain" not in json.dumps(duel.records("3")).lower()
 
 

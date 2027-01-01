@@ -13,7 +13,7 @@ from app.integrations import knowledge_graph
 from app.models.play_interfaces import PlayInterfaceInstance, PlayInterfaceVersion
 from app.models.shrecktables import Table
 from app.schemas.game_rules import LiveRunCreate
-from app.schemas.interface_runtime import Action, GenericBody, Invoke, Launch, Move
+from app.schemas.interface_runtime import Action, GenericBody, Invoke, Launch, Move, SheetAction
 from app.services import game_play, game_rules, interface_documents, ledger_assignments, play_interfaces, play_table
 
 
@@ -61,6 +61,16 @@ def _body(session, world, version):
     return GenericBody.model_validate(body), blueprint
 
 
+def _theme(session, world, body, blueprint, entity_id=None):
+    """The interface's own colours, else those of the sheet of whom it is for."""
+    if body.theme:
+        return body.theme.model_dump(exclude_none=True)
+    if entity_id is None and body.participants:
+        entity_id = next((ident for name in body.participants[0].for_ for ident, entity in blueprint.entities.items()
+                          if interface_documents.same_name(entity["name"], name)), None)
+    return interface_documents.sheet_theme(session, world.active_ontology_id, blueprint, entity_id) if entity_id else None
+
+
 def catalog(session, world, principal, token, object_id=None, table_id=None):
     if interface_documents.source_of(session, world.active_ontology_id) == interface_documents.BLUEPRINT:
         return []
@@ -76,7 +86,7 @@ def catalog(session, world, principal, token, object_id=None, table_id=None):
             continue
         body, _ = _body(session, world, version)
         result.append({"id": row.id, "version_id": version.id, "title": version.document["title"],
-                       "description": version.document.get("description", ""), "type": side,
+                       "description": version.document.get("description", ""), "type": side, "theme": _theme(session, world, body, blueprint, obj.entity_id if obj else None),
                        "body": body.model_dump(by_alias=True)})
     return result
 
@@ -168,7 +178,8 @@ def state(session, world, principal, token, ident):
                 if entry:
                     actions[component.key] = entry["document"]["inputs"]
                     definitions[component.key] = entry["definition_id"]
-    return {"id": row.id, "title": version.document["title"], "interface_id": version.interface_id, "action_inputs": actions, "action_definitions": definitions,
+    ledger = next((objects[ident] for ident in row.participants.get("ledger", []) if ident in objects), None)
+    return {"id": row.id, "title": version.document["title"], "theme": _theme(session, world, body, blueprint, ledger.entity_id if ledger else None), "interface_id": version.interface_id, "action_inputs": actions, "action_definitions": definitions,
             "revision": row.revision, "page": row.page, "finished": row.finished, "can_advance": launcher, "shared": row.shared,
             "personal_ids": sorted(personal), "body": body.model_dump(by_alias=True),
             "participants": {role: [ident for ident in ids if ident in objects] for role, ids in row.participants.items()},
@@ -253,6 +264,87 @@ def invoke(session, world, principal, token, ident, payload: Invoke):
     execution, _ = game_play.live_run(session, world, entry["definition_id"],
         LiveRunCreate.model_validate({"inputs": inputs, "version_id": active.id, "table_id": row.table_id,
                                      "idempotency_key": sha256(f"{row.id}:{principal.user_id}:{payload.action}:{payload.request_id}".encode()).hexdigest()}),
+        principal, token, read, write_object=partial(knowledge_graph.write_values, **led),
+        change_objects=partial(knowledge_graph.change_batch, **led), leads=bool(led))
+    if table:
+        play_table.log_run(session, table, execution)
+    return game_rules.record_for(execution, principal)
+
+
+def _sheet(session, world, principal, token, object_id, table_id):
+    """A sheet's record, its reader and what its table grants. Who may roll for the record may use its interfaces there:
+    the owner, an assigned player, a Game Master, an administrator or who leads the table."""
+    table = authority(session, world, principal, "gm" if principal.role == "admin" else "user", table_id) if table_id is not None else None
+    read, led = _reader(session, principal, table)
+    obj = read(world.active_ontology_id, object_id, token)
+    if obj.ontology_id != world.active_ontology_id or obj.id != object_id:
+        raise HTTPException(404, "Ledger is not in this world")
+    return table, read, led, obj
+
+
+def _sheet_actions(version, body, entries):
+    """Action key -> rule entry of an interface that a sheet can start at once: one page, nobody else to choose."""
+    if len(body.pages) != 1 or body.participants:
+        return {}
+    found = {}
+    for component in body.pages[0].components:
+        if isinstance(component, Action) and component.actor == "launcher":
+            entry = _entry_for(version, 0, component, entries)
+            if entry:
+                found[component.key] = entry
+    return found
+
+
+def _sheet_interfaces(session, world, obj):
+    if interface_documents.source_of(session, world.active_ontology_id) == interface_documents.BLUEPRINT:
+        return
+    active, entries, _ = game_rules.active_version(session, world)
+    blueprint = game_rules.world_blueprint(session, world.active_ontology_id)
+    for row, version in play_interfaces._rows(session, world.active_ontology_id):
+        if (not version or not row.enabled or row.kind != "generic" or version.document.get("type", "user") != "user"
+                or not set(blueprint.lineage(obj.entity_id)).intersection(version.entity_ids)):
+            continue
+        body, _ = _body(session, world, version)
+        actions = _sheet_actions(version, body, entries if active else [])
+        if actions:
+            yield version, body, actions
+
+
+def sheet_interfaces(session, world, principal, token, object_id, table_id=None):
+    """What a click on this record's sheet can open. Empty for those who may not roll for it."""
+    _, _, _, obj = _sheet(session, world, principal, token, object_id, table_id)
+    if not game_play.can_roll(principal, obj.model_dump()):
+        return []
+    return [{"id": version.interface_id, "version_id": version.id, "title": version.document["title"],
+             "description": version.document.get("description", ""), "type": "user", "body": body.model_dump(by_alias=True),
+             "action_definitions": {key: entry["definition_id"] for key, entry in actions.items()}}
+            for version, body, actions in _sheet_interfaces(session, world, obj)]
+
+
+def sheet_action(session, world, principal, token, interface_id, payload: SheetAction):
+    """Run one action without a stored instance. Permission, dice, effects, approval and log are live play's."""
+    table, read, led, obj = _sheet(session, world, principal, token, payload.object_id, payload.table_id)
+    if not game_play.can_roll(principal, obj.model_dump()):
+        raise HTTPException(403, "You may not roll for this Ledger")
+    found = next((item for item in _sheet_interfaces(session, world, obj)
+                  if item[0].interface_id == interface_id and item[0].id == payload.version_id), None)
+    if found is None:
+        raise HTTPException(409, "Interface is no longer available; reload")
+    version, body, actions = found
+    entry = actions.get(payload.action)
+    if entry is None:
+        raise HTTPException(422, "This interface has no such action")
+    action = next(c for c in body.pages[0].components if isinstance(c, Action) and c.key == payload.action)
+    inputs = dict(payload.inputs)
+    for spec in entry["document"]["inputs"]:
+        # The only role is `ledger`: the sheet's own record. What is linked to it (a weapon) is the caller's choice.
+        if spec["kind"] == "object" and action.bindings.get(spec["key"]) == "ledger":
+            if inputs.setdefault(spec["key"], obj.id) != obj.id:
+                raise HTTPException(403, f"{spec['label']} is the Ledger of this sheet")
+    key = f"sheet:{version.id}:{obj.id}:{payload.action}:{payload.request_id}"
+    execution, _ = game_play.live_run(session, world, entry["definition_id"],
+        LiveRunCreate.model_validate({"inputs": inputs, "version_id": payload.rules_version_id, "table_id": payload.table_id, "gm_only": payload.gm_only,
+                                     "idempotency_key": sha256(key.encode()).hexdigest()}),
         principal, token, read, write_object=partial(knowledge_graph.write_values, **led),
         change_objects=partial(knowledge_graph.change_batch, **led), leads=bool(led))
     if table:

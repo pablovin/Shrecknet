@@ -371,7 +371,7 @@ POST /api/v1/game-engine/worlds/<world id>/rules/<definition id>/runs
 property input chosen by semantic type, an entry id per entry input, a number per number input that has no
 default, optionally `true` or `false` per boolean input, a text per text input that has no default and is not optional). `table_id` (optional, a number) is the ShreckTable
 where it is rolled: the record keeps it and the table's log tells of the roll ([Play Table](PLAY_TABLE.md#sheets-at-the-table)). An [opposed roll at the table](PLAY_TABLE.md#opposed-rolls) is the same run, started when the other side accepts;
-each side's objects are then read and written with its own token. In the record of such a roll `hidden: true` marks an input object that players may not know of. Only Game Masters and administrators then read the whole record; for all others `inputs` and `effects` hold the primary object's own and `values_read`, `variables` and `trace` are empty. The response is the execution
+each side's objects are then read and written with its own token. In the record of such a roll `hidden: true` marks an input object that players may not know of. Its `outcome` then has no [`message`](GAME_ENGINE_RULES.md#the-message-of-an-outcome) for them, because that could name the hidden side. Only Game Masters and administrators then read the whole record; for all others `inputs` and `effects` hold the primary object's own and `values_read`, `variables` and `trace` are empty. The response is the execution
 record of the rules page with `mode: "live"` and
 
 ```json
@@ -461,6 +461,10 @@ Play sheets ([Character sheets](CHARACTER_SHEETS.md), decisions 7 and 8) start t
 one click on a name: the layout names the rule, number inputs take their defaults, and the panel above
 opens only when the rule needs more. Decision 12 there adds the rolls of an attacks table, which use
 `linked_inputs`, and decisions 13 and 14 lists of entries (`entry_inputs`) and buttons (`action`). Decision 15 adds passions and bonuses.
+
+Since 2027-01-02 a play sheet rolls through the world's [Play Interfaces](PLAY_INTERFACES.md#from-a-sheet) when it has any: the click opens
+the panel in the tray, and *Roll* sends a sheet action instead of a live run. The direct path above stays for worlds without them and for the Ledger.
+An `entries` input of a rule is a group of check boxes in every panel.
 
 The panel has a text field for each `text` input of the rule (2026-12-17). One without a default that is not optional must be filled
 in before *Roll* or *Apply* works.

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from app.schemas.game_rules import RunInputsCreate
 from app.schemas.play_library import LibraryRead
 from app.schemas.play_stage import StageRead
+from app.schemas.sheet_layout import Theme
 
 
 class _Strict(BaseModel):
@@ -56,6 +57,18 @@ class EventRef(BaseModel):
     name: str
 
 
+class RunBonus(BaseModel):
+    label: str
+    value: int | float
+
+
+class RunChange(BaseModel):
+    """What a roll did to the character's sheet. `check` is an experience check; `asked` while a Game Master decides."""
+    kind: Literal["gained", "lost", "check"]
+    name: str
+    asked: bool = False
+
+
 class SheetRun(BaseModel):
     id: str = Field(description="Of the execution record of the roll; for one of a tournament or hunt only an id of its own.")
     object_id: str | None
@@ -66,6 +79,10 @@ class SheetRun(BaseModel):
     target: int | None = Field(description="What it was rolled against, when the rule has a step `target`; null for whom no member plays here.")
     result: int | None = Field(default=None, description="What it came to with everything added, when the rule has a step `result`; null for whom no member plays here.")
     event: EventRef | None = Field(default=None, description="The tournament or hunt in which it was rolled.")
+    message: str | None = Field(default=None, description="What the rule says of this outcome; null when it says nothing or names somebody whom players may not know.")
+    bonuses: list[RunBonus] = Field(default_factory=list, description="The bonuses and penalties that counted; empty for whom no member plays here.")
+    changes: list[RunChange] = Field(default_factory=list, description="What changed on the sheet; empty for whom no member plays here.")
+    theme: Theme | None = Field(default=None, description="The colours of the character's sheet.")
 
 
 class RollRequestCreate(RunInputsCreate):

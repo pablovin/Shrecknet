@@ -58,6 +58,14 @@ already started runs use their version. If the active ruleset changes, further r
 Only the launcher advances or finishes an instance. A GM Side body can declare `shareable: true` and the GM can launch with `shared: true` at a table. Only enrolled members with a personal Ledger in the roster can open the shared instance; unseen records stay hidden. Actions default to `actor: "launcher"`; a shareable interface can declare `actor: "participant"` for player actions that act for and change only personal Ledgers. Authority, record access, membership and personal association are rechecked on every operation. Conditional page transitions, automatic triggering, reusable transaction/catalog components and conversion
 of legacy body formats to generic components are later extensions. Existing specialized interfaces remain usable without conversion.
 
+### Colours
+
+The body can have a `theme` with the colours of a [sheet layout](CHARACTER_SHEETS.md) (`paper`, `ink`, `heading`, `subheading`, `panel`,
+`panel_ink`, `badge`, `badge_ink`, each `#rrggbb`). Without one, an interface wears the colours of the sheet of the record it was opened for, else of
+the first type in its first participant role that has a themed sheet. The catalog and every instance answer with the result as
+`theme` (`null`: the application's own look). Nothing is configured twice: changing the sheet's theme changes its interfaces. A ShreckWorld older
+than 2027-01-02 refuses a body with `theme`.
+
 ### Runtime API
 
 Under `/api/v1/game-engine/worlds/{world_id}/play-interfaces`:
@@ -71,11 +79,30 @@ Under `/api/v1/game-engine/worlds/{world_id}/play-interfaces`:
 | PATCH | /instances/{id} | Set page with `expected_revision` |
 | POST | /instances/{id}/finish | Finish with page and expected revision |
 | POST | /instances/{id}/actions | Invoke current-page action key, inputs, `expected_revision` and per-click `request_id`; returns existing ExecutionRead |
+| GET | /sheet | `object_id`, optional `table_id`: the interfaces whose actions this record's sheet can start, with `action_definitions` (action key to rule id) |
+| POST | /{interface_id}/sheet-actions | Invoke one action from the sheet: `version_id`, `rules_version_id`, `object_id`, `action`, `inputs`, `request_id`, optional `gm_only`, `table_id`; returns ExecutionRead |
 
 404 for another user's instance or another world/table; 403 for missing grants or unauthorized participant selection; 409 for
 changed versions, revisions or finished runs; 422 for incompatible participants or unavailable action. Startup creates the new
 instance table without touching legacy data. Switching to Blueprint-only hides generic launch options; active instances remain pinned.
 Portable packages can export/import GM definitions without a Blueprint association. Runtime instances are not exported with game packages.
+
+### From a sheet
+
+(Decided 2027-01-02.) The platform has no roll of its own. What can be rolled on a character sheet, and with which choices, is what the
+world's published User Side interfaces say. A click on a name asks for the actions whose rule starts from that value, offers them by their
+interface's title ("Unopposed Roll", "Invoke Passion"), and nothing is rolled before the player has chosen. Which one is offered first is
+the sheet's `roll`; the others stand beside it. Another game publishes other interfaces, and the same sheet offers those.
+
+An interface is offered there when it is a published generic `user` interface for the record's type, has **one page**, **no participant
+roles** besides its own record, and actions of the launcher. Anything else has steps or choices of its own and opens from *Play Interfaces*.
+
+A sheet action makes no instance: it is one click, and it has nothing to resume. The server still takes the rule from the published
+version, never from the browser, puts the sheet's record in every object input bound to `ledger`, and checks the same things as an
+instance's action: who may roll, the version of the interface and of the rules (409 when either changed), table membership, the
+inputs (422), and `request_id`, which makes a repeated click one roll. The choice of a linked object stays the caller's.
+
+A world without any such interface keeps the older behaviour: its sheets roll the rules in play directly.
 
 ## Legacy document envelope
 

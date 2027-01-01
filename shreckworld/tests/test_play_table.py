@@ -321,12 +321,22 @@ def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(ap
     def dice(*rolls):
         return {"sides": 10, "rolls": list(rolls), "total": sum(rolls)}
 
+    lines = {}
+
     def told(run_id, object_id, thrown):
         with session_factory()() as session:
             service.log_run(session, SimpleNamespace(id=table_id), SimpleNamespace(
                 id=run_id, actor_id="3", gm_only=False, inputs={}, dice=thrown, rule_name="Check", object_id=object_id, object_alias="Mo",
-                outcome={"key": "success", "label": "Success"}, variables={"result": 21, "target": 13}))
+                outcome={"key": "success", "label": "Success"}, variables={"result": 21, "target": 13},
+                values_read=[{"name": "Weld", "value": 9}, {"name": "Statuses", "label": "Inspired", "value": 5}, {"name": "Statuses", "label": "Idle", "value": 0}],
+                effects=[{"object_id": object_id, "name": name, "status": status, "slot": "current_value", **rest} for name, status, rest in [
+                    ("Weld", "applied", {"slot": "improvement_mark", "value": True}), ("Weld", "applied", {"value": 3}),
+                    ("Statuses", "applied", {"op": "add", "previous": None, "value": {"id": "x", "name": "Inspired"}}),
+                    ("Statuses", "applied", {"op": "remove", "previous": {"id": "y", "name": "Tired"}, "value": None}),
+                    ("Statuses", "conflict", {"op": "add", "previous": None, "value": {"id": "z", "name": "Lost"}}),
+                    ("Passions", "waiting", {"op": "change", "previous": {"id": "p", "name": "Love"}, "value": {"id": "p", "name": "Love", "improvement_mark": True}})]]))
             line = session.query(PlayMessage).filter_by(idempotency_key=run_id).one()
+            lines[run_id] = line.run
             return line.run["result"], line.total, [term["rolls"] for term in line.dice]
 
     mock_contracts(monkeypatch)
@@ -338,6 +348,10 @@ def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(ap
     assert told("one", "mo", [dice(7), dice(), dice()]) == (21, 7, [[7]])
     assert told("two", "mo", [dice(10), dice(4), dice()]) == (21, None, [[10], [4]])
     assert told("three", "enemy", [dice(7)]) == (None, 7, [[7]])  # nobody plays it: its numbers stay with the Game Master
+    assert lines["one"]["bonuses"] == [{"label": "Inspired", "value": 5}]
+    assert [(item["kind"], item["name"], item["asked"]) for item in lines["one"]["changes"]] == [
+        ("check", "Weld", False), ("gained", "Inspired", False), ("lost", "Tired", False), ("check", "Love", True)]
+    assert lines["three"]["bonuses"] == lines["three"]["changes"] == []
 
 
 def test_explicit_ledger_assignments_are_private_world_scoped_and_revocable(table, monkeypatch):

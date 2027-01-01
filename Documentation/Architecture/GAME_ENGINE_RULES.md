@@ -175,7 +175,8 @@ sheet form sits on top of raw object values. The format is a small typed flow:
 - **inputs**: what the caller supplies (objects, and properties selected by semantic type);
 - **steps**: an ordered list of operations that each produce a named value (read a property,
   roll dice, compute an expression);
-- **outcomes**: an ordered decision table; the first matching condition wins.
+- **outcomes**: an ordered decision table; the first matching condition wins. An outcome can
+  say how it ended in the game's own words: see [the message of an outcome](#the-message-of-an-outcome).
 
 Each input and step maps one-to-one onto a node of the visual editor (slice 4), and the
 outcomes onto one decision-table node. The roadmap's operation categories map as: *data
@@ -235,7 +236,7 @@ Each record holds:
 | `values_read` | Each value read from the Knowledge Graph: property id, name, slot, value. |
 | `dice` | Each roll: step id, count, sides, individual rolls, kept rolls, total, and the flat `bonus` when the dice came from a value. |
 | `variables` | Every step's value after the run. |
-| `outcome` | `{key, label}` of the matched outcome. |
+| `outcome` | `{key, label}` of the matched outcome, and `message` when it has one. |
 | `trace` | Ordered steps and outcome checks, for the sandbox's "execution trace". |
 
 Records are append-only. There is no delete endpoint: a test log is still an audit log.
@@ -674,23 +675,32 @@ A bonus, with the passions slice's additions. *Inspiration* writes it and *Skill
 | Field | Rules |
 | --- | --- |
 | `key` | Required, unique among inputs and step ids, `^[a-z][a-z0-9_]{0,39}$`. |
-| `kind` | `object`, `property`, `entry`, `number`, `boolean`, `text` or `linked`. |
+| `kind` | `object`, `property`, `entry`, `entries`, `number`, `boolean`, `text` or `linked`. |
 | `label` | Required display text, at most 100 characters. |
 | `entity_ids` | `object` and `linked`, optional list of blueprint entity ids. When present, the object must be of one of these types or a descendant of one. |
 | `object` | `property` and `linked`, required: the key of an `object` or `linked` input declared before it. |
 | `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry, at most 100 characters, or a list of 1 to 10 different ones of which it carries one. Required unless `property` is given. |
 | `property` | `property` only, instead of `semantic_type`: the name of the property, at most 200 characters, ignoring case (decision 21). |
 | `optional` | Default `false`. On a `property` found by name: the object may lack the property. On a `text`: it may stay empty. |
-| `list` | `entry` only, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
-| `where` | `entry` only, optional: the entries that can be chosen, as 1 to 20 `field: literal` pairs that must all be equal. An empty true/false field counts as `false`. |
+| `list` | `entry` and `entries`, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
+| `where` | `entry` and `entries`, optional: the entries that can be chosen, as 1 to 20 `field: literal` pairs that must all be equal. An empty true/false field counts as `false`. |
 | `relationship` | `linked` only, required: the name or inverse name of a blueprint relationship, at most 200 characters (decision 13). |
-| `default` | `number`, `boolean` and `text`, optional: the value used when a run leaves the input out. A `boolean` without one starts as `false`. On a `text`, 1 to 500 characters that are not all spaces; it also replaces a text that is empty or only spaces. |
+| `default` | `entries`, optional: `"all"` (the default) or `"none"`, the entries ticked when a run leaves the input out. `number`, `boolean` and `text`, optional: the value used when a run leaves the input out. A `boolean` without one starts as `false`. On a `text`, 1 to 500 characters that are not all spaces; it also replaces a text that is empty or only spaces. |
 | `min`, `max` | `number` only, optional bounds (inclusive); `min` must not exceed `max`, and `default` must lie between them. |
 | `integer` | `number` only, optional, default `true`: the value (and `default`, `min`, `max`) must be whole. |
 
 At least one `object` input is required. The first `object` input is the run's primary
 object (`object_id` in the log). A `number` or `boolean` input is a variable from the start of the run. A `text` input is not a
 variable: only an effect's `values` and a `call` binding can name it.
+
+An `entries` input (2027-01-02) is a set of ticks: any number of the list's entries, none included. Only a `sum` reads it, with `chosen`. This is how a player decides which bonuses and penalties count for one roll; an entry left out stays in its list:
+
+```json
+{"key": "bonuses", "kind": "entries", "label": "Bonuses and penalties", "list": "statuses"}
+{"id": "bonus", "op": "sum", "list": "statuses", "field": "modifier", "chosen": "bonuses"}
+```
+
+When the list's input is `optional` and the object lacks it, there is nothing to tick and the sum is 0.
 
 ### Steps
 
@@ -700,7 +710,7 @@ Steps run in order. Each step's `id` becomes a variable that later steps and out
 | --- | --- | --- |
 | `read` | `property` (a property input key), `slot` (default `current_value`), `as` (`number`, the default, `boolean` or `dice`), `default` | The number; a value of another kind is rejected. With `"as": "dice"`, the dice written in the value (decision 20). |
 | `read` | `entry` (an entry input key), `field`, `as`, `default` | The same for a field of the chosen entry. |
-| `sum` | `list` (a property input key), `field`, optional `where` | The sum of a number field over the entries of a [list property](LIST_PROPERTIES.md) that fit `where` (all of them without it). |
+| `sum` | `list` (a property input key), `field`, optional `where`, optional `chosen` (an `entries` input of the same `list`) | The sum of a number field over the entries of a [list property](LIST_PROPERTIES.md) that fit `where` (all of them without it) and, with `chosen`, are ticked. |
 | `roll` | `count` 1–100, `sides` 2–1000, optional `keep` `{"highest": n}` or `{"lowest": n}` | Sum of the kept dice. |
 | `roll` | `dice`: an expression that gives dice (instead of `count` and `sides`; no `keep`) | Sum of the dice plus the flat bonus. |
 | `compute` | `expr` | The expression's value. |
@@ -718,7 +728,7 @@ numbers fails the run (422).
 A `call` binding is a caller input key (a string) for the callee's `object`, `linked`, `property`,
 `entry` and `text` inputs, a number expression for its `number` inputs and a condition for its `boolean` inputs. Every
 callee input must be bound, except `boolean` inputs, `number` inputs with a default and `text` inputs that have a default
-or are `optional`. A property the
+or are `optional`. An `entries` input can't be bound: a called rule takes its `default`. A property the
 callee finds by name must not be bound. Unknown keys and mismatched kinds are errors
 (`steps[i].inputs.<key>`), as are an unknown callee, a call to the rule itself and a cycle
 (`steps[i].rule`).
@@ -742,6 +752,24 @@ An expression is a number, a boolean, `{"var": "<step id>"}`, or a one-key opera
 Expressions nest at most 12 levels. A `{"var": ...}` may name a `number` or `boolean` input, a
 step declared earlier, or `<call step>.<callee variable>` (a `number` or `boolean` input or step of the callee).
 It may not name a `call` step itself: its value is an outcome key, tested with `outcome`.
+
+#### The message of an outcome
+
+`message` (optional, 1–300 characters) is what the roll card and the log of a Play Table say, so the wording
+belongs to the rule and no component knows a game:
+
+```json
+{"key": "success", "label": "Inspired (+5)", "message": "{character} invokes {passion}: Inspired, +5 until the scene ends."}
+```
+
+- `{key}` names an input of kind `object`, `property`, `entry` or `text` and stands for the record's name, the property's name, what the
+  entry is called (its `name`, else its first filled text) or the text. `{key.opposite}` is the other side of a property with
+  `definition.opposite_name`; `{key}` is then the first side alone.
+- Numbers, booleans, lists of entries and steps can't be named, and no other brace may stand in the text. A sheet's numbers
+  therefore never reach the log through a message. An unknown name is a problem at `outcomes[n].message`.
+- Only the rule that was started speaks: the message of a called rule is not used.
+- The finished text is stored as `outcome.message` in the record. Rules without it behave as before. A ShreckWorld older than 2027-01-02
+  refuses a document that has it.
 
 ### Outcomes
 
@@ -905,6 +933,9 @@ Both forms also return `entries`, one item per `entry` input with the entries th
 An item also has `names`, `{property id: name}`, for the properties that its entries are about (`{}` when there are none).
 When a property input accepts several semantic types, its `semantic_type` here is the list.
 
+An item of an `entries` input also has `many: true`, `ticked` (whether they start ticked, its `default`) and `counts` (the field that a `sum` adds up, or `null`),
+so a form can show each bonus with its amount.
+
 `source` is the property input that holds the list. A property found by name is not in `inputs`, because
 nobody chooses it; one that the object lacks is a problem ("Sir Percival has no property named 'Hit Points'").
 
@@ -917,7 +948,8 @@ POST /api/v1/game-engine/ontologies/1/rules/<rule id>/sandbox-runs
 ```
 
 `inputs` has one entry per rule input: an object id for `object` and `linked` inputs, a
-blueprint property id for `property` inputs, the entry's `id` for `entry` inputs, a number for `number`
+blueprint property id for `property` inputs, the entry's `id` for `entry` inputs, a list of at most 200 entry ids for `entries` inputs (`[]` ticks none, leaving it out takes
+the `default`, and an id that is no longer on the list is refused with 422), a number for `number`
 inputs (which may be left out when the input has a default) and `true` or `false` for `boolean` inputs (which may
 always be left out). A `text` input takes a text of at most 500 characters; it may be left out, or sent empty, when the input has a
 default or is `optional`. Ids have at most 64 characters. A property the rule finds by name is not sent (422, unknown input). `dice` is optional (decision 11): `{"roll": [12]}` makes the step

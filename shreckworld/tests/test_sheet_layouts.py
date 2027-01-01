@@ -323,3 +323,13 @@ def test_only_game_authors_write_layouts(client):
     response = http.patch("/api/v1/ontology-studio/worlds/7/entities/x",
                           json={"expected_revision": 0, "sheet_layout": LAYOUT})
     assert response.status_code == 403
+
+
+def test_entries_can_be_added_and_edited_but_a_click_does_one_thing():
+    from pydantic import ValidationError
+    from app.schemas.sheet_layout import EntriesBlock
+    block = {"type": "entries", "property": "Statuses", "add": True, "columns": [{"label": "On", "field": "active", "edit": True}]}
+    assert EntriesBlock.model_validate(block).columns[0].edit
+    block["columns"][0]["roll"] = "Some Roll"
+    with pytest.raises(ValidationError, match="both roll and edit"):
+        EntriesBlock.model_validate(block)

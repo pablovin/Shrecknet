@@ -21,7 +21,7 @@ from app.schemas.play_interface import (
 )
 from app.services import play_interfaces as service
 from app.api.deps import get_current_user
-from app.schemas.interface_runtime import Invoke, Launch, Move
+from app.schemas.interface_runtime import Invoke, Launch, Move, SheetAction
 from app.schemas.game_rules import ExecutionRead
 from app.services import interface_runtime as runtime
 
@@ -150,6 +150,17 @@ RUNTIME = "/worlds/{world_id}/play-interfaces"
 @router.get(RUNTIME)
 def available_interfaces(call: _PlayCall = Depends(), object_id: str | None = None, table_id: int | None = Query(None, ge=1)):
     return runtime.catalog(*call.args, object_id, table_id)
+
+
+@router.get(RUNTIME + "/sheet")
+def sheet_interfaces(call: _PlayCall = Depends(), object_id: str = Query(min_length=1, max_length=64), table_id: int | None = Query(None, ge=1)):
+    """The interfaces that a click on this record's sheet can open, with the rule of each action."""
+    return runtime.sheet_interfaces(*call.args, object_id, table_id)
+
+
+@router.post(RUNTIME + "/{interface_id}/sheet-actions", response_model=ExecutionRead)
+def sheet_action(interface_id: str, payload: SheetAction, call: _PlayCall = Depends()):
+    return runtime.sheet_action(*call.args, interface_id, payload)
 
 
 @router.get(RUNTIME + "/instances")

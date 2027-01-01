@@ -77,7 +77,7 @@ def tell(session: Session, kind: str, row: GameContest | GameHunt, lines: Sequen
     try:
         state = session.get(PlayTable, table_id)
         if state is not None and state.activity == {"kind": kind, "id": activity_id}:
-            play_table.log_event(session, table_id, {"kind": kind, "name": name}, _thrown_lines(lines))
+            play_table.log_event(session, table_id, {"kind": kind, "name": name}, _thrown_lines(lines), (row.document or {}).get("theme"))
     except SQLAlchemyError:
         session.rollback()
         log.exception("The rolls of %s %s are missing in the log of table %s", kind, activity_id, table_id)

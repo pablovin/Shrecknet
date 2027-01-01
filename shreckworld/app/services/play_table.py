@@ -22,7 +22,8 @@ from app.models.game_engine import GameExecution
 from app.models.play_table import PlayCharacter, PlayMessage, PlayTable, PlayToken
 from app.models.shrecktables import Table
 from app.schemas.play_table import ActivityWrite, MessageRead, MessageWrite, RoomRead
-from app.services import dice_colours, play_activities, ledger_assignments
+from app.services import dice_colours, game_rules, interface_documents, ledger_assignments, play_activities
+from app.services import game_rule_engine as engine
 from app.services.game_rules import ObjectReader, roll_die
 from app.services.play_dice import NotDice, roll_command
 from app.services.play_live import live_tables
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from app.services.play_event_log import Line
 
 LATEST = 100
+CHECK = "improvement_mark"
 HEARTBEAT_SECONDS = 15
 CHECK_SECONDS = 60
 
@@ -209,14 +211,23 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
     table_id, secret = table.id, bool(execution.gm_only) if gm_only is None else gm_only
     if _sent(session, table_id, execution.actor_id, execution.id):
         return
-    rolled = next((given for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), {})
+    rolled = next((given["name"] for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), None)
+    actor = next((given for given in execution.inputs.values() if given.get("object_id") == execution.object_id), {})
+    said, theme, known = None, None, _is_known(session, table_id, execution.object_id)
+    if called is None and actor:
+        blueprint = game_rules.world_blueprint(session, table.ontology_id)
+        theme = interface_documents.sheet_theme(session, table.ontology_id, blueprint, actor["entity_id"])
+        rolled = rolled or _chosen_entry(blueprint, execution)
+        if _may_name_all(session, table_id, execution, against):
+            said = execution.outcome.get("message")
     terms, total = _terms(execution.dice)
     message = PlayMessage(
-        table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled.get("name") or execution.rule_name, dice=terms, total=total,
+        table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id if called is None else None,
              "character": (execution.object_alias or "") if called is None else called, "rule": execution.rule_name,
-             "outcome": execution.outcome, "against": against, "target": _known_number(session, table_id, execution.object_id, execution.variables.get("target")),
-             "result": _known_number(session, table_id, execution.object_id, execution.variables.get("result"))},
+             "outcome": {name: execution.outcome[name] for name in ("key", "label")}, "against": against, "target": _known_number(session, table_id, execution.object_id, execution.variables.get("target")),
+             "result": _known_number(session, table_id, execution.object_id, execution.variables.get("result")),
+             "message": said, "theme": theme, "bonuses": _bonuses(execution) if known else [], "changes": _changes(execution) if known else []},
         gm_only=secret, gm_user_id=game_master_of(session, table_id) if secret else None,
         idempotency_key=execution.id)
     session.add(message)
@@ -228,7 +239,50 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
     _tell_message(message)
 
 
-def log_event(session: Session, table_id: int, event: dict[str, str], lines: Sequence[Line]) -> None:
+def _may_name_all(session: Session, table_id: int, execution: GameExecution, against: str | None) -> bool:
+    """The rule's own words can name everybody in the roll. Not when one of them is shown under another name or none,
+    or is somebody whom no member plays and whom the line doesn't name already."""
+    return all(given["alias"] == against or _is_known(session, table_id, given["object_id"]) for given in execution.inputs.values()
+               if given.get("kind") == "object" and given["object_id"] != execution.object_id)
+
+
+def _chosen_entry(blueprint: engine.Blueprint, execution: GameExecution) -> str | None:
+    """What was rolled when it is an entry of a list, such as one of a character's own passions."""
+    for given in execution.inputs.values():
+        if given.get("kind") == "entry":
+            prop = blueprint.properties.get((execution.inputs.get(given["list"]) or {}).get("property_id"))
+            return prop and engine.entry_label(prop, given["entry"])
+    return None
+
+
+def _bonuses(execution: GameExecution) -> list[dict]:
+    return [{"label": read.get("label") or read["name"], "value": read["value"]} for read in execution.values_read
+            if "label" in read and read.get("value") and type(read["value"]) in (int, float)]
+
+
+def _changes(execution: GameExecution) -> list[dict]:
+    """What the roll did to its character: entries that came and went, and experience checks. Other numbers stay on the sheet."""
+    found = []
+    for effect in execution.effects or []:
+        asked = effect["status"] == "waiting"
+        if effect["object_id"] != execution.object_id or not (asked or effect["status"] == "applied"):
+            continue
+        before, after = effect.get("previous"), effect.get("value")
+        if "op" not in effect:
+            if effect["slot"].endswith(CHECK) and after is True:
+                found.append({"kind": "check", "name": effect["name"], "asked": asked})
+            continue
+        entry = after or before or {}
+        name = entry.get("name") or next((text for field, text in entry.items() if field != "id" and isinstance(text, str) and text), effect["name"])
+        if effect["op"] == "change":
+            if (after or {}).get(CHECK) is True and (before or {}).get(CHECK) is not True:
+                found.append({"kind": "check", "name": name, "asked": asked})
+        else:
+            found.append({"kind": "gained" if effect["op"] == "add" else "lost", "name": name, "asked": asked})
+    return found
+
+
+def log_event(session: Session, table_id: int, event: dict[str, str], lines: Sequence[Line], theme: Mapping[str, str | None] | None = None) -> None:
     """Tell the table about the rolls of the tournament or hunt that is on it. Everybody may see these."""
     messages = []
     for line in lines:
@@ -236,7 +290,8 @@ def log_event(session: Session, table_id: int, event: dict[str, str], lines: Seq
         messages.append(PlayMessage(
             table_id=table_id, user_id=line.user_id or game_master_of(session, table_id) or "", kind="roll", text=line.text, dice=terms, total=total, gm_only=False,
             run={"id": str(uuid4()), "object_id": line.object_id, "character": line.character, "rule": line.rule, "outcome": line.outcome or {"key": "none", "label": ""},
-                 "target": _known_number(session, table_id, line.object_id, line.target), "event": event}))
+                 "target": _known_number(session, table_id, line.object_id, line.target), "event": event,
+                 "theme": theme}))
     session.add_all(messages)
     session.commit()
     for message in messages:
@@ -254,11 +309,16 @@ def _terms(rolled: Sequence[Mapping[str, Any]]) -> tuple[list[dict], int | None]
     return terms, rolled[0]["total"]
 
 
-def _known_number(session: Session, table_id: int, object_id: str | None, number: Any) -> int | None:
-    """A number of an enemy is nobody's business; those of the members' characters are known to all."""
+def _is_known(session: Session, table_id: int, object_id: str | None) -> bool:
+    """A member of the table plays this character, or has it assigned."""
     ours = object_id and session.scalar(select(PlayCharacter.user_id).where(PlayCharacter.table_id == table_id, PlayCharacter.object_id == object_id).limit(1))
     assigned = object_id and any(ident == object_id for _, ident in ledger_assignments.member_grants(session, table_id))
-    return number if (ours or assigned) and type(number) is int else None
+    return bool(ours or assigned)
+
+
+def _known_number(session: Session, table_id: int, object_id: str | None, number: Any) -> int | None:
+    """A number of an enemy is nobody's business; those of the members' characters are known to all."""
+    return number if type(number) is int and _is_known(session, table_id, object_id) else None
 
 
 def _sent(session: Session, table_id: int, user_id: str, key: str) -> PlayMessage | None:

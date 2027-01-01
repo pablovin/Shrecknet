@@ -5,6 +5,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.game_rules import EntryIds
+from app.schemas.sheet_layout import Theme
+
 Key = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")]
 
 
@@ -58,6 +61,8 @@ class Page(Strict):
 class GenericBody(Strict):
     format: Literal["shreck-play-interface/1"]
     shareable: bool = False
+    # Without one it wears the colours of its record's sheet, or of its first role's.
+    theme: Theme | None = None
     participants: list[Participant] = Field(default_factory=list, max_length=20)
     pages: list[Page] = Field(min_length=1, max_length=100)
 
@@ -94,5 +99,18 @@ class Move(Strict):
 class Invoke(Strict):
     action: Key
     expected_revision: int = Field(ge=1)
-    inputs: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
+    inputs: dict[str, str | int | float | bool | EntryIds] = Field(default_factory=dict, max_length=20)
     request_id: str = Field(min_length=1, max_length=64)
+
+
+class SheetAction(Strict):
+    """One action of an interface, started from the sheet of `object_id` (PLAY_INTERFACES.md, "From a sheet")."""
+    # The versions the sheet showed; 409 when others count by now.
+    version_id: str = Field(max_length=36)
+    rules_version_id: str = Field(max_length=36)
+    object_id: str = Field(min_length=1, max_length=64)
+    action: Key
+    inputs: dict[str, str | int | float | bool | EntryIds] = Field(default_factory=dict, max_length=20)
+    request_id: str = Field(min_length=1, max_length=64)
+    gm_only: bool = False
+    table_id: int | None = Field(default=None, gt=0)

@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
 
-from app.services.game_rule_engine import MAX_ENTRY_TEXT, MAX_INPUTS
+from app.services.game_rule_engine import MAX_CHOSEN_ENTRIES, MAX_ENTRY_TEXT, MAX_INPUTS
 
 ListEntry = dict[str, Any]  # {"id": ..., <field>: <value>}
 
@@ -111,12 +111,16 @@ class RuleTemplate(Strict):
     document: dict[str, Any]
 
 
+EntryIds = Annotated[list[Annotated[StrictStr, Field(min_length=1, max_length=64)]], Field(max_length=MAX_CHOSEN_ENTRIES)]
+
+
 class RunInputsCreate(Strict):
     # Object and linked input key -> Knowledge Graph object id; property input key -> blueprint
     # property id; entry input key -> the entry's id; number input key -> the number (optional when
     # the input has a default); boolean input key -> true or false (optional); text input key -> the
-    # text. Property inputs that the rule finds by name are not sent.
-    inputs: dict[str, StrictStr | StrictBool | StrictInt | StrictFloat] = Field(max_length=MAX_INPUTS)
+    # text; entries input key -> the ids of the ticked entries (optional). Property inputs that the rule
+    # finds by name are not sent.
+    inputs: dict[str, StrictStr | StrictBool | StrictInt | StrictFloat | EntryIds] = Field(max_length=MAX_INPUTS)
 
     @field_validator("inputs")
     @classmethod
@@ -127,7 +131,7 @@ class RunInputsCreate(Strict):
             # The length of an id is checked with the rule, which says which inputs are ids.
             if isinstance(item, str) and len(item) > MAX_ENTRY_TEXT:
                 raise ValueError(f"Input texts have at most {MAX_ENTRY_TEXT} characters")
-            if not isinstance(item, str) and (not math.isfinite(item) or abs(item) > 1e12):
+            if not isinstance(item, (str, list)) and (not math.isfinite(item) or abs(item) > 1e12):
                 raise ValueError("Input numbers must be finite")
         return value
 
@@ -213,6 +217,11 @@ class EntryInputOptions(Strict):
     source: str
     # The entries that can be chosen.
     options: list[ListEntry]
+    # An `entries` input: any number of them can be ticked, and `ticked` says whether all are to begin with.
+    # `counts` names the field that a `sum` adds up of those ticked.
+    many: bool = False
+    ticked: bool = False
+    counts: str | None = None
     # The names of the properties that those entries aim at by id.
     names: dict[str, str | None] = {}
 

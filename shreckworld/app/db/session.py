@@ -43,6 +43,7 @@ def create_schema() -> None:
         WorldOntology, OntologyEntity, OntologyProperty, OntologyRelationship,
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,
     )
+    from app.models.content_package import ContentPackageJob  # noqa: F401
     from app.models.migration_center import MigrationCenterAudit  # noqa: F401
     from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion, PlayInterfaceInstance  # noqa: F401
     from app.db.base import Base
@@ -223,3 +224,4 @@ def get_db() -> Generator[Session, None, None]:
         yield session
     finally:
         session.close()
+

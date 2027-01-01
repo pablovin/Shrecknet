@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.models.play_interfaces import PlayInterface
 from app.schemas.content_packages import ContentSelection
-from app.services import content_archive as archive, ontology_bundles as bundles, ontology_studio as studio
+from app.services import content_archive as archive, ontology_bundles as bundles, ontology_studio as studio, content_ledgers
 from app.services import game_rule_packs as packs, game_rules, game_rule_engine as engine
 from app.services import play_interfaces as interfaces, interface_documents, content_sources
 from app.services.content_media import StagedFiles
@@ -37,17 +37,18 @@ def _published(session, ontology_id):
 
 def _inventory(parts):
     sources = {kind: content_sources.inventory(parts.get(kind, {})) for kind in ("narrative", "books")}
+    ledger = content_ledgers.inventory(parts.get("ledgers", {}))
     return {
-        "ledgers": [],
+        "ledgers": [r["id"] for r in ledger],
         **{kind: [item["id"] for item in rows] for kind, rows in sources.items()},
-        "labels": {item["id"]: item["label"] for rows in sources.values() for item in rows},
+        "labels": {item["id"]: item["label"] for rows in [*sources.values(), ledger] for item in rows},
         "blueprints": [item["name"] for item in parts.get("blueprints", {}).get("blueprints", [])],
         "rules": [item["name"] for item in parts.get("rules", {}).get("rules", [])],
         "interfaces": [item["document"]["key"] for item in parts.get("interfaces", [])],
     }
 
 
-def catalog(session, ontology_id):
+def catalog(session, ontology_id, token=None):
     blueprints, _ = _blueprints(session, ontology_id)
     rules = game_rules.list_rules(session, ontology_id)
     result = _inventory({"blueprints": blueprints, "rules": {"rules": [{"name": r.name} for r in rules]},
@@ -56,6 +57,10 @@ def catalog(session, ontology_id):
         records = content_sources.catalog(session, ontology_id, kind)
         result[kind] = [r["id"] for r in records]
         result["labels"].update({r["id"]: r["label"] for r in records})
+    if token:
+        ledgers = content_ledgers.catalog(ontology_id, token)
+        result["ledgers"] = [r["id"] for r in ledgers]
+        result["labels"].update({r["id"]:r["label"] for r in ledgers})
     return result
 
 
@@ -63,7 +68,9 @@ def _validate(parts, assets):
     # Reuse the standalone strict contracts and document validation. Package metadata is not imported.
     try:
         if "ledgers" in parts:
-            raise ValueError("Ledger packages are not supported by this adapter yet")
+            content_ledgers.validate(parts["ledgers"], assets)
+            if "blueprints" not in parts:
+                raise ValueError("Ledgers require Blueprints")
         for kind in ("narrative", "books"):
             if kind in parts:
                 content_sources.validate(parts[kind], kind, assets)
@@ -109,6 +116,12 @@ def _select(parts, selection: ContentSelection, assets):
     if not any(wanted.values()):
         raise _invalid("Select some content")
     # Conservative dependency closure: full Blueprint and rule registries for interfaces.
+    if wanted["ledgers"]:
+        wanted["blueprints"].update(known["blueprints"])
+        for kind in ("narrative", "books"):
+            wanted[kind].update(known[kind])
+        if not wanted["blueprints"]:
+            raise _invalid("Ledgers require Blueprints")
     if wanted["interfaces"]:
         wanted["rules"].update(known["rules"])
         if not wanted["rules"]:
@@ -156,11 +169,13 @@ def _select(parts, selection: ContentSelection, assets):
     for kind in ("narrative", "books"):
         if wanted[kind]:
             result[kind] = content_sources.select_part(parts[kind], wanted[kind])
+    if wanted["ledgers"]:
+        result["ledgers"] = content_ledgers.select_part(parts["ledgers"], wanted["ledgers"])
     _validate(result, assets)
     return result
 
 
-def export(session, ontology_id, selection):
+def export(session, ontology_id, selection, token=None, progress=lambda *_:None):
     bp, _ = _blueprints(session, ontology_id)
     parts = {"blueprints": bp}
     if selection.rules or selection.interfaces:
@@ -171,10 +186,18 @@ def export(session, ontology_id, selection):
         parts["interfaces"] = _published(session, ontology_id)
     assets = {}
     try:
-        for kind in ("narrative", "books"):
-            if getattr(selection, kind):
-                parts[kind] = content_sources.export(session, ontology_id, kind, getattr(selection, kind), assets)
+        if selection.ledgers:
+            progress(20, "Collecting Ledger entities and narrative")
+            parts["ledgers"] = content_ledgers.export(ontology_id, token, selection.ledgers, assets)
+        for i, kind in enumerate(("narrative", "books")):
+            progress(40+i*20, "Collecting "+kind+" and attachments")
+            keys = getattr(selection, kind)
+            if selection.ledgers:
+                keys = [r["id"] for r in content_sources.catalog(session, ontology_id, kind)]
+            if keys:
+                parts[kind] = content_sources.export(session, ontology_id, kind, keys, assets)
         result = _select(parts, selection, assets)
+        progress(85, "Writing and checksumming ZIP")
         return archive.write(result, assets)
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
@@ -204,22 +227,25 @@ def _state(session, ontology_id):
         "source": interface_documents.source_of(session, ontology_id)})
 
 
-def apply(session, ontology_id, principal, data, selection, confirmation=None):
+def apply(session, ontology_id, principal, data, selection, confirmation=None, *, token=None, job=None, progress=lambda *_:None):
     """Preview using the identical write path, rolling back all writes. Apply requires the preview fingerprint."""
     all_parts, assets = unpack(data)
     parts = _select(all_parts, selection, assets)
+    state = _state(session, ontology_id)
     fingerprint = archive.digest({"ontology": ontology_id, "actor": principal.user_id, "package": parts,
-                                  "destination": _state(session, ontology_id), "decisions": selection.decisions})
-    if confirmation is not None and confirmation != fingerprint:
-        raise HTTPException(409, "Destination or package selection changed; preview again")
+                                  "destination": state, "decisions": selection.decisions})
     report = {"fingerprint": fingerprint, "selection": _inventory(parts), "blueprints": {}, "rules": {}, "interfaces": [],
               "dry_run": confirmation is None, "narrative": [], "books": [], "ledgers": []}
     files = StagedFiles(assets, preview=confirmation is None)
     try:
         templates = {}
+        source_mapping = {}
         for kind in ("narrative", "books"):
             if kind in parts:
-                report[kind], _ = content_sources.apply(session, ontology_id, kind, parts[kind], files, selection.decisions, templates)
+                progress(20, "Importing "+kind+" and attachments")
+                report[kind], mapping = content_sources.apply(session, ontology_id, kind, parts[kind], files, selection.decisions, templates)
+                source_mapping.update(mapping)
+        progress(40, "Applying Blueprint definitions")
         if "blueprints" in parts:
             bundle = bundles.read_bundle(archive.canonical(parts["blueprints"]))
             revision = studio.stored_graph(session, ontology_id)["revision"]
@@ -263,10 +289,38 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None):
                 row.is_default = bool(item["is_default"] and not interfaces._has_default(session, row, version.entity_ids))
                 session.flush()
                 report["interfaces"].append({"key": about.key, "action": "create"})
+        graph_payload = None
+        if "ledgers" in parts:
+            from app.models.shreckworld import ShreckWorldLibraryItem
+            revisions = {}
+            for raw in [r for kind in ("narrative", "books") for r in parts.get(kind, {}).get("sources", [])]:
+                ident = source_mapping.get(raw["id"])
+                target = session.get(ShreckWorldLibraryItem, ident) if ident else None
+                if target:
+                    revisions[ident] = target.source_revision
+            progress(65, "Checking Ledger conflicts and relationships")
+            graph_payload = {"source_mapping":source_mapping,"source_revisions":revisions}
+            graph_check = content_ledgers.apply(ontology_id, token, parts["ledgers"], assets, selection.decisions,
+                **graph_payload, preview=True, blueprint=studio.graph(session, ontology_id))
+            report["ledgers"] = graph_check["records"]
+            graph_payload["state"] = graph_check["state"]
+            fingerprint = archive.digest({"sql": fingerprint, "ledger": graph_check["state"]})
+            report["fingerprint"] = fingerprint
+        if confirmation is not None and confirmation != fingerprint:
+            raise HTTPException(409, "Destination or package selection changed; preview again")
         if confirmation is None:
             session.rollback()
         else:
+            if graph_payload and job is None:
+                raise HTTPException(409, "Ledger imports must use a persistent package job")
+            if job is not None:
+                job.report = report
+                job.graph_payload = graph_payload
+                job.phase = "sql_committed"
+                job.progress = 75
             session.commit()
+            if graph_payload:
+                return finish_ledger(session, job, token, parts, assets, selection, progress)
         return report
     except IntegrityError as exc:
         session.rollback()
@@ -278,5 +332,18 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None):
         raise _invalid(str(exc)) from exc
     except Exception:
         session.rollback()
-        files.rollback()
+        if job is None or job.phase != "sql_committed":
+            files.rollback()
         raise
+
+
+def finish_ledger(session, job, token, parts, assets, selection, progress=lambda *_:None):
+    report = dict(job.report)
+    if job.graph_payload:
+        progress(85, "Writing Ledger graph and galleries")
+        result = content_ledgers.apply(job.ontology_id, token, parts["ledgers"], assets, selection.decisions,
+            **job.graph_payload, preview=False, job_id=job.id)
+        report["ledgers"] = result["records"]
+    job.report, job.phase = report, "graph_committed"
+    session.commit()
+    return report

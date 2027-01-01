@@ -344,8 +344,17 @@ def apply(session, world, category, part, files, decisions, templates):
                 mapping[raw["id"]] = current.id
                 mapping["source-" + raw["id"]] = "source-" + current.id
                 # Preserve exact matching section IDs. Different section content is not guessed.
-                for node in source_workspace.get_organization(session, current).nodes:
-                    mapping.setdefault(node.id, node.id)
+                current_nodes = {node.id:node for node in source_workspace.get_organization(session, current).nodes}
+                for old_node in raw["nodes"]:
+                    node = current_nodes.get(mapping.get(old_node["id"], old_node["id"]))
+                    if node is None:
+                        continue
+                    mapping[old_node["id"]] = node.id
+                    for kind, field in (("image","image_asset_id"), ("markdown","markdown_asset_id")):
+                        previous = old_node["metadata"].get(field)
+                        chosen = getattr(node.metadata, field)
+                        if previous and chosen:
+                            mapping[previous] = chosen
                 report.append({"id": key, "label": raw["title"], "status": "identical" if current.source_sha256 == raw["source_hash"] else "conflict", "action": action})
                 continue
             if action not in ("both", "incoming", "merge"):
@@ -355,6 +364,14 @@ def apply(session, world, category, part, files, decisions, templates):
             if action == "merge":
                 mapping[raw["id"]] = current.id
                 mapping["source-" + raw["id"]] = "source-" + current.id
+                current_nodes = {node.id:node for node in source_workspace.get_organization(session, current).nodes}
+                for old_node in raw["nodes"]:
+                    node = current_nodes.get(mapping.get(old_node["id"], old_node["id"]))
+                    if node:
+                        mapping[old_node["id"]] = node.id
+                        for field in ("image_asset_id", "markdown_asset_id"):
+                            if old_node["metadata"].get(field) and getattr(node.metadata, field):
+                                mapping[old_node["metadata"][field]] = getattr(node.metadata, field)
                 # Merge non-conflicting metadata, never silently change the indexed document or section tree.
                 for field in ("authors", "description"):
                     if not getattr(current, field):

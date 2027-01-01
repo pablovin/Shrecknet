@@ -347,8 +347,11 @@ class KnowledgeGraphAPI:
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/scenes/{scene_id}/ledgers")
 
     async def encyclopedia(self, ontology_id: int, *, search: str = "", entity_ids: list[str] | None = None,
-                           skip: int = 0, limit: int = 30, visibility: str = "all", mine: bool = False) -> dict[str, Any]:
-        """Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts."""
+                           skip: int = 0, limit: int = 30, visibility: str = "all", mine: bool = False,
+                           owner_id: int | None = None, game_data: str | None = None) -> dict[str, Any]:
+        """Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts.
+
+        owner_id and game_data ("missing" or "misfit") are for administrators only."""
         params: dict[str, Any] = {"search": search, "skip": skip, "limit": limit}
         if mine:
             params["mine"] = True
@@ -356,7 +359,16 @@ class KnowledgeGraphAPI:
             params["visibility"] = visibility
         if entity_ids:
             params["entity_id"] = entity_ids
+        if owner_id is not None:
+            params["owner_id"] = owner_id
+        if game_data is not None:
+            params["game_data"] = game_data
         return await self._client.raw_request("GET", f"/knowledge-graph/ontologies/{ontology_id}/encyclopedia", params=params)
+
+    async def dossier(self, ontology_id: int, object_id: str, *, parts: list[str] | None = None) -> dict[str, Any]:
+        """One record by its parts: identity, game_data, narrative, connections. A part left out of parts is None."""
+        return await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}/dossier"),
+                                              params={"parts": ",".join(parts)} if parts else None)
 
     async def world_graph(self, ontology_id: int, *, limit: int = 2000) -> dict[str, Any]:
         """Canonical Ledger and narrative projection; check truncated before treating it as complete."""

@@ -33,7 +33,7 @@ The **Ledger** stays the editor of any object. The play sheet is the same object
 ### 1. The layout belongs to the blueprint's entity type
 
 `sheet_layout` is a nullable JSON column of ShreckWorld's `shreckworld_ontology_entities`. So it is
-edited by World Builders, versioned in every blueprint revision, restored with it, served to every
+edited by administrators, versioned in every blueprint revision, restored with it, served to every
 member by `GET /blueprint`, and carried by blueprint bundles. An entity type without a layout uses
 its nearest ancestor's. With none, its objects show the Ledger's generated form.
 
@@ -361,7 +361,7 @@ ShreckWorld's Ontology Studio API carries the field:
 
 - entity objects in `GET /ontology`, `GET /blueprint`, revisions and mutation responses have
   `sheet_layout` (the document, or `null`);
-- `POST /entities` and `PATCH /entities/{id}` accept it (World Builders and administrators, with
+- `POST /entities` and `PATCH /entities/{id}` accept it (administrators, with
   `expected_revision`). `null` removes the layout; leaving it out keeps it. An invalid document is
   HTTP 422 with `Invalid sheet_layout: <where>: <reason>`;
 - [blueprint bundles](../API/ONTOLOGY_STUDIO_API.md#blueprint-bundles-export-and-import) carry it.

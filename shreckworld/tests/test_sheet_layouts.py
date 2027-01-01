@@ -271,7 +271,7 @@ def test_a_bundle_with_a_broken_layout_is_refused():
 
 @pytest.fixture
 def client(monkeypatch):
-    from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme, require_world_manager
+    from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme, require_game_author
     from app.api.routers import ontology_studio as routes
     from app.db.session import get_db
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -290,7 +290,7 @@ def client(monkeypatch):
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[oauth2_scheme] = lambda: "token"
     app.dependency_overrides[get_current_user] = player
-    app.dependency_overrides[require_world_manager] = lambda: ShrecknetPrincipal(user_id="builder", role="admin")
+    app.dependency_overrides[require_game_author] = lambda: ShrecknetPrincipal(user_id="builder", role="admin")
     monkeypatch.setattr(routes, "resolve_ontology", lambda ontology_id, token: OntologyScope(ontology_id, "World"))
     yield app, TestClient(app)
     engine.dispose()
@@ -312,14 +312,14 @@ def test_routes_save_clear_and_serve_the_layout(client):
     assert layout_of(cleared, "Champion") is None
 
 
-def test_only_world_managers_write_layouts(client):
-    from app.api.deps import require_world_manager
+def test_only_game_authors_write_layouts(client):
+    from app.api.deps import require_game_author
     app, http = client
 
     def refuse():
-        raise HTTPException(403, "World Builder privileges required")
+        raise HTTPException(403, "Administrator privileges required")
 
-    app.dependency_overrides[require_world_manager] = refuse
+    app.dependency_overrides[require_game_author] = refuse
     response = http.patch("/api/v1/ontology-studio/worlds/7/entities/x",
                           json={"expected_revision": 0, "sheet_layout": LAYOUT})
     assert response.status_code == 403

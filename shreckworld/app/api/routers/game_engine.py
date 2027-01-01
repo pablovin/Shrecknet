@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme, require_world_manager
+from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme, require_game_author, require_world_manager
 from app.db.session import get_db
 from app.integrations.ontologies import resolve_ontology, shrecknet_read
 from app.integrations.worlds import resolve_world
@@ -22,16 +22,6 @@ from app.services import game_engine as service
 from app.services.world_rules import WorldRulesRead, read_world_rules, select_world_rules
 
 router = APIRouter(prefix="/api/v1/game-engine", tags=["ShreckWorld game engine"])
-
-
-def _manager(principal: ShrecknetPrincipal = Depends(require_world_manager)) -> ShrecknetPrincipal:
-    return principal
-
-
-def _reviewer(principal: ShrecknetPrincipal = Depends(_manager)) -> ShrecknetPrincipal:
-    if principal.role != "admin":
-        raise HTTPException(403, "Administrator review privileges required")
-    return principal
 
 
 def _authorize_ontology(ontology_id: int, token: str) -> None:
@@ -54,7 +44,7 @@ def get_world_rules(world_id: str, token: str = Depends(oauth2_scheme),
 @router.put("/worlds/{world_id}/rules", response_model=WorldRulesRead)
 def update_world_rules(world_id: str, payload: WorldRulesUpdate,
                        token: str = Depends(oauth2_scheme),
-                       principal: ShrecknetPrincipal = Depends(_manager),
+                       principal: ShrecknetPrincipal = Depends(require_game_author),
                        session: Session = Depends(get_db)):
     world = resolve_world(world_id, token)
     return select_world_rules(
@@ -64,33 +54,33 @@ def update_world_rules(world_id: str, payload: WorldRulesUpdate,
 
 
 @router.post("/rulesets", response_model=RulesetRead, status_code=status.HTTP_201_CREATED)
-def create_ruleset(payload: RulesetCreate, principal: ShrecknetPrincipal = Depends(_manager),
+def create_ruleset(payload: RulesetCreate, principal: ShrecknetPrincipal = Depends(require_game_author),
                    session: Session = Depends(get_db)):
     return service.create_ruleset(session, payload, principal.user_id)
 
 
 @router.get("/rulesets", response_model=list[RulesetRead])
-def list_rulesets(_: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+def list_rulesets(_: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.list_rulesets(session)
 
 
 @router.post("/bindings", response_model=BindingRead, status_code=status.HTTP_201_CREATED)
 def create_binding(payload: BindingCreate, token: str = Depends(oauth2_scheme),
-                   principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                   principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     _authorize_ontology(payload.ontology_id, token)
     return service.create_binding(session, payload, principal.user_id)
 
 
 @router.get("/bindings", response_model=list[BindingRead])
 def list_bindings(ontology_id: int = Query(gt=0), token: str = Depends(oauth2_scheme),
-                  _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                  _: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     return service.list_bindings(session, ontology_id)
 
 
 @router.post("/rulesets/{ruleset_id}/definitions", response_model=DefinitionRead, status_code=status.HTTP_201_CREATED)
 def add_definition(ruleset_id: str, payload: DefinitionCreate, ontology_id: int = Query(gt=0),
-                   token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(_manager),
+                   token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(require_game_author),
                    session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     binding = session.scalar(select(GameBinding).where(GameBinding.ruleset_id == ruleset_id,
@@ -105,42 +95,42 @@ def add_definition(ruleset_id: str, payload: DefinitionCreate, ontology_id: int 
 
 @router.post("/rulesets/{ruleset_id}/publish", response_model=VersionRead, status_code=status.HTTP_201_CREATED)
 def publish_ruleset(ruleset_id: str, payload: PublishRequest,
-                    principal: ShrecknetPrincipal = Depends(_reviewer), session: Session = Depends(get_db)):
+                    principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.publish_ruleset(session, ruleset_id, payload.expected_revision,
                                    principal.user_id, payload.supersedes_version_id)
 
 
 @router.post("/rulesets/{ruleset_id}/reopen", response_model=RulesetRead)
 def reopen_ruleset(ruleset_id: str, expected_revision: int = Query(ge=1),
-                   _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                   _: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.reopen_ruleset(session, ruleset_id, expected_revision)
 
 
 @router.post("/rulesets/{ruleset_id}/approve", response_model=RulesetRead)
 def approve_ruleset(ruleset_id: str, expected_revision: int = Query(ge=1),
-                    principal: ShrecknetPrincipal = Depends(_reviewer), session: Session = Depends(get_db)):
+                    principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.approve_ruleset(session, ruleset_id, expected_revision, principal.user_id)
 
 
 @router.post("/rulesets/{ruleset_id}/reject", response_model=RulesetRead)
 def reject_ruleset(ruleset_id: str, payload: RejectRequest, expected_revision: int = Query(ge=1),
-                   principal: ShrecknetPrincipal = Depends(_reviewer), session: Session = Depends(get_db)):
+                   principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.reject_ruleset(session, ruleset_id, expected_revision, principal.user_id, payload.reason)
 
 
 @router.get("/rulesets/{ruleset_id}/reviews", response_model=list[ReviewRead])
-def list_reviews(ruleset_id: str, _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+def list_reviews(ruleset_id: str, _: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.list_reviews(session, ruleset_id)
 
 
 @router.get("/rulesets/{ruleset_id}/versions", response_model=list[VersionRead])
-def list_versions(ruleset_id: str, _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+def list_versions(ruleset_id: str, _: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.list_versions(session, ruleset_id)
 
 
 @router.post("/rulesets/{ruleset_id}/runs", response_model=RunRead, status_code=status.HTTP_202_ACCEPTED)
 def create_run(ruleset_id: str, payload: RunCreate, token: str = Depends(oauth2_scheme),
-               principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+               principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     ruleset = session.get(GameRuleset, ruleset_id)
     if not ruleset:
         raise HTTPException(404, "Ruleset not found")
@@ -181,7 +171,7 @@ def create_run(ruleset_id: str, payload: RunCreate, token: str = Depends(oauth2_
 
 @router.post("/rulesets/{ruleset_id}/entity-discovery", response_model=RunRead, status_code=status.HTTP_202_ACCEPTED)
 def create_entity_discovery(ruleset_id: str, payload: EntityDiscoveryCreate, token: str = Depends(oauth2_scheme),
-                            principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                            principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     ruleset = session.get(GameRuleset, ruleset_id)
     if not ruleset:
         raise HTTPException(404, "Ruleset not found")
@@ -226,7 +216,7 @@ def create_entity_discovery(ruleset_id: str, payload: EntityDiscoveryCreate, tok
 
 @router.post("/runs/{run_id}/entity-review", response_model=RunRead)
 def review_entity_discovery(run_id: str, payload: EntityDiscoveryReview,
-                            principal: ShrecknetPrincipal = Depends(_reviewer), session: Session = Depends(get_db)):
+                            principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     run = service.run_for_owner(session, run_id, session.scalar(select(GameGenerationRun.owner_id).where(GameGenerationRun.id == run_id)))
     if not run.result or run.result.get("job_type") != "entity_discovery" or run.status != "awaiting_review":
         raise HTTPException(409, "Entity discovery result is not awaiting review")
@@ -250,7 +240,7 @@ def review_entity_discovery(run_id: str, payload: EntityDiscoveryReview,
 @router.get("/runs", response_model=RunPage)
 def list_runs(limit: int = Query(25, ge=1, le=100), cursor: str | None = None,
               ontology_id: int | None = Query(None, gt=0), token: str | None = Depends(oauth2_scheme),
-              principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+              principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     if ontology_id is not None:
         _authorize_ontology(ontology_id, token or "")
     query = select(GameGenerationRun).where(GameGenerationRun.owner_id == principal.user_id)
@@ -269,13 +259,13 @@ def list_runs(limit: int = Query(25, ge=1, le=100), cursor: str | None = None,
 
 
 @router.get("/runs/{run_id}", response_model=RunRead)
-def get_run(run_id: str, principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+def get_run(run_id: str, principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     return service.run_for_owner(session, run_id, principal.user_id)
 
 
 @router.post("/runs/{run_id}/retries", response_model=RunRead, status_code=status.HTTP_202_ACCEPTED)
 def retry_run(run_id: str, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
-              principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+              principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     original = service.run_for_owner(session, run_id, principal.user_id)
     existing = session.scalar(select(GameGenerationRun).where(GameGenerationRun.owner_id == principal.user_id,
                                                                 GameGenerationRun.idempotency_key == idempotency_key))
@@ -305,7 +295,7 @@ def retry_run(run_id: str, idempotency_key: str = Header(alias="Idempotency-Key"
 
 
 @router.post("/runs/{run_id}/cancel", response_model=RunRead)
-def cancel_run(run_id: str, principal: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+def cancel_run(run_id: str, principal: ShrecknetPrincipal = Depends(require_game_author), session: Session = Depends(get_db)):
     run = service.run_for_owner(session, run_id, principal.user_id)
     if run.status in {"queued", "running"}:
         run.status = "cancel_requested" if run.status == "running" else "cancelled"
@@ -318,13 +308,13 @@ def cancel_run(run_id: str, principal: ShrecknetPrincipal = Depends(_manager), s
 
 
 @router.post("/tables", deprecated=True, status_code=410)
-def create_legacy_table(_: ShrecknetPrincipal = Depends(_manager)):
+def create_legacy_table(_: ShrecknetPrincipal = Depends(require_world_manager)):
     raise HTTPException(410, "Create tables through /api/v1/shrecktables/tables")
 
 
 @router.get("/tables", response_model=TablePage)
 def list_tables(ontology_id: int = Query(gt=0), limit: int = Query(25, ge=1, le=100), cursor: str | None = None,
-                token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(_manager),
+                token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(require_world_manager),
                 session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     items, next_cursor = service.list_tables(session, ontology_id, limit, cursor)
@@ -333,7 +323,7 @@ def list_tables(ontology_id: int = Query(gt=0), limit: int = Query(25, ge=1, le=
 
 @router.get("/tables/{table_id}", response_model=TableRead)
 def get_table(table_id: str, ontology_id: int = Query(gt=0), token: str = Depends(oauth2_scheme),
-              _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+              _: ShrecknetPrincipal = Depends(require_world_manager), session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     return service.get_table(session, table_id, ontology_id)
 
@@ -341,7 +331,7 @@ def get_table(table_id: str, ontology_id: int = Query(gt=0), token: str = Depend
 @router.patch("/tables/{table_id}", response_model=TableRead)
 def update_table(table_id: str, payload: TableUpdate, ontology_id: int = Query(gt=0),
                  if_match: str = Header(alias="If-Match"), token: str = Depends(oauth2_scheme),
-                 _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                 _: ShrecknetPrincipal = Depends(require_world_manager), session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     try:
         revision = int(if_match.strip('"'))
@@ -352,14 +342,14 @@ def update_table(table_id: str, payload: TableUpdate, ontology_id: int = Query(g
 
 @router.delete("/tables/{table_id}", response_model=TableRead)
 def archive_table(table_id: str, ontology_id: int = Query(gt=0), token: str = Depends(oauth2_scheme),
-                  _: ShrecknetPrincipal = Depends(_manager), session: Session = Depends(get_db)):
+                  _: ShrecknetPrincipal = Depends(require_world_manager), session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     return service.archive_table(session, table_id, ontology_id)
 
 
 @router.put("/tables/{table_id}/participants", response_model=ParticipantRead, status_code=status.HTTP_201_CREATED)
 def add_participant(table_id: str, payload: ParticipantCreate, ontology_id: int = Query(gt=0),
-                    token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(_manager),
+                    token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(require_world_manager),
                     session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     try:
@@ -385,7 +375,7 @@ def add_participant(table_id: str, payload: ParticipantCreate, ontology_id: int 
 
 @router.delete("/tables/{table_id}/participants/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_participant(table_id: str, user_id: str, ontology_id: int = Query(gt=0),
-                       token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(_manager),
+                       token: str = Depends(oauth2_scheme), _: ShrecknetPrincipal = Depends(require_world_manager),
                        session: Session = Depends(get_db)):
     _authorize_ontology(ontology_id, token)
     service.remove_participant(session, table_id, ontology_id, user_id)

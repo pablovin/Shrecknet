@@ -5,7 +5,8 @@ phase: executable rules, sandbox and execution log (slice 1); publication into r
 save-time warnings and fixed sandbox dice (slice 2); numbers entered at run time, several objects,
 linked objects and rules that call rules (slice 3); a read-only visual view of the rule (slice 4);
 editing the rule in that view (slice 5). A follow-up slice (2026-12-12, Pablo's review answers)
-adds targets of 20 or more, World Builders as authors and rule packs (JSON export/import). This page is the
+adds targets of 20 or more and rule packs (JSON export/import). Since 2027-01-01 only administrators
+write rules (decision 4). This page is the
 canonical design and API contract. It was written for review: every decision below can be changed in review, and the "Open questions" section lists the ones most worth a second opinion.
 
 Related pages: [Knowledge Graph objects](../API/KNOWLEDGE_GRAPH_API.md) (the objects a rule
@@ -15,7 +16,7 @@ versions and publication), [ShreckWorld architecture](SHRECKWORLD.md).
 
 ## What the first slice does
 
-An administrator or World Builder writes a rule as JSON, saves it for a world, and runs it in a
+An administrator writes a rule as JSON, saves it for a world, and runs it in a
 sandbox against a real Ledger object. The reference rule is the Pendragon **Unopposed Roll**:
 
 1. Inputs: an object (the character) and one of its properties whose blueprint
@@ -114,7 +115,7 @@ Pablo's answers to the open questions (1, 2 and 4) and one new request:
 1. **Targets of 20 or more** (decision 18): the d20 templates add the target's excess over 20 to
    the roll, and a total of 20 or more is a critical, so such a target never fumbles. It extends
    the roll rule (Pablo: "the exception to the critical rule"); there is no separate rule.
-2. **World Builders author rules** (decision 4). GM authoring was subsequently removed; GMs retain live gameplay rights.
+2. **World Builders author rules**. Withdrawn on 2027-01-01: only administrators do (decision 4). GMs retain live gameplay rights.
 3. **Rule packs** (decision 19): export rules as one `shreck-rule-pack/1` JSON file and import
    it into any world, so packs of rules can be shared.
 4. The tile name **Game Rules** stays.
@@ -192,25 +193,23 @@ Ledger). The existing ruleset registry was not reused for authoring:
 
 - Ruleset definitions are append-only and go through an admin-only approve/publish workflow.
   Sandbox authoring needs to edit the same rule many times.
-- The registry's manager role is `admin` + `world_builder`. Rule authoring is for
-  `admin` + `world_builder` only (decision 4, revised).
+- Rule authoring and the registry are both for `admin` only (decision 4, revised).
 
 The path to publication (slice 2, decision 8): a published ruleset version snapshots rules
 as `resolution` definitions whose `payload.document` is this same `shreck-rule/1` document.
 The format carries over unchanged; only the container changes. The editable rule stays the
 draft; the snapshot in a published version is what counts in play.
 
-### 4. Authors are administrators and World Builders
+### 4. Authors are administrators
 
-- `admin` and `world_builder` can list, read, create and sandbox-run rules in any world they can
-  access (world access is checked against Shrecknet on every request). World Builders were
-  added on 2026-12-12 (Pablo, open question 1).
-- A current rule author who created the rule, or an admin, can edit or delete it. Other authors can read and run
-  it. `can_edit` in the response reports this for the caller. This matches the Ledger rule
-  "everyone sees, the owner and admins edit".
+- Only `admin` can list, read, create, edit, delete and sandbox-run rules (world access is checked
+  against Shrecknet on every request). The same one role authors Blueprints and everything else that
+  defines a game: `GAME_AUTHORS` in `shreckworld/app/api/deps.py`. World Builders were authors from
+  2026-12-12 until 2027-01-01 (Pablo); what they created stays, and administrators edit it.
+- `can_edit` in the response is true for every administrator.
 - Authors also export and import rule packs (decision 19) and add their rules to draft
   rulesets (decision 8).
-- Every other role (including `gm`, `player` and `writer`) gets 403 on authoring endpoints. GMs keep the independent Play Table and published-rule execution permissions. Existing rules, published versions and execution records are unchanged; no migration is needed.
+- Every other role (including `world_builder`, `gm`, `player` and `writer`) gets 403 on authoring endpoints. GMs keep the independent Play Table and published-rule execution permissions. Existing rules, published versions and execution records are unchanged; no migration is needed.
 
 ### 5. One execution log, owned by the Game Engine
 
@@ -270,9 +269,8 @@ or selection is duplicated for rules.
   entry can be removed while the ruleset is a draft. Every change increments the ruleset's
   `definition_revision`, so an administrator's pending approval of an older revision fails
   with 409, as it does for any other definition change.
-- **Who.** Rule authors (`admin`, `world_builder`) may add and remove rule entries of drafts
-  bound to a world they can access. Approval and publication stay administrator-only. Selecting the world's active version stays with world
-  managers (`admin`, `world_builder`).
+- **Who.** Rule authors (`admin`) may add and remove rule entries of drafts
+  bound to a world they can access. Approval, publication and selecting the world's active version are administrator-only too.
 - **Payload.** A `resolution` definition payload is the envelope
 
   ```json
@@ -797,7 +795,8 @@ path such as `steps[1].sides`.
 ## API
 
 ShreckWorld, prefix `/api/v1/game-engine`. Every route needs a Shrecknet bearer token and the
-`admin`, `world_builder` or `gm` role (403 otherwise), except `GET /worlds/{world_id}/active-rules`. Routes under `/ontologies/{ontology_id}` also resolve the
+`admin` role (403 otherwise), except `GET /worlds/{world_id}/active-rules` and what runs published rules in play
+(see [Game Engine play](GAME_ENGINE_PLAY.md)). Routes under `/ontologies/{ontology_id}` also resolve the
 ontology through Shrecknet with the caller's token (403/404 when the caller can't see it).
 Request bodies reject unknown fields.
 
@@ -998,7 +997,7 @@ and is not returned by the API in this slice.
 | Status | When |
 | --- | --- |
 | 401 | Missing or invalid token. |
-| 403 | Role is not `admin`/`world_builder`/`gm`; editing someone else's rule as a non-admin; no access to the world. |
+| 403 | Role is not `admin`; no access to the world. |
 | 404 | Unknown rule (in this world), or the object is not in this world; an exported `rule_id` that is not in the world. |
 | 409 | Stale `expected_revision`; duplicate rule name; deleting a rule that other rules call; a pack rule's name created in the world during the import. |
 | 422 | Invalid document (`detail.errors[]`, including unknown callees and cycles); inputs missing or unknown; a number input that is not a number, out of bounds or not whole; an object that is not linked as the `linked` input requires; property not on the object, wrong semantic type, missing value, or one of another kind than the rule reads; a text input left empty that has no default and is not optional, or one of over 500 characters; an entry that is not in the list or that `where` leaves out; an effect on a calculated value, or on a list without the fields it writes; division by zero; a called rule that is missing or no longer valid; calls nested too deep or a run over 1,000 steps. |
@@ -1101,7 +1100,7 @@ world routes.
 
 ## Frontend (ShreckOS)
 
-A new Apps tool, **"Game Rules"**, for `admin`, `world_builder` and `gm`, at
+A new Apps tool, **"Game Rules"**, for `admin`, at
 `/apps/game-rules/{ontology_id}`: rule list, JSON editor with validation errors, "start from
 template", and a sandbox panel. The sandbox picks a Ledger object, offers the matching
 properties with their values, runs the rule and shows the outcome ("5 rolled against 12 —
@@ -1180,7 +1179,7 @@ in place of the editor:
   the skipped ones (the name exists here) and the warnings. *Import N rules* imports the same
   file; the rule list reloads. A refused file shows the reason, or the problems per rule.
 
-World Builders get the Game Rules tile in their launcher and may open its routes.
+Only administrators get the Game Rules tile and may open its routes.
 
 The wounds slice (2026-12-16) adds to the flow editor the inputs *Entry of a list* and *Check box*, the choice
 between a property chosen by semantic type and one found by its name, and a read step's *When empty* value.
@@ -1218,8 +1217,7 @@ sandbox have a text field for it, with room for 500 characters.
   (no migration), and an author who wants the targets-over-20 handling recreates the rule from
   the template or copies its `total` step and critical condition. Rule packs are files only;
   an import writes ordinary rules (revision 1, created by the importer). Rolling back removes
-  the two pack endpoints and World Builder authoring; rules a World Builder created stay, and
-  only an admin can then edit them.
+  the two pack endpoints.
 
 - The character sheet slice (2026-12-16) adds no table and no column. Documents that don't use dice as
   values are unchanged, but `round` now rounds halves up, in published versions too. Rolling back makes
@@ -1249,16 +1247,15 @@ zero (each point below zero widens the fumble range by one).
 
 ## Open questions for review
 
-1. **`world_builder`**: answered by Pablo (2026-12-12): yes, World Builders author rules
-   (decision 4).
+1. **`world_builder`**: answered by Pablo (2026-12-12): yes; changed on 2027-01-01: no, only
+   administrators author rules (decision 4).
 2. **Tile name**: answered by Pablo (2026-12-12): keep "Game Rules"; it can change later.
 3. **Separate rules table vs. ruleset definitions**: see decision 3. The format is designed to
    become a `resolution` definition payload unchanged.
 4. **Pendragon targets of 20 or more**: answered by Pablo (2026-12-12): an extension of the roll
    rule, not a separate rule (decision 18).
-5. **GMs and ruleset drafts** (slice 2): GMs may add their rules to a draft ruleset; only an
-   administrator approves and publishes. Should adding to a draft also be limited to
-   administrators (and world builders)?
+5. **GMs and ruleset drafts** (slice 2): answered by Pablo (2027-01-01): only administrators add rules
+   to a draft (decision 4).
 6. **Blueprint drift after publication** (slice 2): a pin mismatch is a warning only. Should a
    world manager instead be required to re-publish before a changed blueprint is used in play?
 7. **Relationships by name** (slice 3, decision 13): a `linked` input names the relationship

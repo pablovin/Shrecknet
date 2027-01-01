@@ -9,7 +9,7 @@ source-learning history, and Celery jobs. Shrecknet Core remains authoritative
 for the integer `ontology_id`, authentication, world access, and existing
 legacy ontology/Neo4j data. No Ontology Studio API mutates the legacy graph.
 
-Use an authenticated world-manager token with access to the selected world.
+Use an administrator's token; every other role gets HTTP 403.
 The one exception is `GET /blueprint`, which any signed-in user with access to
 the world may call (see [Member-readable blueprint](#member-readable-blueprint)).
 API prefix: `/api/v1/ontology-studio/worlds/{ontology_id}`.
@@ -69,7 +69,7 @@ IDs are UUIDs, not display names.
 `GET /blueprint?retired_ids=<id>&retired_ids=<id>` serves the Knowledge Graph
 (see [Knowledge Graph objects](KNOWLEDGE_GRAPH_API.md)), which validates objects
 against the current blueprint. Unlike `GET /ontology` it needs only a signed-in
-user with access to the world, not World Builder privileges, and it omits each
+user with access to the world, not administrator privileges, and it omits each
 definition's `evidence` (book excerpts). Otherwise the `revision`, `entities`,
 `properties` and `relationships` match `GET /ontology`.
 
@@ -93,7 +93,7 @@ contained them.
 ### AI generation flag
 
 Entities, properties and relationships each carry `ai_generation_allowed`
-(boolean, default `true`). It is the World Builder's policy for future instance
+(boolean, default `true`). It is the Blueprint author's policy for future instance
 agents: `false` means an agent must not create instances of that entity type,
 fill that property, or create that kind of edge, and leaves it to a human. Send
 it on any create or `PATCH`; omit it to keep the current value. The graph,

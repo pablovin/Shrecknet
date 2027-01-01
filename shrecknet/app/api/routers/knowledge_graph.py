@@ -33,7 +33,7 @@ from app.services.ledger_world import LedgerWorld
 from app.schemas.scene_dossier import SceneDossierRead, SceneGallery, SceneGalleryUpdate, SceneGalleryReuse
 from app.services.scene_dossier import SceneDossier
 from app.schemas.ledger_world import (
-    ContextKind, GalleryImage, LedgerEncyclopedia, LedgerGallery, LedgerVisibility, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
+    DOSSIER_PARTS, ContextKind, GalleryImage, GameDataState, LedgerDossier, LedgerEncyclopedia, LedgerGallery, LedgerVisibility, LedgerWorldGraph, NarrativeChoice, NarrativeLink,
 )
 
 router = APIRouter(prefix="/knowledge-graph/ontologies/{ontology_id}", tags=["knowledge-graph"])
@@ -254,6 +254,18 @@ async def legacy_narrative_apply(ontology_id: int, payload: NarrativeApplyReques
     return await _call(LegacyGraphMigration(service).apply_narrative(ontology_id, payload, user, token))
 
 
+@router.get("/objects/{object_id}/dossier", response_model=LedgerDossier)
+async def object_dossier(ontology_id: int, object_id: str,
+                         parts: str = Query(default=",".join(DOSSIER_PARTS), max_length=100,
+                                            description="Comma-separated: identity, game_data, narrative, connections."),
+                         token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
+                         service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
+    wanted = {part.strip() for part in parts.split(",") if part.strip()}
+    if not wanted or not wanted <= set(DOSSIER_PARTS):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "parts must name some of: " + ", ".join(DOSSIER_PARTS))
+    return await _call(LedgerWorld(service).dossier(ontology_id, object_id, wanted, user, token))
+
+
 @router.get("/objects/{object_id}/narrative", response_model=LedgerNarrative)
 async def object_narrative(ontology_id: int, object_id: str, token: str = Depends(oauth2_scheme),
                            user: User = Depends(get_current_user),
@@ -272,10 +284,12 @@ async def scene_related_ledgers(ontology_id: int, scene_id: str, token: str = De
 async def encyclopedia(ontology_id: int, search: str = Query(default="", max_length=200),
                        entity_id: list[str] | None = Query(default=None, max_length=100),
                        visibility: LedgerVisibility = "all", mine: bool = False,
+                       owner_id: int | None = Query(default=None, ge=1, description="Administrators only."),
+                       game_data: GameDataState | None = Query(default=None, description="Administrators only. Records without values, or with values that no longer fit the Blueprint."),
                        skip: int = Query(default=0, ge=0), limit: int = Query(default=30, ge=1, le=100),
                        token: str = Depends(oauth2_scheme), user: User = Depends(get_current_user),
                        service: KnowledgeGraphService = Depends(get_knowledge_graph_service)):
-    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit,visibility,mine))
+    return await _call(LedgerWorld(service).encyclopedia(ontology_id,user,token,search,entity_id,skip,limit,visibility,mine,owner_id,game_data))
 
 
 @router.get("/world-graph", response_model=LedgerWorldGraph)

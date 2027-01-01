@@ -34,7 +34,7 @@ by graph, source and table records.
 | `GET /api/v1/shrecktables/tables?world_id={world_id}` | Lists visible active tables in that world. The legacy `ontology_id` filter remains available. |
 | `GET /api/v1/shrecktables/tables/{table_id}/world` | Resolves canonical graph and source scope plus the shared rules selection. Requires access to the table. |
 | `GET /api/v1/game-engine/worlds/{world_id}/rules` | Returns `version_id`, `revision` and `legacy_conflict`. |
-| `PUT /api/v1/game-engine/worlds/{world_id}/rules` | World builder or admin sets a published version bound to the active ontology, or clears it with `version_id: null`. Requires `expected_revision`. Every table subsequently reads the same selection. |
+| `PUT /api/v1/game-engine/worlds/{world_id}/rules` | An administrator sets a published version bound to the active ontology, or clears it with `version_id: null`. Requires `expected_revision`. Every table subsequently reads the same selection. |
 | `POST /api/v1/shrecktables/tables/{table_id}/sessions/{session_id}/narrative-source` | A table manager promotes a reviewed account via `title` and `narrative`, with optional `attachment_id`. Returns the world, ontology and new source IDs. |
 
 A mismatched or unresolved world scope, incompatible rules choice, stale rules

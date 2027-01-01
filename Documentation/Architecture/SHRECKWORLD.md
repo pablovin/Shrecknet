@@ -33,6 +33,8 @@ audience, expiry, subject, and role. Every authenticated user can discover world
 read original sources, query evidence, and request conservative rule review.
 There is currently no per-world membership ACL. Only `admin` and `world_builder`
 can manage sources, start/poll indexing jobs, and update service model settings.
+Only `admin` authors what defines a game: Blueprints (Ontology Studio), Game Rules, rulesets
+and the rules a world plays by.
 
 | Purpose | Endpoint |
 | --- | --- |
@@ -65,7 +67,7 @@ published version for all its tables. Ruleset publication retains immutable
 versions independently of the world's RPG edition. ShreckTables belongs to
 the world and holds live play and scheduling records.
 
-The `/api/v1/game-engine` routes require `admin` or `world_builder`; ontology-scoped
+The `/api/v1/game-engine` authoring routes require `admin`, and its `/tables` routes `admin` or `world_builder`; ontology-scoped
 operations resolve access with the caller's Shrecknet bearer token. Review and
 publication require an administrator. Table updates use revision preconditions,
 and archive preserves the record and participant links while blocking further

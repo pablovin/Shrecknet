@@ -158,8 +158,8 @@ def test_game_engine_authorization_and_ontology_scoping(api, monkeypatch):
     assert client.post("/api/v1/game-engine/bindings", headers=headers,
                        json={"ontology_id": 7, "ruleset_id": ruleset["id"]}).status_code == 404
     from app.main import app
-    from app.api.deps import ShrecknetPrincipal, require_world_manager
-    app.dependency_overrides[require_world_manager] = lambda: ShrecknetPrincipal(user_id="2", role="world_builder")
+    from app.api.deps import ShrecknetPrincipal, get_current_user
+    app.dependency_overrides[get_current_user] = lambda: ShrecknetPrincipal(user_id="2", role="world_builder")
     assert client.post(f"/api/v1/game-engine/rulesets/{ruleset['id']}/approve?expected_revision=1", headers=headers).status_code == 403
 
 

@@ -100,6 +100,10 @@ scene_ledgers(ontology_id, scene_id) return authorized narrative associations.
 ## World discovery and lore
 
 `encyclopedia(ontology_id, search="", entity_ids=None, skip=0, limit=30, visibility="all")` returns accessible cards and counts; `visibility` may be `all`, `public`, or `gm_only` and does not override access permissions.
+Administrators may add `owner_id` and `game_data` (`"missing"`: no stored value, `"misfit"`: a value or the type no longer fits
+the Blueprint); other roles get a 403.
+`dossier(ontology_id, object_id, parts=None)` returns one record by its four parts, `identity`, `game_data`,
+`narrative` and `connections`; `parts` names the ones to read, and the others are `None`.
 `world_graph(ontology_id, limit=2000)` returns a bounded graph (check `truncated`).
 
 `narrative_events(ontology_id, search="", limit=60)` lists visible narrative contexts.

@@ -66,7 +66,7 @@ def rules_import(session, world, pack, principal, decisions, type_names):
     from app.services.game_engine import now
     existing={r.name:r for r in game_rules.list_rules(session,world)}
     ids={r.id:r.name for r in existing.values()}
-    used={name.casefold() for name in existing}
+    used={name.casefold() for name in existing}|{rule.name.casefold() for rule in pack.rules}
     mapping={}
     planned=[]
     report=[]
@@ -75,7 +75,10 @@ def rules_import(session, world, pack, principal, decisions, type_names):
         action=choose(decisions,"rules",rule.name,old)
         name=new_name(rule.name,used) if action=="both" else rule.name
         ident=str(uuid4()) if action in ("create","both") else old.id
-        same=bool(old and packs._with_calls(old.document,ids)==rule.document and old.description==rule.description)
+        try:
+            same=bool(old and packs._with_calls(old.document,ids)==rule.document and old.description==rule.description)
+        except KeyError:
+            same=False
         mapping[rule.name]=(name,ident)
         report.append({"id":rule.name,"label":rule.name,"action":action,"status":"identical" if same else "conflict" if old else "new"})
         planned.append((rule,old,action,name,ident))
@@ -125,7 +128,7 @@ def blueprints_import(session, world, raw, principal, decisions):
     current=studio.graph(session,world)
     local=bundles.build_bundle(current,"local")
     existing={b["name"].casefold():b for b in local["blueprints"]}
-    used=set(existing)
+    used=set(existing)|{bp["name"].casefold() for bp in raw["blueprints"]}
     names={}
     actions={}
     records=[]
@@ -153,6 +156,7 @@ def blueprints_import(session, world, raw, principal, decisions):
         for field in bundles.DOCUMENTS:
             if field in bp:
                 bp[field]=rewrite_references(bp[field],names,{"entity","entity_type","source_entity","target_entity","for"})
+    incoming["relationships"]=[r for r in incoming["relationships"] if not (actions.get(r["source"])=="keep" and actions.get(r["target"])=="keep")]
     for relation in incoming["relationships"]:
         relation["source"]=names.get(relation["source"],relation["source"])
         relation["target"]=names.get(relation["target"],relation["target"])

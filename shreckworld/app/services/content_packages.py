@@ -258,7 +258,7 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
             for record in parts["ledgers"]["objects"]:
                 record["entity"] = type_names.get(record["entity"], record["entity"])
         graph_payload = None
-        if "ledgers" in parts:
+        if "ledgers" in parts or ("blueprints" in parts and token):
             from app.models.shreckworld import ShreckWorldLibraryItem
             revisions = {}
             for raw in [r for kind in ("narrative", "books") for r in parts.get(kind, {}).get("sources", [])]:
@@ -268,15 +268,15 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
                     revisions[ident] = target.source_revision
             progress(65, "Checking Ledger conflicts and relationships")
             graph_payload = {"source_mapping":source_mapping,"source_revisions":revisions}
-            if job is not None:
-                job.selection = {**job.selection} # checkpoint uses portable part; mapping stored below
-            graph_check = content_ledgers.apply(ontology_id, token, parts["ledgers"], assets, selection.decisions,
-                **graph_payload, preview=True, blueprint=studio.graph(session, ontology_id))
+            graph_check = content_ledgers.apply(ontology_id, token, parts.get("ledgers", {"objects":[],"events":[],"links":[],"narrative":[],"chronology":[]}),
+                assets, selection.decisions, **graph_payload, preview=True, blueprint=studio.graph(session, ontology_id))
             report["ledgers"] = graph_check["records"]
             graph_payload["state"] = graph_check["state"]
             graph_payload["type_names"] = type_names
             fingerprint = archive.digest({"sql": fingerprint, "ledger": graph_check["state"]})
             report["fingerprint"] = fingerprint
+            if "ledgers" not in parts:
+                graph_payload = None
         if confirmation is not None and confirmation != fingerprint:
             raise HTTPException(409, "Destination or package selection changed; preview again")
         if confirmation is None:

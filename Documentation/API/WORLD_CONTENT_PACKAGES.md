@@ -1,22 +1,50 @@
-# World content packages — game-system subset
+# ShreckWorld content packages
 
-Administrator-only ZIP import/export to an **existing** world ontology. The package does not transfer a world's identity, configuration, permissions, credentials or integration settings. There is no create-world endpoint.
+Administrator-only, content-only ZIP portability to an **existing ShreckWorld ontology**. The archive has no world identity record, owner/player accounts, credentials, permissions, integration configuration, tables, sessions, or Character Agents. New Ledger ownership is assigned to the importing administrator; existing ownership is retained. GM-only visibility cannot be reduced by importing a duplicate.
 
-This first implementation supports Blueprints, Game Rules and enabled published Play Interfaces. Draft/history transfer, Ledger entities/relationships/scenes/milestones, sources/books and their media, Character Agents, ShreckTables, per-conflict replacement/keep-both, and background/resumable jobs are not implemented. Existing standalone blueprint and rule packs remain unchanged.
+## Content
+
+| Category | Portable data |
+| --- | --- |
+| Blueprints | Types, inherited definitions, properties, relationships and portable documents |
+| World Ledger | Ledger entity values, portraits, typed image fields, relationships, scenes, milestones, chronology, source anchors and galleries |
+| Narrative Sources | Original documents, authored Markdown, section organizations, hierarchies, collection artwork and protected section attachments |
+| Books & References | Original PDFs/documents, cover and section assets, BookMaps, structured pages/sections/blocks, chunk text, citation metadata and embeddings |
+| Game Rules | Portable rule documents and called rule dependencies |
+| Play Interfaces | Drafts, publication versions, enabled/default state, references resolved in the destination |
+
+Elder currently uses canonical Ledger nodes and on-demand semantic embeddings rather than a persistent Ledger vector index (see [Elder](../Agents/Elder/Elder.md)). Imported graph content is available to that retrieval pipeline. Book embeddings are different: the export keeps canonical SQL chunk data with embedding model, recipe, dimension and fingerprint. The import remaps document, chunk and source block IDs, reconstructs SQLite FTS and reprojects compatible child vectors into the destination Qdrant collection. An incompatible encoder/recipe requires a new index; the ordinary indexing job is queued where supported. The original source and BookMap remain available. No embedding service credentials or raw Qdrant instance are exported. Derived PDF page previews can be regenerated from the original PDF.
+
+## Flow
+
+1. On the existing world card, select Export or Import. Choose categories and individual records. Source collections pull in their attached sources. Ledger selection pulls required graph references, Blueprint definitions and source context. Rules include Blueprint and called-rule dependencies; interfaces include Blueprint and rule registries.
+2. Export produces a ZIP with an independently checksummed manifest. The job reports persisted progress and remains available from Recent packages.
+3. Import inspects the ZIP and validates content references before writing. Preview reports duplicates and effective selection. Duplicate choices are keyed by category and portable record name/ID: keep existing, use incoming, merge missing information retaining local scalar conflicts, or keep both under a new identity/name. Incompatible references, ambiguous matches and invalid definitions are rejected; the administrator can choose another option.
+4. Confirmation uses a fingerprint bound to the selected content, choices, actor and destination SQL/graph revision state. Changes between preview and confirmation produce a conflict.
+5. The SQL import and file staging run in a transaction; the graph service owns its own transaction and writes a graph receipt. The package job checkpoints the SQL commit, graph commit and index restoration, so a failed second phase can be resumed rather than replaying SQL writes.
 
 ## API
 
-Prefix: `/api/v1/content-packages/ontologies/{ontology_id}`. All endpoints require the existing game-author role and resolve the target ontology through Shrecknet using the caller's token.
+Prefix `/api/v1/content-packages/ontologies/{ontology_id}`. Endpoints resolve the existing ontology and require administrator access. The current token is never persisted in the job.
 
-- `GET /catalog`: arrays of names under `blueprints`, `rules`, and interface keys under `interfaces`.
-- `POST /export`: JSON selection with arrays using the same keys; returns `application/zip`.
-- `POST /inspect`: multipart `file` containing a ZIP; returns its inventory.
-- `POST /import`: multipart `file`, JSON-encoded `selection`, optional `confirmation` fingerprint. Without confirmation, the server runs import validation and rolls back all writes; the plan lists created items, retained items, warnings, and effective dependency selection. Send the same file and selection with the returned fingerprint to apply.
+| Method and path | Request / result |
+| --- | --- |
+| GET /catalog | Category arrays and labels |
+| POST /inspect | Multipart ZIP file; inventory |
+| POST /import | Multipart ZIP and JSON `selection`, without confirmation; dry-run report and fingerprint |
+| POST /jobs/export | JSON selection; persistent job |
+| POST /jobs/import | Multipart ZIP, JSON `selection`, preview `confirmation`; persistent job |
+| GET /jobs | Recent actor-owned jobs for the existing ontology |
+| GET /jobs/{id} | Progress, phase, report, error, download readiness |
+| POST /jobs/{id}/resume | Resume failed/interrupted job using current authorization |
+| GET /jobs/{id}/download | Completed ZIP |
 
-Rules conservatively include all Blueprint definitions. Interfaces require both registries. The package also includes parent/relationship endpoint closure and called-rule closure. The initial import policy is additive: create missing Blueprint properties/relationships and keep existing fields, rules and interfaces; incompatible definitions are reported by the existing importers. Existing rule and interface identities are not reassigned or deleted. The preview fingerprint binds package, selection, principal and destination revision state. If it differs, the API returns 409 and requires another preview. Concurrent writes can still cause transaction conflicts and should be retried after reinspection; this is not a distributed lock.
+Selections contain `blueprints`, `ledgers`, `narrative`, `books`, `rules`, `interfaces` arrays and optional `decisions` object (values `keep`, `incoming`, `merge`, `both`). For example, `{"blueprints":["Knight"],"decisions":{"blueprints/Knight":"merge"}}`. The legacy synchronous export and SQL-only import endpoints remain available for compatibility; the Apps UI uses the jobs endpoints.
 
-## Format and transaction
+Python SDK: `from shrecknet_client.world_content import WorldContentPackages`, instantiate with the ShreckWorld service base URL, administrator bearer token and destination ontology ID; use `catalog()`, `export(selection)`, `inspect(path)`, `preview(path, selection)`, `import_content(path, selection, fingerprint)`, `job(id)`, `resume(id)` and `download(id, path)`.
 
-ZIP manifest format `shreckworld-content/1`: `manifest.json`, and selected `blueprints.json`, `rules.json`, `interfaces.json` members with SHA-256 integrity hashes. No file is extracted onto disk. Unknown or duplicate names, unsupported compression, encrypted members, unexpected manifest entries, malformed JSON, and invalid formats are rejected. Limits: 16 MiB ZIP, 32 MiB expanded total and existing individual adapter limits. The interface payload uses the current portable published document export contract; imported interfaces are published through the existing validator.
+## Archive and storage
 
-An import uses a single SQL transaction by reusing the existing Blueprint and rule pack importers without their standalone commits; validation errors roll back the unit. This does not yet cover graph/media participants. Deploy the backend before enabling the matching frontend. No schema migration for this subset.
+Format `shreckworld-content/2` contains `manifest.json`, selected category JSON and binary members named `assets/<sha256>`. Content-addressed media and indexing data deduplicate across the package. Old format 1 game-system archives are accepted. Arbitrary archive paths, duplicate names, unexpected members, encrypted ZIPs, unsupported compression, non-finite JSON, missing or tampered assets and oversized packages are rejected. Current guardrails: 768 MiB compressed, 1 GiB expanded, 32 MiB per category JSON, 300 MiB per binary asset, 16,000 members; existing Blueprint/rule validators also apply. External image URLs are retained as references, never fetched by the importer. Missing/unavailable local media produces a validation error rather than a silently incomplete archive.
+
+Job records are additive SQL schema (`content_package_jobs`); the package artifact and worker lock live under the media root's private `.content-package-jobs` directory. Only the authenticated actor's job endpoint exposes the artifact. Retrying after a process restart requires reauthorization. A cross-service import is recoverable, not a distributed ACID transaction: if the SQL stage succeeds and graph validation subsequently fails, the job reports the partial state, keeps the ZIP and allows a retry of the remaining stage. Deploy the backend before enabling the matching frontend. Run `pytest tests/test_content_archive.py tests/test_content_packages.py` from `shreckworld/`.

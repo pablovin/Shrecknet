@@ -82,8 +82,11 @@ def select_part(part, selected):
         for obj in part["objects"]:
             if obj["ref"] in objects:
                 for image in obj["gallery"]:
-                    if image.get("context_kind") in ("scene","milestone") and image.get("context_id"):
-                        events.add(image["context_id"])
+                    if image.get("context_id"):
+                        if image.get("context_kind") in ("scene","milestone"):
+                            events.add(image["context_id"])
+                        elif image.get("context_kind")=="ledger":
+                            objects.add(image["context_id"])
         for event in part["events"]:
             if event["id"] in events:
                 for image in event.get("gallery",[]):

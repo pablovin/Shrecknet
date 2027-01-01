@@ -78,7 +78,7 @@ class Media:
     def export_url(self, url):
         if not url:
             return None
-        prefix = self.media._build_url(Path("")).rstrip("/") + "/"
+        prefix = self.media._build_url(Path("knowledge-graph")).rsplit("/",1)[0] + "/"
         if not url.startswith(prefix):
             # External addresses remain references; never make outbound requests.
             if url.startswith(("https://", "http://")):
@@ -169,8 +169,11 @@ def select_part(part, selected):
         for obj in part["objects"]:
             if obj["ref"] in objects:
                 for image in obj["gallery"]:
-                    if image.get("context_kind") in ("scene","milestone") and image.get("context_id"):
-                        events.add(image["context_id"])
+                    if image.get("context_id"):
+                        if image.get("context_kind") in ("scene","milestone"):
+                            events.add(image["context_id"])
+                        elif image.get("context_kind")=="ledger":
+                            objects.add(image["context_id"])
         for event in part["events"]:
             if event["id"] in events:
                 for image in event.get("gallery",[]):
@@ -216,7 +219,7 @@ async def export(kg, world, actor, token, media, selected):
         for raw_image in node.get("scene_gallery_images") or []:
             image = StoredSceneImage.model_validate_json(raw_image).model_dump()
             galleries.append(image)
-        part["events"].append({"id":row["id"],"kind":row["kind"],"scene_id":row["scene_id"],
+        part["events"].append({"id":row["id"],"kind":row["kind"],"scene_id":row["scene_id"],"container_ref":node.get("instance_id") or row["scene_id"],
             **{k:node.get(k) for k in EVENT_FIELDS},"gallery":galleries,"cover_id":node.get("scene_gallery_cover")})
     for link in links:
         rel = bp.relationships.get(link["relationship"])
@@ -344,6 +347,18 @@ async def apply(kg, world, actor, token, media, payload):
         if not preview and payload.get("state")!=state:
             raise KGConflict("Ledger changed since preview; review package again")
         objects=[_object(r) for r in current_objects]
+        if preview:
+            for obj in objects:
+                if obj["entity_id"] not in bp.entities:
+                    raise KGInvalid("Blueprint change removes a live Ledger type")
+                _, problems = rules.validate_written_values(bp,obj["entity_id"],obj["values"])
+                if problems:
+                    raise KGInvalid("Blueprint conflict would invalidate existing Ledger values: "+obj["alias"])
+            for rel in current_links:
+                by_id={o["id"]:o for o in objects}
+                definition=bp.relationships.get(rel["relationship"])
+                if definition is None or not bp.is_a(by_id[rel["source"]]["entity_id"],definition["source_id"]) or not bp.is_a(by_id[rel["target"]]["entity_id"],definition["target_id"]):
+                    raise KGInvalid("Blueprint conflict would invalidate an existing Ledger link")
         for row in current_events:
             row["name"]=_event_name(row)
         mapping={}
@@ -399,7 +414,9 @@ async def apply(kg, world, actor, token, media, payload):
             name=ev.get("name") or ev["id"]
             parent=mapping.get(ev["scene_id"])
             if ev["kind"]=="milestone" and not parent: raise KGInvalid("Missing milestone parent")
-            match=_match(current_events,ev["id"],name,"name",lambda r:r["kind"]==ev["kind"] and (ev["kind"]=="scene" or r["scene_id"]==parent))
+            mapped_source=source_mapping.get(ev.get("source_id"))
+            match=_match(current_events,ev["id"],name,"name",lambda r:r["kind"]==ev["kind"] and
+                (r["id"]==ev["id"] or (r["node"].get("source_id")==mapped_source and (ev["kind"]=="scene" or r["scene_id"]==parent))))
             action=_choose(decisions,ev["kind"]+":"+ev["id"],match)
             actions[ev["id"]]=action
             ident=match["id"] if match and action!="both" else str(uuid4())
@@ -419,7 +436,7 @@ async def apply(kg, world, actor, token, media, payload):
             else:
                 node.update(created_at=now,created_by_type="user",created_by_author=str(actor.id))
                 if ev["kind"]=="scene":
-                    owner="content-package:"+str(node.get("source_id") or ident)
+                    owner="content-package:"+str(node.get("source_id") or (key or "preview")+":"+str(ev.get("container_ref") or ident))
                     owner_id=str(uuid4())
                     result=await rows(tx,"""MERGE (p:OntologyInstance {ontology_id:$world,atlas_creation_request:$owner})
                         ON CREATE SET p.instance_id=$owner_id,p.name=$name,p.created_at=$now,p.updated_at=$now

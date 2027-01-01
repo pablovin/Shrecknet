@@ -246,8 +246,8 @@ async def export(kg, world, actor, token, media, selected):
             values = transfer.export_values(bp,obj,omitted)
             if omitted:
                 invalid_objects[obj["id"]]="Ledger has incompatible Blueprint fields: "+obj["alias"]
-        for name, portable in values.items():
-            prop=bp.property_named(obj["entity_id"],name)
+        for property_name, portable in values.items():
+            prop=bp.property_named(obj["entity_id"],property_name)
             if prop and rules.entry_fields(prop) is not None:
                 original=obj["values"].get(prop["id"],{}).get(rules.CURRENT_VALUE)
                 exported=portable.get(rules.CURRENT_VALUE)

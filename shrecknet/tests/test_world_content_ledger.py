@@ -72,6 +72,7 @@ def test_graph_package_roundtrip_and_receipt(tmp_path):
                 exported=await ledger.export(kg,8,actor,"token",media,[row["id"] for row in entries])
                 assert len(exported["part"]["objects"])==2 and len(exported["part"]["events"])==2
                 assert len(exported["part"]["links"])==1 and exported["assets"]
+                assert all(row["entity"]=="Knight" and row["values"]["Glory"]["current_value"]==5 for row in exported["part"]["objects"])
                 assert all(row["ref"] not in ("a","b") for row in exported["part"]["objects"])
                 assert all(row["source_id"]=="src-new" for row in exported["part"]["events"])
                 with pytest.raises(Exception):

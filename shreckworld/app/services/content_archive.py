@@ -48,7 +48,8 @@ def add_asset(assets: dict[str, bytes], raw: bytes) -> str:
     return key
 
 
-def write(parts: dict, assets: dict[str, bytes] | None = None, dependencies: dict | None = None) -> bytes:
+def write(parts: dict, assets: dict[str, bytes] | None = None, dependencies: dict | None = None,
+          ruleset: dict | None = None) -> bytes:
     if not parts or set(parts) - set(CATEGORIES):
         raise ValueError("Unknown or empty content categories")
     for key, raw in (assets or {}).items():
@@ -61,6 +62,8 @@ def write(parts: dict, assets: dict[str, bytes] | None = None, dependencies: dic
                 "layout": layout, "assets": asset_paths}
     if dependencies is not None:
         manifest["dependencies"] = dependencies
+    if ruleset is not None:
+        manifest.update(ruleset=ruleset["name"], version=ruleset["edition"])
     manifest_bytes = canonical(manifest)
     if len(manifest_bytes) > MAX_JSON or len(payloads) >= MAX_MEMBERS or sum(map(len, payloads.values())) + len(manifest_bytes) > MAX_EXPANDED:
         raise ValueError("Package content exceeds the expanded size limit")
@@ -150,6 +153,20 @@ def read_with_assets(data: bytes) -> tuple[dict, dict[str, bytes]]:
             return result, assets
     except (zipfile.BadZipFile, RuntimeError, UnicodeError, OSError, NotImplementedError, RecursionError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError("Invalid ZIP package") from exc
+
+
+def ruleset(data: bytes) -> dict | None:
+    """The ruleset that an already validated package's manifest names, with the package version as its edition."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        manifest = _parse(archive.read("manifest.json"))
+    name, edition = manifest.get("ruleset"), manifest.get("version", "1")
+    if name is None:
+        return None
+    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+        raise ValueError("Invalid ruleset name in the manifest")
+    if not isinstance(edition, str) or not edition.strip() or len(edition) > 100:
+        raise ValueError("Invalid package version in the manifest")
+    return {"name": name.strip(), "edition": edition.strip()}
 
 
 def read(data: bytes) -> dict:

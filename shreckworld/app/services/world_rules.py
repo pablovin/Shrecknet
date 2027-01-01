@@ -36,7 +36,7 @@ def read_world_rules(db: Session, world_id: str) -> WorldRulesRead:
 
 def select_world_rules(
     db: Session, world_id: str, ontology_id: int, version_id: str | None,
-    expected_revision: int, actor_id: str,
+    expected_revision: int, actor_id: str, *, commit: bool = True,
 ) -> WorldRulesRead:
     if version_id is not None:
         binding = db.scalar(
@@ -61,7 +61,10 @@ def select_world_rules(
         if changed.rowcount != 1:
             raise HTTPException(409, "World rules revision conflict")
     try:
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "World rules revision conflict") from exc

@@ -11,7 +11,7 @@ from app.services import content_archive as archive, ontology_bundles as bundles
 from app.services import game_rule_packs as packs, game_rules, game_rule_engine as engine
 from app.services import play_interfaces as interfaces, interface_documents, content_sources
 from app.services.content_media import StagedFiles
-from app.services import content_conflicts, content_interfaces, content_dependencies, content_modular
+from app.services import content_conflicts, content_interfaces, content_dependencies, content_modular, content_rulesets
 
 
 def _invalid(message):
@@ -115,6 +115,13 @@ def unpack(data):
     return parts, assets
 
 
+def _ruleset(data):
+    try:
+        return archive.ruleset(data)
+    except ValueError as exc:
+        raise _invalid(str(exc)) from exc
+
+
 def _select(parts, selection: ContentSelection, assets):
     known = _inventory(parts)
     wanted = {kind: set(getattr(selection, kind)) for kind in archive.CATEGORIES}
@@ -183,13 +190,16 @@ def export(session, ontology_id, selection, token=None, progress=lambda *_:None)
         result = _select(parts, selection, assets)
         progress(85, "Writing and checksumming ZIP")
         used = {key for key, _ in content_modular.refs(result)}
-        return archive.write(result, {key:raw for key,raw in assets.items() if key in used}, content_dependencies.dependency_map(result))
+        names = {rule["name"] for rule in result.get("rules", {}).get("rules", [])}
+        return archive.write(result, {key:raw for key,raw in assets.items() if key in used}, content_dependencies.dependency_map(result),
+                             content_rulesets.exported(session, ontology_id, names, token))
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
 
 
 def inspect(data):
     parts, _ = unpack(data)
+    _ruleset(data)
     return _inventory(parts)
 
 
@@ -216,11 +226,13 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
     """Preview using the identical write path, rolling back all writes. Apply requires the preview fingerprint."""
     all_parts, assets = unpack(data)
     parts = _select(all_parts, selection, assets)
-    state = _state(session, ontology_id)
-    fingerprint = archive.digest({"ontology": ontology_id, "actor": principal.user_id, "package": parts,
+    about = _ruleset(data)
+    worlds = content_rulesets.worlds_of(ontology_id, token) if about and "rules" in parts else []
+    state = {"content": _state(session, ontology_id), "play": content_rulesets.state(session, ontology_id, worlds)}
+    fingerprint = archive.digest({"ontology": ontology_id, "actor": principal.user_id, "package": parts, "ruleset": about,
                                   "destination": state, "decisions": selection.decisions})
     report = {"fingerprint": fingerprint, "selection": _inventory(parts), "blueprints": {}, "rules": {}, "interfaces": [],
-              "dry_run": confirmation is None, "narrative": [], "books": [], "ledgers": []}
+              "dry_run": confirmation is None, "narrative": [], "books": [], "ledgers": [], "ruleset": None}
     files = StagedFiles(assets, preview=confirmation is None)
     try:
         templates = {}
@@ -241,6 +253,11 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
         progress(60, "Validating Play Interfaces")
         if "interfaces" in parts:
             report["interfaces"] = content_interfaces.apply(session, ontology_id, principal, parts["interfaces"], selection.decisions, type_names, rule_names)
+        if "rules" in parts:
+            # After the Blueprints, whose revision a published version pins.
+            progress(62, "Putting the rules in play")
+            report["ruleset"] = content_rulesets.apply(session, ontology_id, principal, about, rule_names.values(),
+                                                       selection.decisions, worlds)
         if "ledgers" in parts:
             import copy
             parts = copy.deepcopy(parts)

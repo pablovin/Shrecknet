@@ -467,7 +467,7 @@ def _bound_draft(session: Session, ontology_id: int, ruleset_id: str) -> GameRul
 
 
 def add_rule_entry(session: Session, ontology_id: int, rule_id: str, ruleset_id: str,
-                   expected_revision: int | None) -> dict[str, Any]:
+                   expected_revision: int | None, *, commit: bool = True) -> dict[str, Any]:
     """Copy the rule's current revision into a draft ruleset as a `resolution` definition.
 
     A draft holds at most one entry per source rule: a newer revision replaces the older entry.
@@ -491,7 +491,7 @@ def add_rule_entry(session: Session, ontology_id: int, rule_id: str, ruleset_id:
                "document": document}
     # The registry owns definition rules (draft only, schema version, revision increment).
     registry.add_definition(session, ruleset_id, DefinitionCreate(
-        kind="resolution", schema_version=ruleset.schema_version, payload=payload))
+        kind="resolution", schema_version=ruleset.schema_version, payload=payload), commit=commit)
     session.refresh(ruleset)
     return _ruleset_read(session, ruleset)
 

@@ -45,11 +45,19 @@ def _decode_cursor(value: str | None) -> tuple[datetime, str] | None:
         raise HTTPException(422, "Invalid pagination cursor") from exc
 
 
-def create_ruleset(session: Session, payload: RulesetCreate, owner_id: str) -> GameRuleset:
+def _save(session: Session, commit: bool) -> None:
+    """Commit, or only flush for a caller that owns the transaction, such as a package import."""
+    if commit:
+        session.commit()
+    else:
+        session.flush()
+
+
+def create_ruleset(session: Session, payload: RulesetCreate, owner_id: str, *, commit: bool = True) -> GameRuleset:
     row = GameRuleset(name=payload.name, edition=payload.edition, schema_version=payload.schema_version,
                       definition_revision=1, status="draft", created_by=owner_id)
     session.add(row)
-    session.commit()
+    _save(session, commit)
     session.refresh(row)
     return row
 
@@ -58,14 +66,14 @@ def list_rulesets(session: Session) -> list[GameRuleset]:
     return list(session.scalars(select(GameRuleset).order_by(GameRuleset.created_at.desc(), GameRuleset.id)))
 
 
-def create_binding(session: Session, payload: BindingCreate, owner_id: str) -> GameBinding:
+def create_binding(session: Session, payload: BindingCreate, owner_id: str, *, commit: bool = True) -> GameBinding:
     if not session.get(GameRuleset, payload.ruleset_id):
         raise HTTPException(404, "Ruleset not found")
     row = GameBinding(ontology_id=payload.ontology_id, ruleset_id=payload.ruleset_id,
                       status="draft", created_by=owner_id)
     session.add(row)
     try:
-        session.commit()
+        _save(session, commit)
     except IntegrityError as exc:
         session.rollback()
         raise HTTPException(409, "Binding already exists") from exc
@@ -78,7 +86,7 @@ def list_bindings(session: Session, ontology_id: int) -> list[GameBinding]:
                                 .order_by(GameBinding.created_at, GameBinding.id)))
 
 
-def add_definition(session: Session, ruleset_id: str, payload: DefinitionCreate) -> GameDefinition:
+def add_definition(session: Session, ruleset_id: str, payload: DefinitionCreate, *, commit: bool = True) -> GameDefinition:
     ruleset = session.get(GameRuleset, ruleset_id)
     if not ruleset:
         raise HTTPException(404, "Ruleset not found")
@@ -97,7 +105,7 @@ def add_definition(session: Session, ruleset_id: str, payload: DefinitionCreate)
                          provenance=[reference.model_dump(mode="json") for reference in payload.provenance], status="draft")
     ruleset.definition_revision += 1
     session.add(row)
-    session.commit()
+    _save(session, commit)
     session.refresh(row)
     return row
 
@@ -111,7 +119,8 @@ def definitions_for_ruleset(session: Session, ruleset_id: str) -> tuple[GameRule
     return ruleset, rows
 
 
-def approve_ruleset(session: Session, ruleset_id: str, expected_revision: int, reviewer_id: str) -> GameRuleset:
+def approve_ruleset(session: Session, ruleset_id: str, expected_revision: int, reviewer_id: str, *,
+                    commit: bool = True) -> GameRuleset:
     ruleset, definitions = definitions_for_ruleset(session, ruleset_id)
     if ruleset.status != "draft":
         raise HTTPException(409, "Only a draft ruleset can be reviewed")
@@ -124,7 +133,7 @@ def approve_ruleset(session: Session, ruleset_id: str, expected_revision: int, r
     ruleset.approved_at = now()
     session.add(GameRulesetReview(ruleset_id=ruleset_id, definition_revision=expected_revision,
                                   decision="approved", reviewer_id=reviewer_id))
-    session.commit()
+    _save(session, commit)
     session.refresh(ruleset)
     return ruleset
 
@@ -152,7 +161,7 @@ def list_reviews(session: Session, ruleset_id: str) -> list[GameRulesetReview]:
 
 
 def publish_ruleset(session: Session, ruleset_id: str, expected_revision: int, publisher_id: str,
-                    supersedes_version_id: str | None) -> GameRulesetVersion:
+                    supersedes_version_id: str | None, *, commit: bool = True) -> GameRulesetVersion:
     ruleset, definitions = definitions_for_ruleset(session, ruleset_id)
     if ruleset.status != "approved":
         raise HTTPException(409, "Only an approved ruleset can be published")
@@ -181,7 +190,7 @@ def publish_ruleset(session: Session, ruleset_id: str, expected_revision: int, p
     )
     ruleset.status = "published"
     session.add(version)
-    session.commit()
+    _save(session, commit)
     session.refresh(version)
     return version
 
@@ -191,7 +200,7 @@ def blueprint_revision(session: Session, ontology_id: int) -> int:
     return owner.revision if owner is not None else 0
 
 
-def reopen_ruleset(session: Session, ruleset_id: str, expected_revision: int) -> GameRuleset:
+def reopen_ruleset(session: Session, ruleset_id: str, expected_revision: int, *, commit: bool = True) -> GameRuleset:
     """Start a new draft from a published ruleset; its published versions stay immutable."""
     ruleset = session.get(GameRuleset, ruleset_id)
     if not ruleset:
@@ -204,7 +213,7 @@ def reopen_ruleset(session: Session, ruleset_id: str, expected_revision: int) ->
     ruleset.approved_by = None
     ruleset.approved_at = None
     ruleset.definition_revision += 1
-    session.commit()
+    _save(session, commit)
     session.refresh(ruleset)
     return ruleset
 

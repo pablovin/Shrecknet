@@ -8,13 +8,16 @@ remapped before persistence in the caller's transaction.
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import math
+from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.core.config import get_settings
 from app.models.sources import SourceHierarchy, SourceOrganization, SourceAsset
 from app.models.source_collection import SourceCollection
-from app.models.shreckworld import ShreckWorldLibraryItem as Item
+from app.models.shreckworld import ShreckWorldLibraryItem as Item, ShreckWorldDocumentChunk as Chunk
 from app.models.document import (
     ShreckWorldDocument as Document, ShreckWorldDocumentPage as Page,
     ShreckWorldDocumentSection as Section, ShreckWorldDocumentBlock as Block,
@@ -34,6 +37,8 @@ DOCUMENT_FIELDS = ("is_active", "source_sha256", "parser_name", "parser_version"
 PAGE_FIELDS = ("page_number", "page_label", "width", "height")
 SECTION_FIELDS = ("parent_section_id", "heading", "heading_level", "heading_path")
 BLOCK_FIELDS = ("section_id", "block_type", "display_text", "reading_order", "docling_reference", "provenance", "block_metadata")
+CHUNK_FIELDS = ("page_number", "ordinal", "text", "embedding_json", "chunk_role", "parent_chunk_id", "section_id",
+                "content_type", "embedding_text", "heading_path", "source_block_ids", "page_numbers", "token_count", "context_reduced")
 
 
 def _fields(row, names):
@@ -70,13 +75,16 @@ def _template(session, row, assets):
             "image": export_file(assets, template.image_path, extensions=IMAGE_EXTENSIONS)}
 
 
-def _doc_export(session, doc):
+def _doc_export(session, doc, assets):
     result = {"id": doc.id, **_fields(doc, DOCUMENT_FIELDS)}
     for kind, model, fields in (("pages", Page, PAGE_FIELDS), ("sections", Section, SECTION_FIELDS), ("blocks", Block, BLOCK_FIELDS)):
         result[kind] = [{"id": r.id, **_fields(r, fields)}
                         for r in session.scalars(select(model).where(model.document_id == doc.id))]
     bookmap = session.get(BookMap, doc.id)
     result["bookmap"] = {"map_version": bookmap.map_version, "payload": bookmap.payload} if bookmap else None
+    chunks = [{"id":r.id, **_fields(r, CHUNK_FIELDS)}
+              for r in session.scalars(select(Chunk).where(Chunk.document_id==doc.id).order_by(Chunk.ordinal, Chunk.id))]
+    result["index_asset"] = archive.add_asset(assets, archive.canonical(chunks)) if chunks else None
     return result
 
 
@@ -102,7 +110,7 @@ def _item_export(session, item, assets):
             "source_hash": item.source_sha256, "template": _template(session, item, assets),
             "file": export_file(assets, item.storage_path or item.pdf_path, extensions=SOURCE_EXTENSIONS),
             "cover": export_file(assets, item.cover_path, extensions=IMAGE_EXTENSIONS),
-            "nodes": nodes, "assets": section_assets, "documents": [_doc_export(session, r) for r in docs]}
+            "nodes": nodes, "assets": section_assets, "documents": [_doc_export(session, r, assets) for r in docs]}
 
 
 def _collection_export(session, collection, assets):
@@ -186,6 +194,41 @@ def _strict_fields(raw, allowed):
         raise ValueError("Unexpected portable source fields")
 
 
+def _chunks(doc, assets):
+    key = doc.get("index_asset")
+    if not key:
+        return []
+    if key not in assets:
+        raise ValueError("Missing document indexing data")
+    chunks = archive._parse(assets[key])
+    if not isinstance(chunks, list) or len(chunks) > 200000:
+        raise ValueError("Invalid document chunk collection")
+    ids = {chunk["id"] for chunk in chunks}
+    if len(ids) != len(chunks):
+        raise ValueError("Duplicate chunk IDs")
+    blocks = {r["id"] for r in doc["blocks"]}
+    sections = {r["id"] for r in doc["sections"]}
+    dim = doc["embedding_dimension"]
+    if not isinstance(dim, int) or dim < 1 or dim > 16384:
+        raise ValueError("Invalid embedding dimension")
+    for chunk in chunks:
+        _strict_fields(chunk, ("id", *CHUNK_FIELDS))
+        vector = archive._parse(chunk["embedding_json"])
+        if chunk["chunk_role"] not in ("child", "parent") or not isinstance(vector, list):
+            raise ValueError("Invalid document chunk")
+        if chunk["chunk_role"] == "child" and (len(vector) != dim or not all(type(v) in (float,int) and math.isfinite(v) for v in vector)):
+            raise ValueError("Invalid semantic vector")
+        if chunk["chunk_role"] == "parent" and vector:
+            raise ValueError("Parent chunk cannot contain a semantic vector")
+        if chunk["parent_chunk_id"] and chunk["parent_chunk_id"] not in ids:
+            raise ValueError("Missing parent chunk")
+        if chunk["section_id"] and chunk["section_id"] not in sections:
+            raise ValueError("Missing indexed section")
+        if set(chunk["source_block_ids"] or []) - blocks:
+            raise ValueError("Missing indexed block")
+    return chunks
+
+
 def validate(part, category, assets):
     """Validate all portable references before choosing what to import."""
     _strict_fields(part, ("sources", "collections"))
@@ -206,7 +249,7 @@ def validate(part, category, assets):
             raise ValueError("Invalid source root")
         docs = {}
         for doc in item["documents"]:
-            _strict_fields(doc, ("id", *DOCUMENT_FIELDS, "pages", "sections", "blocks", "bookmap"))
+            _strict_fields(doc, ("id", *DOCUMENT_FIELDS, "pages", "sections", "blocks", "bookmap", "index_asset"))
             if doc["id"] in docs:
                 raise ValueError("Duplicate source document")
             docs[doc["id"]] = doc
@@ -226,6 +269,7 @@ def validate(part, category, assets):
                 from app.services.book_map_contract import read_book_map
                 _strict_fields(doc["bookmap"], ("map_version", "payload"))
                 read_book_map(doc["bookmap"]["payload"])
+            _chunks(doc, assets)
         node_ids = {node.id for node in org.nodes}
         asset_ids = {}
         for asset in item["assets"]:
@@ -305,10 +349,12 @@ def _import_template(session, template, files, mappings):
 def _import_document(session, item, raw, mapping, files):
     ident = mapping[raw["id"]]
     root = get_settings().media_root / "ontologies" / str(item.ontology_id) / item.id / "parsed" / ident
-    # Derived embeddings are intentionally invalidated; the BookMap and structured text remain readable.
+    chunks = _chunks(raw, files.assets)
     fields = {k: raw[k] for k in DOCUMENT_FIELDS}
-    fields.update(embedding_version="portable-unindexed", embedding_model="portable-unindexed",
-                  embedding_fingerprint="0" * 64, embedding_dimension=1)
+    if not chunks:
+        fields.update(embedding_version="portable-unindexed", embedding_model="portable-unindexed",
+                      embedding_fingerprint="0" * 64, embedding_dimension=1)
+    # SQL generation remains the authoritative source of embeddings and citation metadata.
     doc = Document(id=ident, library_item_id=item.id, manifest_path=str(root / "ingestion_manifest.json"), **fields)
     session.add(doc)
     session.flush()
@@ -319,6 +365,25 @@ def _import_document(session, item, raw, mapping, files):
     if raw["bookmap"]:
         session.add(BookMap(document_id=ident, map_version=raw["bookmap"]["map_version"],
                             payload=_remap(raw["bookmap"]["payload"], mapping)))
+    for chunk in chunks:
+        session.add(Chunk(id=mapping[chunk["id"]], library_item_id=item.id, document_id=ident,
+                          **_remap({k:chunk[k] for k in CHUNK_FIELDS}, mapping)))
+    if doc.is_active and chunks and session.bind.dialect.name == "sqlite":
+        records = [{"chunk_id": mapping[r["id"]], "document_id":ident, "title":item.title,
+                    "heading_path":" > ".join(r["heading_path"] or []), "text":r["text"]}
+                   for r in chunks if r["chunk_role"]=="child"]
+        if records:
+            session.execute(text("INSERT INTO shreckworld_chunk_fts(chunk_id,document_id,title,heading_path,text) VALUES (:chunk_id,:document_id,:title,:heading_path,:text)"),records)
+    if not files.preview:
+        manifest = {"ingestion_id":ident,"source_sha256":doc.source_sha256,"status":"completed",
+                    "embedding_version":doc.embedding_version,"book_map_version":raw["bookmap"]["map_version"] if raw["bookmap"] else None,
+                    "portable_import":True}
+        root.mkdir(parents=True,exist_ok=True)
+        path=root/"ingestion_manifest.json"
+        with path.open("x", encoding="utf-8") as stream:
+            files.created.append(path)
+            json.dump(manifest,stream)
+    return doc
 
 
 def _candidate(rows, raw, name):
@@ -420,6 +485,8 @@ def apply(session, world, category, part, files, decisions, templates):
             for group in ("pages", "sections", "blocks"):
                 for entry in doc[group]:
                     mapping[entry["id"]] = _id()
+            for chunk in _chunks(doc, files.assets):
+                mapping[chunk["id"]] = _id()
         for asset in raw["assets"]:
             section_id = mapping.get(asset["section_id"], asset["section_id"])
             asset_id = source_assets.asset_id(ident, section_id, asset["kind"])
@@ -431,13 +498,19 @@ def apply(session, world, category, part, files, decisions, templates):
             else:
                 session.add(SourceAsset(id=asset_id, source_id=ident, section_id=section_id, kind=asset["kind"],
                                         storage_path=path, mime_type=asset["mime_type"], content_sha256=asset["file"]["hash"]))
+        imported_indexes = []
         for doc in raw["documents"]:
-            _import_document(session, item, doc, mapping, files)
+            imported = _import_document(session, item, doc, mapping, files)
+            if imported.is_active and doc.get("index_asset"):
+                imported_indexes.append(imported.id)
+        if imported_indexes:
+            item.index_status, item.embedding_status = "unindexed", "not_embedded"
         organization = _remap(raw["nodes"], mapping)
         session.add(SourceOrganization(source_id=ident, revision=item.source_revision, nodes=organization))
         items.append(item)
         session.flush()
-        report.append({"id": key, "label": raw["title"], "status": "conflict" if current else "new", "action": action})
+        report.append({"id": key, "label": raw["title"], "status": "conflict" if current else "new", "action": action,
+                       "index_documents": imported_indexes, "destination_id": ident})
     for raw in part["collections"]:
         current = _candidate(collections, raw, "name")
         key = "collection:" + raw["id"]

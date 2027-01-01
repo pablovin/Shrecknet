@@ -319,7 +319,7 @@ def apply(session, ontology_id, principal, data, selection, confirmation=None, *
                 job.phase = "sql_committed"
                 job.progress = 75
             session.commit()
-            if graph_payload:
+            if job is not None:
                 return finish_ledger(session, job, token, parts, assets, selection, progress)
         return report
     except IntegrityError as exc:

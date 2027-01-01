@@ -128,6 +128,9 @@ def run(job_id, principal, token):
                     elif job.phase!="graph_committed":
                         content_packages.apply(db,job.ontology_id,principal,data,selection,job.confirmation,
                                                token=token,job=job,progress=progress)
+                if job.mode=="import":
+                    from app.services.content_source_indexes import restore
+                    restore(db,job,progress)
                 job.status,job.phase,job.progress,job.detail="complete","complete",100,"Complete"
                 db.commit()
                 if job.mode=="import":

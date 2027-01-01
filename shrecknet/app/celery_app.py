@@ -4,13 +4,22 @@ import logging
 import threading
 import time
 
-from celery import Celery
+from celery import Celery, Task
+from app.services.maintenance_gate import lock
 from celery.signals import before_task_publish, task_prerun, worker_ready
 from kombu import Queue
 
 from app.core.config_store import get_settings, reload_settings
 
-celery_app = Celery("backend_2")
+class MaintenanceTask(Task):
+    abstract = True
+
+    def __call__(self, *args, **kwargs):
+        with lock(get_settings().media_root, wait=True):
+            return super().__call__(*args, **kwargs)
+
+
+celery_app = Celery("backend_2", task_cls=MaintenanceTask)
 _stale_reaper_thread_started = False
 _stale_reaper_lock = threading.Lock()
 

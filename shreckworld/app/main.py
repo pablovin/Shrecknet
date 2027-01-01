@@ -5,7 +5,9 @@ from threading import Thread
 
 from shreckconfig import load_cors_policy
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from app.services.maintenance_gate import lock, Busy
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import router
@@ -161,3 +163,13 @@ app.include_router(world_management_router)
 # Source and cover files are deliberately not mounted as public static media.
 # Their download endpoints must apply the same Shrecknet authorization boundary.
 
+
+@app.middleware("http")
+async def maintenance_write_fence(request: Request, call_next):
+    if request.method in {"GET", "HEAD", "OPTIONS"} or (request.url.path.startswith("/api/v1/world-management/") and "/cleanup" in request.url.path):
+        return await call_next(request)
+    try:
+        with lock(get_settings().media_root):
+            return await call_next(request)
+    except Busy as exc:
+        return JSONResponse(status_code=423, content={"detail": str(exc)})

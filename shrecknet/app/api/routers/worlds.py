@@ -9,6 +9,7 @@ from app.models.agent import agent_ontologies
 from app.models.architect import ArchitectAnalysisRun
 from app.models.novelist import NovelistRun
 from app.models.character_embodiment import CharacterEmbodimentDraft
+from app.models.background_job import BackgroundJob, JobStatus
 
 from app.api.deps import get_current_user, require_roles
 from app.db.session import get_db_session
@@ -151,3 +152,47 @@ async def management_graph(
             warnings.append("Knowledge graph inventory could not be completed.")
     return {"world_id": world_id, "ontology_ids": ids, "metrics": metrics,
             "graph_labels": labels, "warnings": warnings}
+
+# The caller is the ShreckWorld cleanup coordinator. The graph operation is a
+# separate transaction so an unavailable graph is never treated as an empty one.
+from pydantic import BaseModel
+from typing import Literal
+from app.services import world_graph_cleanup
+
+
+class GraphCleanupRequest(BaseModel):
+    categories: list[Literal["blueprints", "ledgers", "rulesets", "interfaces", "tables",
+                             "scenes", "milestones", "narrative", "books", "agents", "all"]]
+    fingerprint: str | None = None
+    confirmation: str | None = None
+
+
+@router.post("/{world_id}/management/graph-cleanup")
+async def graph_cleanup(
+    world_id: str, payload: GraphCleanupRequest,
+    _: User = Depends(require_roles(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+    graph = Depends(get_optional_neo4j_session),
+):
+    row = await world_service.get_world_async(session, world_id)
+    if row is None:
+        raise HTTPException(404, "World not found")
+    _, ids = row
+    if len(ids) != 1 or graph is None:
+        raise HTTPException(409, "Graph unavailable or world storage scope is ambiguous")
+    ontology = ids[0]
+    active = (await session.execute(select(func.count()).select_from(BackgroundJob).where(
+        BackgroundJob.ontology_id == ontology, BackgroundJob.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])
+    ))).scalar_one()
+    if active:
+        raise HTTPException(409, "World has queued or running Shrecknet jobs")
+    from app.services.maintenance_gate import lock, Busy
+    from app.core.config_store import get_settings
+    if payload.fingerprint is None:
+        return await world_graph_cleanup.run(graph, ontology, world_id, payload.categories, None, None, session)
+    try:
+        with lock(get_settings().media_root, exclusive=True):
+            return await world_graph_cleanup.run(graph, ontology, world_id, payload.categories,
+                                                payload.fingerprint, payload.confirmation, session)
+    except Busy as exc:
+        raise HTTPException(423, str(exc)) from exc

@@ -35,7 +35,7 @@ jobs:
         run: python -m compileall -q shrecknet/app/services/world_content_ledger.py shreckworld/app
       - name: Test world content packages
         working-directory: shreckworld
-        run: python -m pytest -q tests/test_content_archive.py tests/test_content_packages.py tests/test_world_management.py tests/test_world_cleanup.py
+        run: python -m pytest -q tests/test_content_archive.py tests/test_content_packages.py tests/test_content_rulesets.py tests/test_world_management.py tests/test_world_cleanup.py
   graph-package:
     runs-on: ubuntu-latest
     timeout-minutes: 12

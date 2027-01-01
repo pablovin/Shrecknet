@@ -21,7 +21,7 @@ from app.models.migration_center import MigrationCenterAudit
 from app.services.world_rules import read_world_rules
 
 
-def _world_directory(token: str) -> list[dict]:
+def world_directory(token: str) -> list[dict]:
     raw = shrecknet_read("/worlds", token)
     if not isinstance(raw, list):
         raise HTTPException(503, "Invalid world directory")
@@ -78,7 +78,7 @@ def _preview(db: Session, token: str, collection_id: str, target: int) -> dict:
     collection = db.get(ShreckWorld, collection_id)
     if collection is None:
         raise HTTPException(404, "Legacy collection not found")
-    worlds = _world_directory(token)
+    worlds = world_directory(token)
     world = _target(worlds, collection, target)
     items = _sources(db, collection_id)
     conflicts = [
@@ -114,7 +114,7 @@ def preview(db: Session, token: str, collection_id: str, target: int) -> dict:
 
 
 def overview(db: Session, token: str) -> dict:
-    worlds = _world_directory(token)
+    worlds = world_directory(token)
     collections = list(db.scalars(select(ShreckWorld).order_by(ShreckWorld.name, ShreckWorld.id)))
     source_counts = db.execute(select(
         ShreckWorldLibraryItem.shreckworld_id,

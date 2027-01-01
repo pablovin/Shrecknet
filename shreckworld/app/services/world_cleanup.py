@@ -18,8 +18,10 @@ from app.models import shrecktables as tables
 from app.models import play_interfaces as interfaces
 from app.models import play_table as play
 from app.models.content_package import ContentPackageJob
+from app.models.sources import GraphSourceImport
 from app.services import world_management as inventory_service
 from app.services import retrieval_index, content_package_jobs, shrecktables_google as google
+from app.integrations.worlds import resolve_world
 
 CATEGORIES = ("blueprints", "ledgers", "rulesets", "interfaces", "tables", "scenes",
               "milestones", "narrative", "books", "agents")
@@ -35,6 +37,7 @@ METRICS = {
     "agents": ("agent_associations","character_drafts","source_agent_jobs"),
 }
 GRAPH = {"blueprints","ledgers","scenes","milestones","agents"}
+DELETE_ONLY_METRICS = ("legacy_library_items", "elder_chats")
 ACTIVE = ("queued", "pending", "running", "processing", "in_progress", "starting", "generating")
 
 
@@ -91,7 +94,7 @@ def _active(db, world):
         ))
 
 
-def preview(db, world, token, categories, cascade=False):
+def preview(db, world, token, categories, cascade=False, mode="reset"):
     summary = inventory_service.inventory(db, world, token)
     metrics = summary["metrics"]
     requested = [c for c in CATEGORIES if c in categories or "all" in categories]
@@ -121,9 +124,17 @@ def preview(db, world, token, categories, cascade=False):
     chosen = {k:metrics.get(k) for c in selected for k in METRICS[c]}
     if "all" in categories:
         chosen.update(metrics)
-    fingerprint = hashlib.sha256(json.dumps([world.id, world.active_ontology_id, selected,
+    if mode != "delete":
+        # A reset keeps these; do not list them as part of its impact.
+        for key in DELETE_ONLY_METRICS:
+            chosen.pop(key, None)
+    fingerprint = hashlib.sha256(json.dumps([mode, world.id, world.active_ontology_id, selected,
         "all" in categories, chosen, graph.get("fingerprint"), missing], sort_keys=True).encode()).hexdigest()
-    notes = ["World identity and globally shared accounts/assets are retained. Cleanup across stores is not atomic; failures may require a fresh preview and retry."]
+    notes = ["Cleanup across stores is not atomic; failures may require a fresh preview and retry."]
+    if mode == "delete":
+        notes.insert(0, "The world itself is deleted with everything in it, including Elder chats that are only about this world. This cannot be undone. User accounts, shared agents, shared rulesets and uploaded cover images are retained.")
+    else:
+        notes.insert(0, "World identity and globally shared accounts/assets are retained.")
     if set(selected) & {"blueprints", "ledgers", "rulesets", "play_interfaces"}:
         notes.append("Dependent mechanics records, bindings, versions and execution history in the selected scope may also be removed.")
     if "tables" in selected:
@@ -131,7 +142,7 @@ def preview(db, world, token, categories, cascade=False):
     if "all" in categories:
         notes.append("Unclassified legacy assets and shared external data must be checked separately.")
     return dict(world_id=world.id, ontology_id=world.active_ontology_id,
-        mode="reset", preserves_world=True, categories=requested, effective_categories=selected,
+        mode=mode, preserves_world=mode != "delete", categories=requested, effective_categories=selected,
         dependencies=missing, metrics=chosen, warnings=summary["warnings"] + notes, blockers=blockers,
         graph_counts=graph.get("counts",{}), graph_fingerprint=graph.get("fingerprint"),
         fingerprint=fingerprint, can_execute=not blockers, all="all" in categories)
@@ -322,3 +333,33 @@ def verify(db, world, token, selected, all_):
     if residual:
         raise HTTPException(409, "Cleanup verification found remaining or unavailable data: " + json.dumps(residual))
     return current
+
+
+def delete_identity(db, world, token):
+    """Remove a world that `apply_sql`, the graph cleanup and `verify` already emptied.
+
+    Shrecknet owns the world, so its record goes last: until then a failed deletion leaves a
+    world that can be opened and deleted again.
+    """
+    oid, legacy, _, _ = _scope(db, world)
+    if db.scalar(select(ShreckWorldLibraryItem.id).where(or_(
+            ShreckWorldLibraryItem.ontology_id == oid, ShreckWorldLibraryItem.shreckworld_id.in_(legacy))).limit(1)):
+        raise HTTPException(409, "World still has sources; inspect it again")
+    _remove(db, interfaces.PlayInterfaceSource, interfaces.PlayInterfaceSource.ontology_id == oid)
+    _remove(db, GraphSourceImport, GraphSourceImport.ontology_id == oid)
+    _remove(db, ShreckWorld, ShreckWorld.id.in_(legacy))
+    db.commit()
+    try:
+        _send("POST", f"/worlds/{quote(world.id,safe='')}/management/delete", token,
+              {"confirmation": "DELETE " + world.id}, 240)
+    except ObjectWriteError as exc:
+        if exc.status not in (None, 404):
+            raise HTTPException(exc.status, str(exc)) from exc
+        # No answer does not mean no deletion: ask whether the world still exists.
+        try:
+            resolve_world(world.id, token)
+        except HTTPException as missing:
+            if missing.status_code == 404:
+                return
+            raise
+        raise HTTPException(503, "Shrecknet did not delete the world. Inspect it again to retry.") from exc

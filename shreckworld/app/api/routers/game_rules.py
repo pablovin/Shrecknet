@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/v1/game-engine", tags=["ShreckWorld game engine 
 
 def require_rule_author(principal: ShrecknetPrincipal = Depends(get_current_user)) -> ShrecknetPrincipal:
     if principal.role not in service.AUTHOR_ROLES:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator, World Builder or Game Master privileges required")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator or World Builder privileges required")
     return principal
 
 

@@ -15,7 +15,7 @@ versions and publication), [ShreckWorld architecture](SHRECKWORLD.md).
 
 ## What the first slice does
 
-An administrator or Game Master writes a rule as JSON, saves it for a world, and runs it in a
+An administrator or World Builder writes a rule as JSON, saves it for a world, and runs it in a
 sandbox against a real Ledger object. The reference rule is the Pendragon **Unopposed Roll**:
 
 1. Inputs: an object (the character) and one of its properties whose blueprint
@@ -114,7 +114,7 @@ Pablo's answers to the open questions (1, 2 and 4) and one new request:
 1. **Targets of 20 or more** (decision 18): the d20 templates add the target's excess over 20 to
    the roll, and a total of 20 or more is a critical, so such a target never fumbles. It extends
    the roll rule (Pablo: "the exception to the critical rule"); there is no separate rule.
-2. **World Builders author rules** (decision 4), with the same rights as Game Masters.
+2. **World Builders author rules** (decision 4). GM authoring was subsequently removed; GMs retain live gameplay rights.
 3. **Rule packs** (decision 19): export rules as one `shreck-rule-pack/1` JSON file and import
    it into any world, so packs of rules can be shared.
 4. The tile name **Game Rules** stays.
@@ -193,25 +193,24 @@ Ledger). The existing ruleset registry was not reused for authoring:
 - Ruleset definitions are append-only and go through an admin-only approve/publish workflow.
   Sandbox authoring needs to edit the same rule many times.
 - The registry's manager role is `admin` + `world_builder`. Rule authoring is for
-  `admin` + `world_builder` + `gm` (decision 4), and widening the registry would also open
-  bindings and the LLM entity-discovery runs to GMs.
+  `admin` + `world_builder` only (decision 4, revised).
 
 The path to publication (slice 2, decision 8): a published ruleset version snapshots rules
 as `resolution` definitions whose `payload.document` is this same `shreck-rule/1` document.
 The format carries over unchanged; only the container changes. The editable rule stays the
 draft; the snapshot in a published version is what counts in play.
 
-### 4. Authors are admins, World Builders and Game Masters
+### 4. Authors are administrators and World Builders
 
-- `admin`, `world_builder` and `gm` can list, read, create and run rules in any world they can
+- `admin` and `world_builder` can list, read, create and sandbox-run rules in any world they can
   access (world access is checked against Shrecknet on every request). World Builders were
   added on 2026-12-12 (Pablo, open question 1).
-- The creator of a rule, or an admin, can edit or delete it. Other authors can read and run
+- A current rule author who created the rule, or an admin, can edit or delete it. Other authors can read and run
   it. `can_edit` in the response reports this for the caller. This matches the Ledger rule
   "everyone sees, the owner and admins edit".
 - Authors also export and import rule packs (decision 19) and add their rules to draft
   rulesets (decision 8).
-- Every other role (including `player` and `writer`) gets 403.
+- Every other role (including `gm`, `player` and `writer`) gets 403 on authoring endpoints. GMs keep the independent Play Table and published-rule execution permissions. Existing rules, published versions and execution records are unchanged; no migration is needed.
 
 ### 5. One execution log, owned by the Game Engine
 
@@ -271,9 +270,8 @@ or selection is duplicated for rules.
   entry can be removed while the ruleset is a draft. Every change increments the ruleset's
   `definition_revision`, so an administrator's pending approval of an older revision fails
   with 409, as it does for any other definition change.
-- **Who.** Rule authors (`admin`, `world_builder`, `gm`) may add and remove rule entries of drafts
-  bound to a world they can access. Approval and publication stay administrator-only, so a GM can propose
-  a rule but cannot make it count. Selecting the world's active version stays with world
+- **Who.** Rule authors (`admin`, `world_builder`) may add and remove rule entries of drafts
+  bound to a world they can access. Approval and publication stay administrator-only. Selecting the world's active version stays with world
   managers (`admin`, `world_builder`).
 - **Payload.** A `resolution` definition payload is the envelope
 

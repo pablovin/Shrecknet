@@ -1,5 +1,7 @@
 # Architect Generate Job
 
+> Historical legacy pipeline reference. New runs use [Ledger Architect](../Architect.md); this legacy stage is not called by Ledger Architect.
+
 This document describes the Architect generation job that persists validated proposals into the graph.
 
 ## Character embodiment scope

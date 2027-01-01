@@ -1,165 +1,22 @@
-# Architect Agent
+# Architect — Ledger narrative workshop
 
-Architect is a built-in world workshop. New executions select a world directly and do not create or select a job Agent. Historical agent-scoped routes remain compatible; see the endpoint guide for world routes and coordinated database/worker rollout.
+Architect populates the world-scoped canonical Ledger graph from saved narrative Markdown. Ontology Studio is the authority for Blueprints; Architect never learns or changes game definitions, character sheets, property values or inter-Ledger mechanics. The player Encyclopedia, World Graph and Scene dossier consume the same canonical identities and narrative connections.
 
+## Active pipeline: ledger-scene-v2
 
-This document describes both Architect jobs in production scope:
+1. **Submission:** an authenticated World Builder or administrator selects a source and section. Shrecknet uses the actor's current token to fetch the member-readable ShreckWorld Blueprint. Only entity id, name, description, aliases, parent and AI-creation flag are pinned, with the Blueprint revision. Source revision, section, asset and actual content hash are pinned. The token is not persisted. No graph page is created by analysis.
+2. **Scene analysis:** the existing Celery `architect.analyze_instance` worker checks requester role and source freshness. Existing Markdown chunking and scene merging reconstruct the chronology and paragraph markers. A failed chunk stops the run instead of silently publishing incomplete results.
+3. **Ledger and milestone discovery:** `app/jobs/architect/ledger_discovery.py` makes one structured call per merged scene, with that scene's narrative and the compact Blueprint registry. Output contains significant entity names, descriptions, exact Blueprint identifiers or null, scene labels, and chronological milestones with evidence paragraph identifiers and local entity refs. It has no mechanics fields. The existing scene-chunking model target is used, with structured-output fallback only for providers that explicitly do not support native structured output.
+4. **Reconciliation:** the backend reads only accessible world-scoped KGObject identities and descriptions. Exact unique name/type matches suggest linking; same-name homonyms, honorific variants and similar names require an explicit choice. Non-generatable and unknown types cannot suggest creation. Repeated same-name/type discoveries are consolidated across scenes with stable proposal UUIDs. Milestone links resolve to the scene-local proposal refs, not aliases or array indices. Invalid extracted references fail analysis. Source evidence stays in the review plan, not extra Ledger properties.
+5. **Review:** the run's background-job details hold the typed plan. The GM/World Builder can create, link, merge or ignore a proposal; reuse or create events; and approve each association. Existing source scenes and milestones are offered as candidates; matching source passage and name suggests reuse, including document-only historical events. The review endpoint also exposes current accessible Ledgers and Blueprints. A stale source/Blueprint requires a new analysis.
+6. **Apply:** the authenticated request retrieves the current Blueprint again and compares pinned revision, then validates only decisions referring to the stored proposal IDs. It rechecks source hash and current objects in a single Neo4j transaction, sharing the migration world's lock. A new KGObject is validated via KnowledgeGraphService with name, description and empty values. Existing objects are not updated. Scenes and milestones write direct Source provenance, reuse chosen event identities unchanged, and link to KGObject through RELATES_TO_LEDGER. An empty source-specific OntologyInstance is still an internal Scene ownership container, never a narrative EntityInstance. An immutable receipt keyed by run ID records created/reused IDs and counts. Identical retry returns the receipt; a different approval is rejected. No LLM is called during apply.
 
-- Analyze job (proposal generation)
-- Generate job (proposal persistence)
+An approved Ledger requires at least one approved association. Milestones require an approved parent Scene. Suppressed narrative associations stay suppressed; manual/migrated edge provenance is preserved. New records can be GM-only; new Ledgers are also made private if the plan uses a private existing event. Existing record visibility remains unchanged. The source-owner compatibility container and old graph remain intact.
 
-## Jobs Overview
+## Access and rollout
 
-Architect is a two-step pipeline:
+Existing World Builder/admin workshop permissions apply; only the requester or an administrator can open a new run's review. Existing Ledger visibility rules also govern match and event candidates. Deploy API and Celery workers together, then ShreckOS. Drain old analysis/generation tasks before cutover. Historical agent-scoped analysis, old generate and retry-enrichment HTTP endpoints now return 410; historical runs and their JSON output remain readable. The prior prompts and analysis/generation implementations remain for historical compatibility, but are not used by Ledger runs. Unfinished legacy analyses must be reanalyzed from their source.
 
-1. Analyze creates auditable proposals from narrative instance text.
-2. Generate applies frontend-reviewed proposals to graph state.
+Application is synchronous and atomic; if the transport disconnects, reopen the run to inspect its receipt and retry only the same decisions. Architect-to-Architect and legacy migration writes are serialized; concurrent ordinary manual Ledger creation is not globally name-unique, because distinct homonyms are valid world records. The review must resolve ambiguities. No destructive migration is required. The KGArchitectReceipt uniqueness constraint is installed by the normal graph constraint setup.
 
-Background tasks:
-
-- `architect.analyze_instance`
-- `architect.generate_entities`
-
-## Model Configuration
-
-Architect analysis uses one canonical model target from runtime settings:
-
-- `model_architect_scene_chunking`: scene segmentation, conditional scene merging,
-  entity proposal, and milestone proposal stages.
-- `model_architect_entity_proposal`: deprecated compatibility setting; ignored by
-  the active analysis pipeline.
-- `model_architect_milestone_proposal`: deprecated compatibility setting; ignored
-  by the active analysis pipeline.
-- `model_architect_entity_generation`: generate/enrichment stage.
-- `model_agents_repair_json`: shared JSON repair model used when model output is malformed JSON.
-
-Compatibility/fallback behavior:
-
-- `model_agents_repair_json` falls back to `model_architect_scene_chunking` when not explicitly configured.
-
-## Analyze Job
-
-Goal:
-
-- Convert narrative instance text into auditable proposals for human review.
-
-Endpoint:
-
-- `POST /jobs/architect/{agent_id}/analyze`
-
-Main outputs:
-
-- `outputs.entity_proposals`
-- `outputs.scenes`
-- `outputs.milestones`
-- `outputs.milestones_per_scene`
-
-High-level flow:
-
-1. Validate agent and run context.
-2. Load ontology instance and ontology definitions.
-   For source-based analysis, the selected source Markdown supplies the narrative
-   text while the loaded ontology instance remains the graph entity catalogue used
-   for reconciliation.
-3. Build scene chunks from selected source Markdown when `source_id` is supplied;
-   otherwise use instance `text` plus `autogenerated_text`.
-4. Segment each 30-paragraph chunk with one scene-only LLM call.
-5. Parse scene JSON with strict parsing, JSON repair retry, and single-scene fallback if parsing still fails.
-6. Reconstruct scene text from global paragraph ids returned by the LLM (no scene dedup/merge step).
-7. Submit one entity-extraction call per scene to the ShreckLLM queue, including
-   the complete reconstructed `scene_text`, existing aliases, and ontology names.
-8. Resolve existing entity matches back to internal ids deterministically, then deduplicate entity proposals.
-9. Build scene proposals with `related_to`, `preceded_by`, and `followed_by`.
-10. Submit one milestone-extraction call per scene to the ShreckLLM queue after
-    entity discovery. Each call receives complete `scene_text` and produces the
-    scene's complete milestone set.
-11. Normalize boundaries and deduplicate adjacent duplicate boundary milestones.
-12. Build consolidated pipeline output payload and persist it in background job details.
-13. Complete run status/progress updates.
-
-Detailed analyze docs:
-
-- [Scene Chunking.md](Analyse/Scene%20Chunking.md)
-- [Entity Proposal.md](Analyse/Entity%20Proposal.md)
-- [Scene Proposal.md](Analyse/Scene%20Proposal.md)
-- [Milestones Proposal.md](Analyse/Milestones%20Proposal.md)
-
-## Review Catalog and Run Progress
-
-The Architect review UI uses the ontology-scoped compact entity catalog instead of loading full ontology instances. It returns entity identity, type, parent instance, avatar, and optional embodied CharacterAgent identity only; it never returns entity text, properties, or graph relationships. Catalog reads use normalized-name keyset pagination and ontology-scoped resolution for IDs already present in proposals.
-
-The review UI polls `GET /jobs/architect/runs/{run_id}/progress` (or requests `include=progress` on an agent run list) for compact run status, proposal counts, and analysis/generation job state. A purged background job is reported as `unavailable`, which is a client stop-polling signal.
-
-## Generate Job
-
-Goal:
-
-- Persist frontend-reviewed proposals into graph state using strict relation resolution and bounded enrichment.
-
-Endpoint:
-
-- `POST /jobs/architect/runs/{run_id}/generate`
-
-Input contract:
-
-- `ArchitectGenerationRequest` with `reviewed_pipeline_output`
-
-Route handler: `generate_entities_from_validated_proposals` in `shrecknet/app/api/routers/architect.py`.
-Dispatches to Celery task `architect.generate_entities` (`shrecknet/app/tasks/architect_generation.py`).
-
-Input contract:
-
-- `ArchitectGenerationRequest` with `reviewed_pipeline_output`
-
-High-level flow:
-
-0. Canonicalize all reviewed payload updates (entities, scenes, milestones).
-1. Insert approved new entities. Build `proposal_to_entity_id` map.
-2. Insert approved scenes and scene ordering links. Persist Scene → Entity RELATES_TO edges.
-3. Insert approved milestones grouped by scene. Persist Milestone → Entity RELATES_TO edges.
-4. Enrich and update validated entities with scene-bounded evidence (parallel LLM, runtime-configured concurrency from shreckLLM runtime control).
-5. Trigger post-generation jobs (`link_instance`, `embed_reconciliation`).
-6. Sync proposal states and store final reconciliation payload in job details.
-
-Post-generation trigger behavior is currently:
-
-- `link_instance` (single instance link pass)
-- `embed_reconciliation` (coalesced embedding with one batched `node_ids` list)
-
-### Step 4 Guarantees
-
-- Only entities from the approved new/update proposal set are written. Scenes and milestones are never mutated in Step 4.
-- Relationships produced by Step 4 are strictly entity-to-entity (`EntityInstance → EntityInstance`). No edges to Scene or Milestone nodes are created.
-- LLM extraction calls run in parallel with runtime-configured concurrency (`resolve_effective_architect_concurrency`), while graph writes remain sequential.
-- Relationship targets must resolve to an entity that appears in the same scene context as the source entity (scene-bounded policy).
-
-### Final Reconciliation Payload
-
-When the job completes, `GET /jobs/{generation_job_id}` returns a `details` object that contains:
-
-- `entity_reconciliation` — list of `{proposal_index, entity_instance_id}` for every created/updated entity.
-- `scene_reconciliation` — list of `{scene_ref, scene_id}` for every persisted scene.
-- `milestone_reconciliation` — list of `{milestone_ref, milestone_id}` for every persisted milestone.
-
-The `generation_job_id` is available on the `ArchitectAnalysisRun` returned by `GET /jobs/architect/runs/{run_id}`.
-
-Detailed generate doc:
-
-- [Generate.md](Generate/Generate.md)
-
-## Runtime Artifacts
-
-Architect analyze writes local JSON artifacts when writable output paths are available (under `local_tests/arhictect/Analyses/{run_id}/`).
-
-## Operational Notes
-
-- Analyze and generate are asynchronous and tracked via background jobs.
-- Analyze does not mutate graph entities/scenes/milestones.
-- Generate performs persistence and then kicks link/embed maintenance jobs.
-- OpenAI configuration is required for analyze and enrichment logic in generate.
-- Frontend should poll `/jobs/{generation_job_id}` until status is `done`. The `details` field of the completed job contains the full reconciliation payload.
-- `generation_job_id` is set on the run after the Celery task starts. If not yet populated, poll `GET /jobs/architect/runs/{run_id}` briefly before starting job polling.
-
-Endpoint reference:
-
-- [Architect - Endpoints.md](Architect%20-%20Endpoints.md)
+See [endpoint contract](Architect%20-%20Endpoints.md).

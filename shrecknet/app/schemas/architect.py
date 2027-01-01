@@ -103,6 +103,7 @@ class ArchitectAnalysisRunSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     progress: "ArchitectRunProgressResponse | None" = None
+    pipeline_version: str | None = None
 
 
 class ArchitectCompactJobState(BaseModel):

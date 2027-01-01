@@ -26,7 +26,6 @@ from app.services.creative_workshop_service import workshop_content_author_type
 from app.models.ontology import AuthorType as OntologyAuthorType
 from app.models.architect import ArchitectProposalStatus, ArchitectProposalType, ArchitectRunStatus
 from app.services.character_embodiment_service import CharacterEmbodimentService
-from app.models.background_job import AuthorType, JobType
 from app.repositories.architect_repository import ArchitectRepository
 from app.repositories.background_job_repository import BackgroundJobRepository
 from app.repositories.ontology_repository import OntologyRepository
@@ -45,14 +44,7 @@ from app.schemas.ontology_instance import (
 from app.services.ontology_instance_service import OntologyInstanceService
 from app.tasks.neo4j_embedding import embed_reconciliation as embed_reconciliation_task
 from app.tasks.ontology_links import link_instance as link_instance_task
-from app.utils.async_helpers import run_async
-from app.utils.job_tracking import (
-    create_background_job,
-    mark_job_done,
-    mark_job_failed,
-    mark_job_running,
-    update_job_progress,
-)
+from app.utils.job_tracking import update_job_progress
 
 logger = logging.getLogger(__name__)
 
@@ -127,46 +119,9 @@ def generate_entities(
     retry_enrichment_only: bool = False,
     embody_agents: bool = False,
 ) -> dict[str, Any]:
-    """Generate entities/scenes/milestones and perform enrichment updates."""
+    """Retired worker entry point; old queued jobs cannot populate the legacy graph."""
+    raise RuntimeError("Legacy Architect generation is retired; start and approve a Ledger analysis")
 
-    description = f"Architect generation from reviewed payload for run {run_id}"
-    job_id = run_async(
-        create_background_job(
-            author_type=AuthorType(author_type),
-            author_id=author_id,
-            job_type=JobType.ARCHITECT_GENERATION,
-            description=description,
-            celery_task_id=generate_entities.request.id,
-            details={
-                "run_id": run_id,
-                "generation_metadata": {
-                    "reviewed_pipeline_output": reviewed_pipeline_output,
-                },
-            },
-        )
-    )
-
-    try:
-        run_async(mark_job_running(job_id))
-        run_async(_attach_generation_job_to_run(run_id, job_id))
-        result = run_async(
-            _execute_generation(
-                run_id=run_id,
-                reviewed_pipeline_output=reviewed_pipeline_output,
-                job_id=job_id,
-                author_id=author_id,
-                author_type=author_type,
-                retry_enrichment_only=retry_enrichment_only,
-                embody_agents=embody_agents,
-            )
-        )
-        run_async(mark_job_done(job_id, result))
-        return {"status": "success", "job_id": job_id, **result}
-    except Exception as exc:
-        logger.error("architect generation failed for run %s: %s", run_id, exc, exc_info=True)
-        run_async(mark_job_failed(job_id, str(exc)))
-        run_async(_mark_run_failed(run_id))
-        raise
 
 
 async def _attach_generation_job_to_run(run_id: str, job_id: int) -> None:

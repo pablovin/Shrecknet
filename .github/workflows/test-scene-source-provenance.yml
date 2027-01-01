@@ -40,6 +40,9 @@ jobs:
             shrecknet/app/services/scene_source_reference.py \
             shrecknet/app/tasks/architect_generation.py \
             shrecknet/app/tasks/architect_analysis.py \
+            shrecknet/app/services/architect_ledger.py \
+            shrecknet/app/services/architect_ledger_store.py \
+            shrecknet/app/jobs/architect/ledger_discovery.py \
             shrecknet/app/services/architect_source_documents.py \
             shrecknet/app/services/architect_passages.py \
             shrecknet/app/services/character_embodiment_service.py \
@@ -57,7 +60,7 @@ jobs:
             shreckworld/app/main.py
       - name: Run Shrecknet contract and archival tests
         working-directory: shrecknet
-        run: python -m pytest --noconftest tests/test_scene_source_provenance.py tests/test_sources_first_architect.py tests/test_scene_milestone_validation.py tests/test_ledger_world_projection.py tests/test_legacy_graph_plan.py tests/test_scene_dossier.py -q
+        run: python -m pytest --noconftest tests/test_scene_source_provenance.py tests/test_sources_first_architect.py tests/test_scene_milestone_validation.py tests/test_ledger_world_projection.py tests/test_legacy_graph_plan.py tests/test_scene_dossier.py tests/test_architect_ledger_plan.py -q
       - name: Run ShreckWorld backfill and importer tests
         working-directory: shreckworld
         run: python -m pytest tests/test_scene_source_provenance_import.py tests/test_scene_source_link_migration.py tests/test_architect_source_recovery.py -q

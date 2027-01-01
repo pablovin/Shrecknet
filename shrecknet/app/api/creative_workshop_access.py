@@ -28,5 +28,9 @@ def workshop_run_access(
             if run.ontology_id is None:
                 raise HTTPException(status_code=404, detail="Run has no world")
             await require_workshop_world(session, run.ontology_id)
+            if isinstance(run, ArchitectAnalysisRun) and (run.settings or {}).get("pipeline_version") == "ledger-scene-v2":
+                from app.services.knowledge_graph_service import _is_admin
+                if str(run.settings.get("requested_by")) != str(actor.id) and not _is_admin(actor):
+                    raise HTTPException(status_code=404, detail="Run not found")
 
     return authorize

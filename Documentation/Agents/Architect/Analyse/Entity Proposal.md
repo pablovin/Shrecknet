@@ -1,5 +1,7 @@
 # Architect Entity Proposal
 
+> Historical legacy pipeline reference. New runs use [Ledger Architect](../Architect.md); this legacy stage is not called by Ledger Architect.
+
 This document describes the current entity proposal phase in the Architect analysis job.
 
 ## Scope

@@ -449,7 +449,7 @@ def health() -> dict[str, str | None]:
 
 @app.middleware("http")
 async def maintenance_write_fence(request: Request, call_next):
-    if request.method in {"GET", "HEAD", "OPTIONS"} or request.url.path.endswith("/management/graph-cleanup"):
+    if request.method in {"GET", "HEAD", "OPTIONS"} or request.url.path.endswith(("/management/graph-cleanup", "/management/delete")):
         return await call_next(request)
     try:
         with lock(get_settings().media_root):

@@ -8,9 +8,10 @@ from app.core.config_store import get_settings
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 from app.models.ontology import OntologyEntity, OntologyRelationship, OntologyProperty
+from app.models.user import user_entities
 from app.models.agent import agent_ontologies
 from app.models.character_embodiment import CharacterEmbodimentDraft
-from app.models.architect import ArchitectAnalysisRun
+from app.models.architect import ArchitectAnalysisRun, ArchitectProposal
 from app.models.novelist import NovelistRun
 
 # Only the all operation retires legacy graph data. A Ledger reset must not
@@ -82,6 +83,27 @@ async def plan(tx, ontology, categories):
                 blockers=blockers, total=len(rows), node_ids=[row['id'] for row in rows])
 
 
+async def check_definition_references(sql, ontology):
+    entities = select(OntologyEntity.id).where(OntologyEntity.ontology_id == ontology)
+    cross = (await sql.execute(select(OntologyRelationship.id).where(OntologyRelationship.destiny_entity_id.in_(entities), ~OntologyRelationship.entity_id.in_(entities)).limit(1))).scalar_one_or_none()
+    if cross is not None:
+        raise HTTPException(409, 'Legacy definitions have cross-world references')
+
+
+async def remove_definitions(sql, ontology):
+    """Legacy definitions and Architect proposals with their children.
+
+    SQLite does not enforce foreign keys in this service, so nothing cascades.
+    """
+    entities = select(OntologyEntity.id).where(OntologyEntity.ontology_id == ontology)
+    await sql.execute(delete(OntologyProperty).where(OntologyProperty.entity_id.in_(entities)))
+    await sql.execute(delete(OntologyRelationship).where(OntologyRelationship.entity_id.in_(entities)))
+    await sql.execute(delete(user_entities).where(user_entities.c.entity_id.in_(entities)))
+    await sql.execute(delete(OntologyEntity).where(OntologyEntity.ontology_id == ontology))
+    runs = select(ArchitectAnalysisRun.id).where(ArchitectAnalysisRun.ontology_id == ontology)
+    await sql.execute(delete(ArchitectProposal).where(ArchitectProposal.run_id.in_(runs)))
+
+
 async def run(graph, ontology, world_id, categories, fingerprint, confirmation, sql):
     categories = sorted(set(categories))
     if not categories:
@@ -139,18 +161,14 @@ async def run(graph, ontology, world_id, categories, fingerprint, confirmation, 
             raise HTTPException(409, "Graph cleanup verification failed; transaction rolled back")
         return {"deleted": preview["counts"], "total": preview["total"], "verified": True, "scene_media": sorted(files)}
     if 'all' in categories:
-        entities = select(OntologyEntity.id).where(OntologyEntity.ontology_id == ontology)
-        cross = (await sql.execute(select(OntologyRelationship.id).where(OntologyRelationship.destiny_entity_id.in_(entities), ~OntologyRelationship.entity_id.in_(entities)).limit(1))).scalar_one_or_none()
-        if cross is not None:
-            raise HTTPException(409, 'Legacy definitions have cross-world references')
+        await check_definition_references(sql, ontology)
     if fingerprint is None:
         return await graph.execute_read(work)
     result = await graph.execute_write(work)
     # Legacy definitions are retired only for a complete reset. Shared Agent
     # records remain global; remove only their association to this world.
     if "all" in categories:
-        # FK cascades remove owned definitions after ownership validation.
-        await sql.execute(delete(OntologyEntity).where(OntologyEntity.ontology_id == ontology))
+        await remove_definitions(sql, ontology)
         await sql.execute(delete(ArchitectAnalysisRun).where(ArchitectAnalysisRun.ontology_id == ontology))
         await sql.execute(delete(NovelistRun).where(NovelistRun.ontology_id == ontology))
     if "all" in categories or "agents" in categories:

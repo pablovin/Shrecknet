@@ -41,7 +41,7 @@ def write(world_id, data):
     temporary.replace(root / "job.json")
 
 
-def start(world_id, categories, cascade, fingerprint, actor):
+def start(world_id, categories, cascade, fingerprint, actor, mode="reset"):
     # Atomic cross-process claim. This lock only protects job metadata.
     with lock(_directory(world_id), exclusive=True):
         prior = read(world_id)
@@ -59,7 +59,7 @@ def start(world_id, categories, cascade, fingerprint, actor):
                 raise HTTPException(409,"Cleanup is already running")
             if prior["status"] != "interrupted":
                 raise HTTPException(409,"Cleanup is already running")
-        job = dict(id=str(uuid4()), world_id=world_id, categories=categories, cascade=cascade,
+        job = dict(id=str(uuid4()), world_id=world_id, mode=mode, categories=categories, cascade=cascade,
                    fingerprint=fingerprint, actor_id=actor, status="queued", phase="queued",
                    progress=0, error=None, result=None)
         write(world_id,job)
@@ -79,7 +79,9 @@ def run(world_id, job_id, token):
                 return
             with session_factory()() as db:
                 world = resolve_world(world_id,token)
-                plan = service.preview(db,world,token,job["categories"],job["cascade"])
+                # Jobs written before deletion existed have no mode.
+                mode = job.get("mode","reset")
+                plan = service.preview(db,world,token,job["categories"],job["cascade"],mode)
                 if not plan["can_execute"] or plan["fingerprint"] != job["fingerprint"]:
                     raise HTTPException(409,"Cleanup preview changed or is blocked. Inspect again before retrying.")
                 job.update(status="running",phase="relational and vector storage",progress=15)
@@ -93,6 +95,10 @@ def run(world_id, job_id, token):
                 job.update(phase="verification",progress=90)
                 write(world_id,job)
                 service.verify(db,world,token,plan["effective_categories"],plan["all"])
+                if mode == "delete":
+                    job.update(phase="world identity",progress=95)
+                    write(world_id,job)
+                    service.delete_identity(db,world,token)
                 job.update(status="complete",phase="complete",progress=100)
                 write(world_id,job)
     except Exception as exc:

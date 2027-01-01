@@ -9,9 +9,9 @@ from app.models.agent import agent_ontologies
 from app.models.architect import ArchitectAnalysisRun
 from app.models.novelist import NovelistRun
 from app.models.character_embodiment import CharacterEmbodimentDraft
-from app.models.background_job import BackgroundJob, JobStatus
 
 from app.api.deps import get_current_user, require_roles
+from app.db.jobs_session import get_jobs_session
 from app.db.session import get_db_session
 from app.models import User, World
 from app.models.user import UserRole
@@ -100,6 +100,8 @@ async def management_graph(
         "agent_associations": await count(agent_ontologies, agent_ontologies.c.ontology_id.in_(ids)),
         "character_drafts": await count(CharacterEmbodimentDraft, CharacterEmbodimentDraft.ontology_id.in_(ids)),
     }
+    if len(ids) == 1:
+        metrics.update(await world_deletion.extra_metrics(session, ids[0]))
     warnings = []
     labels = {}
     if graph is None:
@@ -157,7 +159,7 @@ async def management_graph(
 # separate transaction so an unavailable graph is never treated as an empty one.
 from pydantic import BaseModel
 from typing import Literal
-from app.services import world_graph_cleanup
+from app.services import world_deletion, world_graph_cleanup
 
 
 class GraphCleanupRequest(BaseModel):
@@ -172,6 +174,7 @@ async def graph_cleanup(
     world_id: str, payload: GraphCleanupRequest,
     _: User = Depends(require_roles(UserRole.ADMIN)),
     session: AsyncSession = Depends(get_db_session),
+    jobs: AsyncSession = Depends(get_jobs_session),
     graph = Depends(get_optional_neo4j_session),
 ):
     row = await world_service.get_world_async(session, world_id)
@@ -181,10 +184,7 @@ async def graph_cleanup(
     if len(ids) != 1 or graph is None:
         raise HTTPException(409, "Graph unavailable or world storage scope is ambiguous")
     ontology = ids[0]
-    active = (await session.execute(select(func.count()).select_from(BackgroundJob).where(
-        BackgroundJob.ontology_id == ontology, BackgroundJob.status.in_([JobStatus.QUEUED, JobStatus.RUNNING])
-    ))).scalar_one()
-    if active:
+    if await world_deletion.active_jobs((session, jobs), ontology):
         raise HTTPException(409, "World has queued or running Shrecknet jobs")
     from app.services.maintenance_gate import lock, Busy
     from app.core.config_store import get_settings
@@ -194,5 +194,35 @@ async def graph_cleanup(
         with lock(get_settings().media_root, exclusive=True):
             return await world_graph_cleanup.run(graph, ontology, world_id, payload.categories,
                                                 payload.fingerprint, payload.confirmation, session)
+    except Busy as exc:
+        raise HTTPException(423, str(exc)) from exc
+
+
+class WorldDeletionRequest(BaseModel):
+    confirmation: str
+
+
+@router.post("/{world_id}/management/delete")
+async def delete_world(
+    world_id: str, payload: WorldDeletionRequest,
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+    jobs: AsyncSession = Depends(get_jobs_session),
+    graph = Depends(get_optional_neo4j_session),
+):
+    """Last step of the ShreckWorld deletion job. Refuses a world that still has graph content."""
+    row = await world_service.get_world_async(session, world_id)
+    if row is None:
+        raise HTTPException(404, "World not found")
+    world, ids = row
+    if len(ids) != 1 or graph is None:
+        raise HTTPException(409, "Graph unavailable or world storage scope is ambiguous")
+    if payload.confirmation != "DELETE " + world_id:
+        raise HTTPException(409, "World deletion is not confirmed")
+    from app.services.maintenance_gate import lock, Busy
+    from app.core.config_store import get_settings
+    try:
+        with lock(get_settings().media_root, exclusive=True):
+            return await world_deletion.delete_world(graph, session, jobs, world, ids[0], user.id)
     except Busy as exc:
         raise HTTPException(423, str(exc)) from exc

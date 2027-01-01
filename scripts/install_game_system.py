@@ -116,7 +116,7 @@ class Package:
         self.rules = read(self.rule_file)["rules"] if self.rule_file.is_file() else []
         defaults = system.get("default_interfaces") or []
         self.interfaces = [read(file) for file in sorted((folder / "play-interfaces").glob("*.json"))]
-        if any(not isinstance(item, dict) or not item.get("key") or not item.get("for") or not isinstance(item.get("body"), dict) for item in self.interfaces):
+        if any(not isinstance(item, dict) or not item.get("key") or (item.get("type", "user") == "user" and not item.get("for")) or not isinstance(item.get("body"), dict) for item in self.interfaces):
             raise Stop("Every file in play-interfaces needs a \"key\", a \"for\" and a \"body\".")
         # The first one that is published for a type opens by itself there.
         self.interfaces.sort(key=lambda item: item["key"] not in defaults)

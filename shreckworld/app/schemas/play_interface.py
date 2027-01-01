@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, ValidationInfo
 
 from app.schemas.contest import MAX_CONTEST_CHARS, ContestDocument
 from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
@@ -22,7 +22,8 @@ from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 from app.schemas.steps import Name
 
 INTERFACE_FORMAT = "shreck-interface/1"
-Kind = Literal["sheet", "guided", "creation", "market", "contest", "hunt"]
+Kind = Literal["sheet", "guided", "creation", "market", "contest", "hunt", "generic"]
+InterfaceType = Literal["user", "gm"]
 Repeat = Literal["any_time", "once_per_period", "once"]
 
 
@@ -43,6 +44,7 @@ KINDS: dict[str, KindOf] = {
     "hunt": KindOf("hunt", HuntDocument.model_validate, MAX_HUNT_CHARS, ("shreck-hunt/1",)),
 }
 KIND_OF_FORMAT = {form: kind for kind, about in KINDS.items() for form in about.formats}
+KIND_OF_FORMAT["shreck-play-interface/1"] = "generic"
 _REPEATED = {PROCEDURE_FORMAT_2}
 KIND_OF_COLUMN = {about.column: kind for kind, about in KINDS.items()}
 
@@ -57,14 +59,17 @@ class InterfaceDocument(Strict):
     key: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,99}$")]
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
-    for_: list[Name] = Field(alias="for", min_length=1, max_length=50)
+    type: InterfaceType = "user"
+    for_: list[Name] = Field(default_factory=list, alias="for", max_length=50)
     # Only for guided steps of version 2. Without it: once per period, or any time where they have no period.
     repeat: Repeat | None = None
     body: dict[str, Any]
 
     @field_validator("for_")
     @classmethod
-    def _types_once(cls, names: list[str]) -> list[str]:
+    def _types_once(cls, names: list[str], info: ValidationInfo) -> list[str]:
+        if info.data.get("type") == "user" and not names:
+            raise ValueError("User Side requires at least one Blueprint")
         if len({name.strip().casefold() for name in names}) != len(names):
             raise ValueError("a type appears twice")
         return names
@@ -73,6 +78,10 @@ class InterfaceDocument(Strict):
     def _known_body(self):
         if self.body.get("format") not in KIND_OF_FORMAT:
             raise ValueError(f"body: 'format' must be one of {', '.join(KIND_OF_FORMAT)}")
+        if self.type == "user" and not self.for_:
+            raise ValueError("User Side requires at least one Blueprint")
+        if self.type == "gm" and (self.kind != "generic" or self.for_):
+            raise ValueError("GM Side uses a generic body and optional participant roles, not a primary Blueprint")
         if self.repeat is not None and self.kind != "guided":
             raise ValueError("'repeat' is for guided steps")
         if self.repeat is not None and self.body["format"] not in _REPEATED:
@@ -119,6 +128,7 @@ class InterfaceSummary(Strict):
     title: str
     description: str
     kind: Kind
+    type: InterfaceType = "user"
     for_: list[str] = Field(alias="for")
     status: Literal["draft", "published", "changed", "disabled"]
     enabled: bool

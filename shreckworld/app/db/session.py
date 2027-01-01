@@ -44,7 +44,7 @@ def create_schema() -> None:
         OntologyRevision, OntologyLearnRun, OntologyLearnSource, OntologyLearnWindow,
     )
     from app.models.migration_center import MigrationCenterAudit  # noqa: F401
-    from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion  # noqa: F401
+    from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion, PlayInterfaceInstance  # noqa: F401
     from app.db.base import Base
 
     engine = _engine()

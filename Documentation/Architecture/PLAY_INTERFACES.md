@@ -105,7 +105,8 @@ Under `/api/v1/game-engine`:
 | `GET /worlds/{world_id}/objects/{object_id}/interfaces` | What opens on a record. Sheets bring their `document` |
 
 Guided steps take `interface_id` (`GET` and `POST /worlds/{world_id}/objects/{object_id}/procedure`) where a type has several. A record
-has one open run at a time, whichever steps it belongs to.
+has one open run at a time, whichever steps it belongs to. An administrator can send `draft: true` with `interface_id` to try the saved draft:
+a trial of all its pages, which replaces that administrator's earlier try with the record and never writes anything.
 
 ## Storage and deployment
 

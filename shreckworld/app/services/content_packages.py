@@ -11,7 +11,7 @@ from app.services import content_archive as archive, ontology_bundles as bundles
 from app.services import game_rule_packs as packs, game_rules, game_rule_engine as engine
 from app.services import play_interfaces as interfaces, interface_documents, content_sources
 from app.services.content_media import StagedFiles
-from app.services import content_conflicts, content_interfaces
+from app.services import content_conflicts, content_interfaces, content_dependencies, content_modular
 
 
 def _invalid(message):
@@ -45,13 +45,14 @@ def _inventory(parts):
         "blueprints": [item["name"] for item in parts.get("blueprints", {}).get("blueprints", [])],
         "rules": [item["name"] for item in parts.get("rules", {}).get("rules", [])],
         "interfaces": [item["document"]["key"] for item in parts.get("interfaces", [])],
+        "dependencies": content_dependencies.dependency_map(parts),
     }
 
 
 def catalog(session, ontology_id, token=None):
     blueprints, _ = _blueprints(session, ontology_id)
-    rules = game_rules.list_rules(session, ontology_id)
-    result = _inventory({"blueprints": blueprints, "rules": {"rules": [{"name": r.name} for r in rules]},
+    rules = _rules(session, ontology_id) or {"rules": []}
+    result = _inventory({"blueprints": blueprints, "rules": rules,
                        "interfaces": _published(session, ontology_id)})
     for kind in ("narrative", "books"):
         records = content_sources.catalog(session, ontology_id, kind)
@@ -72,8 +73,8 @@ def _validate(parts, assets):
     try:
         if "ledgers" in parts:
             content_ledgers.validate(parts["ledgers"], assets)
-            if "blueprints" not in parts:
-                raise ValueError("Ledgers require Blueprints")
+            if parts["ledgers"].get("objects") and "blueprints" not in parts:
+                raise ValueError("Ledger entities require Blueprints")
         for kind in ("narrative", "books"):
             if kind in parts:
                 content_sources.validate(parts[kind], kind, assets)
@@ -91,10 +92,7 @@ def _validate(parts, assets):
                 if about.key in keys:
                     raise ValueError("Duplicate interface key")
                 keys.add(about.key)
-        if "interfaces" in parts and not {"blueprints", "rules"} <= set(parts):
-            raise ValueError("Interfaces require Blueprints and Game Rules")
-        if "rules" in parts and "blueprints" not in parts:
-            raise ValueError("Rules require Blueprints")
+        
     except (ValueError, KeyError, TypeError, ValidationError) as exc:
         raise _invalid("Invalid content package") from exc
 
@@ -105,6 +103,12 @@ def unpack(data):
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
     _validate(parts, assets)
+    if "blueprints" in parts:
+        normalized = bundles.read_bundle(archive.canonical(parts["blueprints"]))
+        for raw, model in zip(parts["blueprints"]["blueprints"], normalized.blueprints):
+            for key in ("description","aliases","parent","ai_generation_allowed"):
+                if key not in raw: raw[key] = getattr(model,key)
+            raw["properties"] = [p.model_dump() for p in model.properties]
     return parts, assets
 
 
@@ -116,37 +120,11 @@ def _select(parts, selection: ContentSelection, assets):
             raise _invalid(f"Unknown selected {kind}")
     if not any(wanted.values()):
         raise _invalid("Select some content")
-    # Conservative dependency closure: full Blueprint and rule registries for interfaces.
-    if wanted["ledgers"]:
-        wanted["blueprints"].update(known["blueprints"])
-        for kind in ("narrative", "books"):
-            wanted[kind].update(known[kind])
-        if not wanted["blueprints"]:
-            raise _invalid("Ledgers require Blueprints")
-    if wanted["interfaces"]:
-        wanted["rules"].update(known["rules"])
-        if not wanted["rules"]:
-            raise _invalid("Interfaces require Game Rules")
-    if wanted["rules"]:
-        wanted["blueprints"].update(known["blueprints"])
-        if not wanted["blueprints"]:
-            raise _invalid("Rules require Blueprints")
+    content_dependencies.resolve(wanted, known["dependencies"])
+    # Required graph records and source hierarchy context are also included by
+    # their existing adapters, which validate the entire closure.
     bp = parts.get("blueprints", {})
-    index = {x["name"].casefold(): x for x in bp.get("blueprints", [])}
     names = {x.casefold() for x in wanted["blueprints"]}
-    # Include parent and relationship endpoint dependencies to keep the bundle self-contained.
-    changed = True
-    while changed:
-        before = len(names)
-        for key in list(names):
-            p = index[key].get("parent")
-            if p:
-                names.add(p.casefold())
-        for rel in bp.get("relationships", []):
-            ends = {rel["source"].casefold(), rel["target"].casefold()}
-            if names & ends:
-                names.update(ends)
-        changed = len(names) != before
     result = {}
     if names:
         result["blueprints"] = {**bp, "name": "Content package", "description": "",
@@ -160,7 +138,8 @@ def _select(parts, selection: ContentSelection, assets):
             for _, step in engine.call_steps(index_rules[pending.pop()]["document"]):
                 name = step["rule"]
                 if name not in index_rules:
-                    raise _invalid("Package is missing a called rule")
+                    # Standalone rule packages may bind a called rule already in the destination.
+                    continue
                 if name not in wanted["rules"]:
                     wanted["rules"].add(name)
                     pending.append(name)
@@ -180,7 +159,7 @@ def export(session, ontology_id, selection, token=None, progress=lambda *_:None)
     bp, _ = _blueprints(session, ontology_id)
     parts = {"blueprints": bp}
     if selection.rules or selection.interfaces:
-        rule_pack = _rules(session, ontology_id, None if selection.interfaces else selection.rules)
+        rule_pack = _rules(session, ontology_id)
         if rule_pack:
             parts["rules"] = rule_pack
     if selection.interfaces:
@@ -194,12 +173,14 @@ def export(session, ontology_id, selection, token=None, progress=lambda *_:None)
             progress(40+i*20, "Collecting "+kind+" and attachments")
             keys = getattr(selection, kind)
             if selection.ledgers:
-                keys = [r["id"] for r in content_sources.catalog(session, ontology_id, kind)]
+                anchored = {"source:"+r["source_id"] for r in parts["ledgers"]["events"] if r.get("source_id")}
+                keys = sorted(set(keys) | {r["id"] for r in content_sources.catalog(session, ontology_id, kind) if r["id"] in anchored})
             if keys:
                 parts[kind] = content_sources.export(session, ontology_id, kind, keys, assets)
         result = _select(parts, selection, assets)
         progress(85, "Writing and checksumming ZIP")
-        return archive.write(result, assets)
+        used = {key for key, _ in content_modular.refs(result)}
+        return archive.write(result, {key:raw for key,raw in assets.items() if key in used}, content_dependencies.dependency_map(result))
     except ValueError as exc:
         raise _invalid(str(exc)) from exc
 

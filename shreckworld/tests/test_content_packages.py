@@ -131,3 +131,43 @@ def test_recovery_requires_matching_fingerprint(db):
     jobs.approve_recovery(db,job,"new")
     assert job.graph_payload=={"state":"new-state"}
     assert job.selection=={"ledgers":["x"]}
+
+
+def test_modular_hand_authored_package_selects_only_referenced_records(db):
+    import io, zipfile
+    from app.models.game_engine import GameRule
+    from app.models.play_interfaces import PlayInterface
+    from app.services import interface_documents
+    def rule(name):
+        return {"name":name,"description":"Portable rule","document":{"format":"shreck-rule/1",
+            "inputs":[{"key":"actor","kind":"object","label":"Actor"}],
+            "steps":[{"id":"value","op":"compute","expr":1}],
+            "outcomes":[{"key":"done","label":"Done"}]}}
+    doc={"format":"shreck-interface/1","key":"knight-action","title":"Knight Action","type":"user","for":["Knight"],
+         "body":{"format":"shreck-play-interface/1","participants":[],
+                 "pages":[{"title":"Actions","components":[{"type":"rule","key":"roll","label":"Roll",
+                    "rule":"Roll","bindings":{"actor":"ledger"}}]}]}}
+    files={"blueprints/knight.json":{"name":"Knight","description":"Knight","properties":[]},
+           "blueprints/unused.json":{"name":"Unused","description":"Unused","properties":[]},
+           "rules/roll.json":rule("Roll"),"rules/unrelated.json":rule("Unrelated"),"interfaces/knight-action.json":doc}
+    payload={k:content_archive.canonical(v) for k,v in files.items()}
+    manifest={"format":content_archive.FORMAT,"name":"Sample","version":"0.1.0","default_interfaces":["knight-action"],
+              "files":{k:content_archive.blob_digest(v) for k,v in payload.items()}}
+    out=io.BytesIO()
+    with zipfile.ZipFile(out,"w") as z:
+        z.writestr("manifest.json",content_archive.canonical(manifest))
+        for path,raw in payload.items():z.writestr(path,raw)
+    raw=out.getvalue()
+    inventory=content_packages.inspect(raw)
+    assert inventory["dependencies"]["interfaces/knight-action"]==["blueprints/Knight","rules/Roll"]
+    selection=ContentSelection(interfaces=["knight-action"])
+    principal=ShrecknetPrincipal("1","admin")
+    report=content_packages.apply(db,8,principal,raw,selection)
+    assert report["selection"]["blueprints"]==["Knight"]
+    assert report["selection"]["rules"]==["Roll"]
+    content_packages.apply(db,8,principal,raw,selection,report["fingerprint"])
+    assert [r["name"] for r in studio.graph(db,8)["entities"]]==["Knight"]
+    assert [r.name for r in db.scalars(select(GameRule).where(GameRule.ontology_id==8))]==["Roll"]
+    row=db.scalar(select(PlayInterface).where(PlayInterface.ontology_id==8))
+    assert row.key=="knight-action" and row.published_version_id and row.is_default
+    assert interface_documents.source_of(db,8)==interface_documents.INTERFACES

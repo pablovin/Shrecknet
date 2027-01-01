@@ -77,6 +77,90 @@ What importing an exported document would do; nothing is stored.
 
 Store what `preview_import()` with the same arguments showed; 409 when that no longer holds.
 
+### `legacy_inventory(self, ontology_id)`
+
+Administrator-only, read-only snapshot of identities and Ledger candidates.
+
+### `preview_legacy_entities(self, ontology_id, decisions)`
+
+Preview explicit create, merge or ignore decisions (no writes).
+
+### `apply_legacy_entities(self, ontology_id, decisions, *, fingerprint, backup_confirmed)`
+
+Apply a reviewed batch. Pass True only after verifying a restorable backup.
+
+### `preview_legacy_narrative(self, ontology_id)`
+
+Read-only plan for linking original scenes and milestones to mapped Ledgers.
+
+### `apply_legacy_narrative(self, ontology_id, *, fingerprint, backup_confirmed)`
+
+Apply separately approved narrative associations, never replacing legacy edges.
+
+### `narrative(self, ontology_id, object_id)`
+
+Visible narrative history and original migrated passages for a Ledger.
+
+### `scene_ledgers(self, ontology_id, scene_id)`
+
+Visible Ledger associations on a scene and its milestones.
+
+### `encyclopedia(self, ontology_id, *, search='', entity_ids=None, skip=0, limit=30, visibility='all', mine=False, owner_id=None, game_data=None)`
+
+Discover visible Ledger cards by name, lore and Blueprint type; includes visible type counts.
+
+owner_id and game_data ("missing" or "misfit") are for administrators only.
+
+### `dossier(self, ontology_id, object_id, *, parts=None)`
+
+One record by its parts: identity, game_data, narrative, connections. A part left out of parts is None.
+
+### `world_graph(self, ontology_id, *, limit=2000)`
+
+Canonical Ledger and narrative projection; check truncated before treating it as complete.
+
+### `narrative_events(self, ontology_id, *, search='', limit=60)`
+
+No description.
+
+### `change_narrative_link(self, ontology_id, object_id, *, kind, event_id, label='related to', remove=False, suppress_migrated=False)`
+
+GM/admin only. Opt in to hiding a migrated association while retaining its provenance. POST restores it.
+
+### `gallery(self, ontology_id, object_id)`
+
+No description.
+
+### `add_gallery_image(self, ontology_id, object_id, content, *, filename='picture', caption='', context_kind=None, context_id=None)`
+
+Upload an image with an optional same-world Ledger, scene or milestone context.
+
+### `remove_gallery_image(self, ontology_id, object_id, image_id)`
+
+No description.
+
+### `scene_dossier(self, ontology_id, scene_id)`
+
+Read a scene, ordered milestones, canonical Ledgers, visible gallery and perspectives.
+
+### `upload_scene_image(self, ontology_id, scene_id, content, *, expected_revision, filename='picture')`
+
+Upload GM-only artwork; publish and caption it with update_scene_gallery.
+
+### `reuse_scene_image(self, ontology_id, scene_id, *, object_id, image_id, expected_revision)`
+
+No description.
+
+### `update_scene_gallery(self, ontology_id, scene_id, *, expected_revision, images, cover_id=None)`
+
+Replace ordered image metadata; omitting an image removes only its scene association.
+
+### `scene_image_content(self, ontology_id, scene_id, image_id)`
+
+Fetch protected WebP bytes using the caller's current authentication.
+
+## Notes
+
 ## Legacy migration
 
 Use the KnowledgeGraphAPI instance to inspect and review, without modifying production data:
@@ -100,6 +184,10 @@ scene_ledgers(ontology_id, scene_id) return authorized narrative associations.
 ## World discovery and lore
 
 `encyclopedia(ontology_id, search="", entity_ids=None, skip=0, limit=30, visibility="all")` returns accessible cards and counts; `visibility` may be `all`, `public`, or `gm_only` and does not override access permissions.
+Administrators may add `owner_id` and `game_data` (`"missing"`: no stored value, `"misfit"`: a value or the type no longer fits
+the Blueprint); other roles get a 403.
+`dossier(ontology_id, object_id, parts=None)` returns one record by its four parts, `identity`, `game_data`,
+`narrative` and `connections`; `parts` names the ones to read, and the others are `None`.
 `world_graph(ontology_id, limit=2000)` returns a bounded graph (check `truncated`).
 
 `narrative_events(ontology_id, search="", limit=60)` lists visible narrative contexts.

@@ -26,7 +26,6 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import ObjectWriter
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameContest
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.contest import ContestDocument, Kind
 from app.schemas.game_contests import ContestCreate, ContestUpdate, FighterWrite
 from app.services import contest_common as common
@@ -34,6 +33,7 @@ from app.services import contest_engine as engine
 from app.services import dice_colours, play_event_log
 from app.services import game_rule_engine as rule_engine
 from app.services import game_rules as rules
+from app.services import interface_documents
 from app.services.contest_engine import ContestError, Round
 from app.services.game_engine import now
 from app.services.game_rules import ObjectReader
@@ -64,8 +64,7 @@ def _owner(blueprint: rule_engine.Blueprint, entity_id: str) -> str | None:
 
 def overview(session: Session, world: WorldScope) -> dict[str, Any]:
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
-    types = [{"entity_id": eid, "entity_name": entity["name"], "document": session.get(OntologyEntity, eid).contest}
-             for eid, entity in blueprint.entities.items() if entity.get("has_contest")]
+    types = interface_documents.types_with(session, world.active_ontology_id, blueprint, "contest")
     found = session.scalars(select(GameContest).where(GameContest.world_id == world.id, GameContest.status != "abandoned")
                             .order_by(GameContest.created_at.desc(), GameContest.id).limit(MAX_SHOWN))
     return {"types": types, "contests": [summary(row) for row in found]}
@@ -97,7 +96,7 @@ def _setup(session: Session, world: WorldScope, payload: ContestCreate, token: s
     if len(owners) != 1 or None in owners:
         raise HTTPException(422, "The fighters need one type that has contests, and one of them a sheet")
     owner = owners.pop()
-    content = session.get(OntologyEntity, owner).contest
+    content = interface_documents.opened(session, ontology_id, blueprint, owner, "contest").document
     document = _document(content)
     with common.refusals():
         kind = engine.kind_of(document, payload.kind)

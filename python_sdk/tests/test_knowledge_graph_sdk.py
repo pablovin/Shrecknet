@@ -24,6 +24,23 @@ async def test_encyclopedia_sends_visibility_filter_only_when_requested():
     await api.encyclopedia(3, entity_ids=["knight"], visibility="gm_only")
     assert sent[0][2] == {"search": "", "skip": 0, "limit": 30}
     assert sent[1][2] == {"search": "", "skip": 0, "limit": 30, "entity_id": ["knight"], "visibility": "gm_only"}
+    await api.encyclopedia(3, owner_id=12, game_data="misfit")
+    assert sent[2][2] == {"search": "", "skip": 0, "limit": 30, "owner_id": 12, "game_data": "misfit"}
+
+
+@pytest.mark.asyncio
+async def test_dossier_asks_for_the_named_parts():
+    sent = []
+
+    async def request(method, path, **kwargs):
+        sent.append((method, path, kwargs["params"]))
+        return {}
+
+    api = KnowledgeGraphAPI(SimpleNamespace(raw_request=request))
+    await api.dossier(3, "knight")
+    await api.dossier(3, "knight", parts=["identity", "connections"])
+    path = "/knowledge-graph/ontologies/3/objects/knight/dossier"
+    assert sent == [("GET", path, None), ("GET", path, {"parts": "identity,connections"})]
 
 
 @pytest.mark.asyncio

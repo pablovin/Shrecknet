@@ -46,7 +46,7 @@ stays in the worlds that use it, never in this repository.
 ### 2. The document belongs to the entity type and refers to names
 
 It is stored like the [sheet layout](CHARACTER_SHEETS.md#1-the-layout-belongs-to-the-blueprints-entity-type): versioned
-with the blueprint, edited by World Builders, carried by blueprint bundles. Unlike a layout it is **not** inherited: only
+with the blueprint, edited by administrators, carried by blueprint bundles. Unlike a layout it is **not** inherited: only
 the type that carries a document can be made with it.
 
 Properties, entity types and relationships are named, ignoring case. Saving a document checks its shape only. A name that

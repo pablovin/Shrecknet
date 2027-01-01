@@ -123,14 +123,18 @@ def _stored_batch(row: Any) -> StoredBatch | None:
     return StoredBatch(row["digest"], dict(zip(row["refs"], row["object_ids"]))) if row else None
 
 
-def _object(row: Any) -> dict[str, Any]:
-    data = dict(row)
-    raw = data.pop("properties", None)
+def decode_values(raw: Any) -> dict[str, Any]:
+    """The stored values; empty when there are none or they can't be read."""
     try:
         values = json.loads(raw) if raw else {}
     except (TypeError, ValueError):
-        values = {}
-    data["values"] = values if isinstance(values, dict) else {}
+        return {}
+    return values if isinstance(values, dict) else {}
+
+
+def _object(row: Any) -> dict[str, Any]:
+    data = dict(row)
+    data["values"] = decode_values(data.pop("properties", None))
     data["text"] = data.get("text") or ""
     data["revision"] = int(data.get("revision") or 0)
     data["blueprint_revision"] = int(data.get("blueprint_revision") or 0)

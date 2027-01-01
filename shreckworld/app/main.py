@@ -24,6 +24,7 @@ from app.api.routers.dice_colours import router as dice_colours_router
 from app.api.routers.world_calendar import router as world_calendar_router
 from app.api.routers.game_play import router as game_play_router
 from app.api.routers.game_rules import router as game_rules_router
+from app.api.routers.play_interfaces import router as play_interfaces_router
 from app.api.routers.play_table import router as play_table_router
 from app.api.routers.shrecktables import router as shrecktables_router
 from app.api.routers.shrecktables_google import router as shrecktables_google_router
@@ -150,6 +151,7 @@ app.include_router(world_calendar_router)
 app.include_router(dice_colours_router)
 app.include_router(shrecktables_router)
 app.include_router(play_table_router)
+app.include_router(play_interfaces_router)
 app.include_router(shrecktables_google_router)
 app.include_router(ontology_studio_router)
 # Source and cover files are deliberately not mounted as public static media.

@@ -40,7 +40,7 @@ repository.
 ### 2. The document belongs to the entity type and refers to names
 
 It is stored like the [sheet layout](CHARACTER_SHEETS.md#1-the-layout-belongs-to-the-blueprints-entity-type): versioned with the
-blueprint, edited by World Builders, carried by blueprint bundles. Like a layout, and unlike a creation document, it is
+blueprint, edited by administrators, carried by blueprint bundles. Like a layout, and unlike a creation document, it is
 **inherited**: a type without a market uses its nearest ancestor's.
 
 Properties, entity types and relationships are named, ignoring case. Saving checks the document's shape only. Names that the

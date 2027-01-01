@@ -396,7 +396,7 @@ def words(problems):
 
 def test_the_overview_says_what_can_be_started(world):
     call, _, _ = world
-    assert call("GET") == {"title": "Service", "text": "Once a year.", "label": "Service 42", "problem": None, "again": False,
+    assert call("GET") == {"interface_id": None, "title": "Service", "text": "Once a year.", "label": "Service 42", "problem": None, "again": False,
                            "waiting": False, "open": None, "runs": [], "trials": []}
     run = call("POST", status=201)
     seen = call("GET")

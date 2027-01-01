@@ -28,6 +28,8 @@ from sqlalchemy.orm import Session
 from app.models.ontology_studio import OntologyEntity, OntologyProperty, OntologyRelationship
 from app.schemas.ontology_bundles import (BUNDLE_FORMAT, BUNDLE_FORMAT_VERSION, BlueprintBundle,
                                           BundleManifest)
+from app.schemas.play_interface import KIND_OF_COLUMN
+from app.services import interface_documents, play_interfaces
 from app.services import ontology_studio as studio
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -313,6 +315,10 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
     changes = any(plan["created"][kind] for kind in plan["created"])
     report = {"dry_run": dry_run, "bundle": {"name": bundle.name,
               "source_revision": bundle.source_revision}, "base_revision": base_revision, **plan}
+    if interface_documents.source_of(session, ontology_id) == interface_documents.BLUEPRINT and any(
+            plan["created"][DOCUMENTS[field][0]] for field in KIND_OF_COLUMN):
+        raise HTTPException(409, "This world was switched back to its blueprint's own documents, which don't change any more. "
+                                 "Switch it to Play Interfaces to import this.")
     if dry_run or not changes:
         return {**report, "revision": base_revision, "graph": current}
 
@@ -342,10 +348,14 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
     for blueprint in bundle.blueprints:
         if blueprint.name.casefold() in created and blueprint.parent:
             rows[blueprint.name.casefold()].parent_id = rows[blueprint.parent.casefold()].id
+    migrated, documents = interface_documents.source_of(session, ontology_id) == interface_documents.INTERFACES, []
     for field, (kind, _, _) in DOCUMENTS.items():
         for name in plan["created"][kind]:
-            setattr(rows[name.casefold()], field, next(
-                getattr(b, field) for b in bundle.blueprints if b.name.casefold() == name.casefold()))
+            document = next(getattr(b, field) for b in bundle.blueprints if b.name.casefold() == name.casefold())
+            if migrated and field in KIND_OF_COLUMN:
+                documents.append((rows[name.casefold()], KIND_OF_COLUMN[field], document))
+            else:
+                setattr(rows[name.casefold()], field, document)
 
     wanted = {(item["entity"].casefold(), item["name"].casefold()) for item in plan["created"]["properties"]}
     for blueprint in bundle.blueprints:
@@ -365,6 +375,8 @@ def import_bundle(session: Session, ontology_id: int, bundle: BlueprintBundle,
                 inverse_name=relation.inverse_name, shared=relation.shared,
                 ai_generation_allowed=relation.ai_generation_allowed))
     studio.snapshot(session, owner, author)
+    for row, kind, document in documents:  # once the names that they use exist
+        play_interfaces.adopt(session, ontology_id, row.id, row.name, kind, document, author)
     session.commit()
     result = studio.graph(session, ontology_id)
     return {**report, "revision": result["revision"], "graph": result}

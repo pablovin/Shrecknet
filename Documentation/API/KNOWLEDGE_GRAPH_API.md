@@ -1,6 +1,6 @@
 # Knowledge Graph objects
 
-The Knowledge Graph stores real **objects** built from the blueprints a World Builder defines in
+The Knowledge Graph stores real **objects** built from the blueprints an administrator defines in
 [Ontology Studio](ONTOLOGY_STUDIO_API.md). Sir Percival, a Pendragon Player Knight, is one example.
 Objects are Neo4j nodes in a separate, logically isolated graph next to the
 existing `:EntityInstance` data. An additive, administrator-approved [legacy migration](#legacy-identity-and-narrative-migration)
@@ -491,13 +491,31 @@ permissions. They read the original Ledger IDs, not copied instances.
 
 | Method and path | Contract |
 |---|---|
-| GET `/encyclopedia` | `search` (name, description, visible migrated lore), repeatable `entity_id`, `visibility` (`all`, `public`, or `gm_only`; default `all`), `skip`, `limit` (1–100). Returns `items` (id, entity_id, alias, 400-character description, image_url, gm_only, can_edit, can_change_values), `total`, `counts` by visible type for the search and visibility filter before type filtering, and `blueprint_revision`. Visibility never bypasses the normal access rules: GM-only records remain visible to their owner as well as GMs and administrators. |
+| GET `/encyclopedia` | `search` (name, description, visible migrated lore), repeatable `entity_id`, `visibility` (`all`, `public`, or `gm_only`; default `all`), `skip`, `limit` (1–100). Administrators may also filter by `owner_id` and by `game_data`: `missing` (no stored value) or `misfit` (a stored value, or the type itself, no longer fits the current Blueprint); anybody else who sends one gets 403. Returns `items` (id, entity_id, alias, 400-character description, image_url, owner_id, gm_only, can_edit, can_change_values), `total`, `counts` by visible type for the search and visibility filter before type filtering, and `blueprint_revision`. Visibility never bypasses the normal access rules: GM-only records remain visible to their owner as well as GMs and administrators. |
+| GET `/objects/{id}/dossier` | One record by its four parts (see below). `parts` is a comma-separated choice of `identity`, `game_data`, `narrative`, `connections`; default all, 422 for anything else. |
 | GET `/world-graph` | `limit` (default 2000, max 5000 Ledger nodes). Returns `ontology_id,nodes,edges,truncated`. Namespace `ledger:`, `scene:`, `milestone:`; Ledger page_id is the real object id, milestone page_id is the parent scene id. Includes visible KG_RELATES, RELATES_TO_LEDGER, parent-scene edges and narrative source ids. 20,000 Ledger edges and 5,000 narrative associations max, with explicit truncation. No old graph entities. |
 | GET `/narrative-events` | Search accessible scene/milestone names, limit 1–100. Returns kind, event_id, scene_id, name, scene_name. |
 | POST/DELETE `/objects/{id}/narrative/links` | JSON `kind,event_id,label`. GM/admin only; validates same-world event and object. Adds a manual association with MERGE; removes only manual associations, preserving any migrated references. 204. |
 | GET `/objects/{id}/gallery` | `can_edit, images` (id, url, caption, context_kind, context_id, created_at), excludes pictures with hidden/deleted associated context. |
 | POST `/objects/{id}/gallery` | Multipart `file,caption,context_kind?,context_id?`. Existing media validation; up to 100 images per Ledger. Context is optional and must identify an accessible same-world Ledger, scene or milestone. |
 | DELETE `/objects/{id}/gallery/{image_id}` | Removes the association, not the shared media file. 204. |
+
+### The four parts of a record
+
+`GET /objects/{id}/dossier` reads one record the way every Ledger of every game is divided. Nothing in it
+depends on a game system. It returns `id`, `ontology_id`, `entity_id`, `entity_name`, `owner_id`, `gm_only`,
+`revision`, `can_edit`, `can_change_values` and:
+
+| Part | Holds | Same data as |
+|---|---|---|
+| `identity` | `alias`, `text`, `node_avatar_url`, `gallery` | the object, `/objects/{id}/gallery` |
+| `game_data` | `values`, `calculated`, and the `drift` of values | the object |
+| `narrative` | scenes and milestones, suppressed associations left out | `/objects/{id}/narrative` |
+| `connections` | `links`, and the `drift` of links | the object |
+
+A part that was not asked for is `null` and is not read. Access is that of the object: a hidden record answers
+404, and links to records the caller can't see are left out. It is a read projection: writes keep their
+existing endpoints, and nothing is stored differently.
 
 Gallery metadata is an atomic bounded list of serialized image records on the existing KGObject, with separate
 locking from sheet revision edits. No schema migration or new graph identities are required. Gallery-bearing

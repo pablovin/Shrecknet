@@ -2,9 +2,15 @@
 from typing import Literal
 from pydantic import BaseModel, Field
 
+from app.schemas.knowledge_graph import KGCalculatedValue, KGDriftWarning, KGLinkRead, ObjectValues
+from app.schemas.legacy_graph_migration import LedgerNarrative
+
 EventKind = Literal["scene", "milestone"]
 ContextKind = Literal["ledger", "scene", "milestone"]
 LedgerVisibility = Literal["all", "public", "gm_only"]
+GameDataState = Literal["missing", "misfit"]
+DossierPart = Literal["identity", "game_data", "narrative", "connections"]
+DOSSIER_PARTS: tuple[DossierPart, ...] = ("identity", "game_data", "narrative", "connections")
 
 class LedgerCard(BaseModel):
     id: str
@@ -12,6 +18,7 @@ class LedgerCard(BaseModel):
     alias: str
     description: str = ""
     image_url: str | None = None
+    owner_id: int | None = None
     gm_only: bool
     can_edit: bool
     can_change_values: bool
@@ -54,6 +61,39 @@ class GalleryImage(BaseModel):
 class LedgerGallery(BaseModel):
     can_edit: bool
     images: list[GalleryImage]
+
+class LedgerIdentity(BaseModel):
+    """What everybody recognizes it by."""
+    alias: str
+    text: str
+    node_avatar_url: str | None
+    gallery: LedgerGallery
+
+class LedgerGameData(BaseModel):
+    """What the game's rules work with."""
+    values: ObjectValues
+    calculated: list[KGCalculatedValue]
+    drift: list[KGDriftWarning] = Field(description="Values that no longer fit the Blueprint.")
+
+class LedgerConnections(BaseModel):
+    links: list[KGLinkRead]
+    drift: list[KGDriftWarning] = Field(description="Links that no longer fit the Blueprint.")
+
+class LedgerDossier(BaseModel):
+    """One record by its four parts. A part that was not asked for is null."""
+    id: str
+    ontology_id: int
+    entity_id: str
+    entity_name: str | None
+    owner_id: int | None
+    gm_only: bool
+    revision: int
+    can_edit: bool
+    can_change_values: bool
+    identity: LedgerIdentity | None = None
+    game_data: LedgerGameData | None = None
+    narrative: LedgerNarrative | None = None
+    connections: LedgerConnections | None = None
 
 class NarrativeLink(BaseModel):
     kind: EventKind

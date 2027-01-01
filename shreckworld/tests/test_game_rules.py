@@ -1103,40 +1103,32 @@ def test_execution_log_pages_newest_first(world):
     assert [i["id"] for i in second["items"]] == [made[0]["id"]] and second["next_cursor"] is None
 
 
-def test_only_admins_and_world_builders_author_rules(world):
+def test_only_administrators_author_rules(world):
     client, headers, ids, rolls = world
-    admin_rule = _create(client, headers)
-    _as("world_builder", "2")
-    listed = client.get(f"{BASE}/rules", headers=headers).json()
-    assert listed[0]["can_edit"] is False
-    assert client.put(f"{BASE}/rules/{admin_rule['id']}", headers=headers, json={
-        "name": "Mine", "document": TEMPLATE, "expected_revision": 1}).status_code == 403
-    assert client.delete(f"{BASE}/rules/{admin_rule['id']}", headers=headers).status_code == 403
-    rolls.append(7)
-    assert client.post(f"{BASE}/rules/{admin_rule['id']}/sandbox-runs", headers=headers, json={
-        "inputs": {"character": "obj-percival", "characteristic": ids["STR"]}}).json()["actor_id"] == "2"
-    own = _create(client, headers, "Builder roll")
-    assert own["can_edit"] is True and own["created_by"] == "2"
+    # A rule that a World Builder wrote when they still could stays, and administrators keep it up.
+    _as("admin", "2")
+    old = _create(client, headers, "Builder roll")
     _as("admin", "1")
-    assert client.get(f"{BASE}/rules/{own['id']}", headers=headers).json()["can_edit"] is True
-    _as("world_builder", "4")
-    assert client.put(f"{BASE}/rules/{own['id']}", headers=headers, json={
-        "name": "Mine", "document": TEMPLATE, "expected_revision": 1}).status_code == 403
+    listed = client.get(f"{BASE}/rules/{old['id']}", headers=headers).json()
+    assert listed["created_by"] == "2" and listed["can_edit"] is True
     rolls.append(7)
-    assert client.post(f"{BASE}/rules/{own['id']}/sandbox-runs", headers=headers, json={
-        "inputs": {"character": "obj-percival", "characteristic": ids["STR"]}}).json()["actor_id"] == "4"
+    assert client.post(f"{BASE}/rules/{old['id']}/sandbox-runs", headers=headers, json={
+        "inputs": {"character": "obj-percival", "characteristic": ids["STR"]}}).json()["actor_id"] == "1"
+    saved = client.put(f"{BASE}/rules/{old['id']}", headers=headers, json={
+        "name": "Kept roll", "document": TEMPLATE, "expected_revision": 1})
+    assert saved.status_code == 200 and saved.json()["created_by"] == "2"
 
-    # Even rules authored before a user's role changed to GM cannot be edited.
-    for role, user_id in (("gm", "2"), ("player", "3"), ("writer", "3"), ("architect", "3")):
+    # Not even the one who wrote it may change it without being an administrator.
+    for role, user_id in (("world_builder", "2"), ("gm", "2"), ("player", "3"), ("writer", "3"), ("architect", "3")):
         _as(role, user_id)
         assert client.get("/api/v1/game-engine/rule-templates", headers=headers).status_code == 403
         assert client.get(f"{BASE}/rules", headers=headers).status_code == 403
         assert client.post(f"{BASE}/rules", headers=headers, json={"name": "New", "document": TEMPLATE}).status_code == 403
-        assert client.put(f"{BASE}/rules/{own['id']}", headers=headers, json={
+        assert client.put(f"{BASE}/rules/{old['id']}", headers=headers, json={
             "name": "Mine", "document": TEMPLATE, "expected_revision": 1}).status_code == 403
-        assert client.delete(f"{BASE}/rules/{own['id']}", headers=headers).status_code == 403
+        assert client.delete(f"{BASE}/rules/{old['id']}", headers=headers).status_code == 403
         assert client.get(f"{BASE}/executions", headers=headers).status_code == 403
-        assert client.post(f"{BASE}/rules/{own['id']}/sandbox-runs", headers=headers,
+        assert client.post(f"{BASE}/rules/{old['id']}/sandbox-runs", headers=headers,
                            json={"inputs": {}}).status_code == 403
 
 
@@ -1204,11 +1196,12 @@ def test_publication_flow_pins_the_blueprint_and_decides_which_rules_count(world
     assert empty.status_code == 200, empty.text
     assert empty.json()["version"] is None and empty.json()["rules"] == []
 
-    # GMs cannot propose rules; a World Builder can. A newer revision replaces the old draft entry.
-    _as("gm", "2")
-    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
-                       json={"ruleset_id": ruleset_id, "expected_revision": 1}).status_code == 403
-    _as("world_builder", "2")
+    # Only administrators propose rules. A newer revision replaces the old draft entry.
+    for role in ("gm", "world_builder"):
+        _as(role, "2")
+        assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
+                           json={"ruleset_id": ruleset_id, "expected_revision": 1}).status_code == 403
+    _as("admin", "1")
     added = client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
                         json={"ruleset_id": ruleset_id, "expected_revision": 1})
     assert added.status_code == 201, added.text
@@ -1282,10 +1275,11 @@ def test_publication_flow_pins_the_blueprint_and_decides_which_rules_count(world
     assert reopened.status_code == 200 and reopened.json()["status"] == "draft"
     assert reopened.json()["definition_revision"] == current["definition_revision"] + 1
     entry = next(e for e in current["entries"] if e["name"] == "Unopposed Roll")
-    _as("gm", "2")
-    assert client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}",
-                         headers=headers).status_code == 403
-    _as("world_builder", "2")
+    for role in ("gm", "world_builder"):
+        _as(role, "2")
+        assert client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}",
+                             headers=headers).status_code == 403
+    _as("admin", "1")
     removed = client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}", headers=headers)
     assert removed.status_code == 204
     assert client.delete(f"{BASE}/rulesets/{ruleset_id}/entries/{entry['definition_id']}",
@@ -1293,11 +1287,6 @@ def test_publication_flow_pins_the_blueprint_and_decides_which_rules_count(world
     assert [e["name"] for e in client.get(f"{BASE}/rulesets", headers=headers).json()[0]["entries"]] == ["other ROLL"]
     still = client.get(f"{GE}/worlds/world-7/active-rules", headers=headers).json()
     assert [r["name"] for r in still["rules"]] == ["other ROLL", "Unopposed Roll"]
-    # World Builders can propose rules to drafts; players cannot.
-    _as("player", "4")
-    assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
-                       json={"ruleset_id": ruleset_id}).status_code == 403
-    _as("world_builder", "4")
     assert client.post(f"{BASE}/rules/{rule['id']}/ruleset-entries", headers=headers,
                        json={"ruleset_id": ruleset_id}).status_code == 201
 
@@ -1565,9 +1554,8 @@ def test_a_roll_for_game_masters_is_hidden_from_the_others(world):
     assert seen("gm", "2") == seen("gm", "9") == seen("admin", "1") == (everything, everything)
     assert seen("player", "3") == ({public["id"], asked["id"]},) * 2  # the owner sees no secret roll for the knight
     assert seen("player", "4") == ({public["id"]},) * 2
-    # A world builder writes rules but doesn't lead the table.
-    _as("world_builder", "8")
-    assert [item["id"] for item in client.get(f"{BASE}/executions?mode=live", headers=headers).json()["items"]] == [public["id"]]
+    # A world builder doesn't lead the table.
+    assert seen("world_builder", "8") == ({public["id"]},) * 2
 
 
 def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
@@ -2632,7 +2620,7 @@ def test_rule_pack_round_trip_into_another_world(world):
     pack = client.post(f"{BASE}/rule-packs/export", headers=headers, json={"rule_ids": [caller["id"]]}).json()
     _seed_blueprint(8)
     other = "/api/v1/game-engine/ontologies/8"
-    _as("world_builder", "5")
+    _as("admin", "5")
     dry = client.post(f"{other}/rule-packs/import", headers=headers, **_pack_upload(pack, dry_run=True))
     assert dry.status_code == 200, dry.text
     assert dry.json() == {"dry_run": True, "source": {"world": "Ontology 7"}, "exported_at": pack["exported_at"],
@@ -2726,9 +2714,7 @@ def test_rule_packs_are_for_rule_authors_only(world):
     client, headers, _, _ = world
     rule = _create(client, headers)
     pack = client.post(f"{BASE}/rule-packs/export", headers=headers, json={"rule_ids": [rule["id"]]}).json()
-    _as("world_builder", "4")
-    assert client.post(f"{BASE}/rule-packs/export", headers=headers, json={"rule_ids": [rule["id"]]}).status_code == 200
-    for role in ("gm", "player", "writer"):
+    for role in ("world_builder", "gm", "player", "writer"):
         _as(role, "3")
         assert client.post(f"{BASE}/rule-packs/export", headers=headers,
                            json={"rule_ids": [rule["id"]]}).status_code == 403

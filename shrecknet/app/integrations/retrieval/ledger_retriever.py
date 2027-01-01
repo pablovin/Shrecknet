@@ -194,24 +194,38 @@ class LedgerElderRetriever:
         return [r for r in self.records.values() if r["ontology_id"] in ontology_ids
                 and (not labels or r["kind"] in labels)]
 
+    @staticmethod
+    def _identity(row) -> str:
+        """Who or what this is, in prose: the only part that is embedded."""
+        text = f"{row.get('name') or row['id']}\n{row.get('text') or ''}"
+        return text + ("\nBlueprint: " + row["blueprint_name"] if row.get("blueprint_name") else "")
+
+    def _passage(self, row) -> str:
+        """Every part as one text, for word matching and for readers that only take a passage."""
+        text = self._identity(row)
+        if row.get("stored_values"):
+            text += "\nStored sheet values (not evaluated formulas): " + json.dumps(row["stored_values"], ensure_ascii=False)
+        edges = self.adjacency[row["id"]]
+        if edges:
+            text += "\nConnections:\n" + "\n".join(
+                f"- {e['direction']} {e['label']}: {self.records[e['other']].get('name') or ''}" for e in edges)
+        return text
+
     def _details(self, row):
+        """The structured parts: properties with Game Data and Connections, provenance and position in time."""
         links = [{
             "relation": e["relation"], "label": e["label"], "direction": e["direction"],
             "entity_id": e["other"], "entity_name": self.records[e["other"]].get("name") or "",
         } for e in self.adjacency[row["id"]]]
-        title = row.get("name") or row["id"]
-        description = row.get("text") or ""
-        text = f"{title}\n{description}"
-        if row.get("blueprint_name"):
-            text += "\nBlueprint: " + row["blueprint_name"]
-        if row.get("stored_values"):
-            text += "\nStored sheet values (not evaluated formulas): " + json.dumps(row["stored_values"], ensure_ascii=False)
-        if links:
-            text += "\nConnections:\n" + "\n".join(
-                f"- {item['direction']} {item['label']}: {item['entity_name']}" for item in links)
-        properties = {"ontology_id": row["ontology_id"], "description": description}
+        properties = {"ontology_id": row["ontology_id"], "description": row.get("text") or ""}
         if row.get("blueprint_id"):
             properties.update(blueprint_id=row["blueprint_id"], blueprint_name=row.get("blueprint_name"))
+        # Facts of their own, next to the text. Lists, so that no value is mistaken for an identifier by its name.
+        if row.get("stored_values"):
+            properties["game_data"] = [{"name": name, "value": value} for name, value in row["stored_values"].items()]
+        if links:
+            properties["connections"] = [{"direction": item["direction"], "label": item["label"],
+                                          "name": item["entity_name"]} for item in links]
         for key in ("scene_id", "scene_name", "source_id", "section_id", "created_at", "updated_at"):
             if row.get(key) is not None:
                 properties[key] = str(row[key])
@@ -223,15 +237,15 @@ class LedgerElderRetriever:
                    if k in {"source_revision", "provenance_status", "start_paragraph", "end_paragraph"}},
             }
         temporal = {k: str(row[k]) for k in ("sequence", "created_at", "updated_at") if row.get(k) is not None}
-        return text, properties, provenance, temporal
+        return properties, provenance, temporal
 
     def _chunk(self, row, score=1.0, order=None):
-        text, props, provenance, temporal = self._details(row)
+        props, provenance, temporal = self._details(row)
         if order is not None:
             props["_elder_order_rank"] = order
         return RetrievedChunk(node_id=row["id"], node_label=row["kind"], node_name=row.get("name"),
                               node_alias=row.get("name"), instance_id=row.get("instance_id"),
-                              text=text, properties=props, score=score, confidence_pct=score * 100,
+                              text=self._passage(row), properties=props, score=score, confidence_pct=score * 100,
                               evidence_bundle={"provenance": provenance, "temporal_position": temporal})
 
     async def list_entities_by_ontology(self, ontology_id, *, skip=0, limit=500):
@@ -258,7 +272,7 @@ class LedgerElderRetriever:
                 async def embed(text):
                     return await runtime.embed_query(text, request_id=f"elder-ledger-{uuid4()}",
                                                      timeout_s=self.embedding_timeout_s)
-                q, *vectors = await asyncio.gather(embed(query), *(embed(self._details(r)[0][:6000]) for _, r in ranked))
+                q, *vectors = await asyncio.gather(embed(query), *(embed(self._identity(r)[:6000]) for _, r in ranked))
                 def cosine(a, b):
                     norm = math.sqrt(sum(x*x for x in a) * sum(y*y for y in b))
                     return max(0.0, min(1.0, sum(x*y for x,y in zip(a,b))/norm)) if norm and len(a)==len(b) else 0.0
@@ -270,7 +284,7 @@ class LedgerElderRetriever:
 
     async def search(self, query, ontology_ids, top_k=10, allowed_labels=None,
                      candidate_limit=120, rerank_limit=50, **kwargs):
-        candidates = [(rank_text(query, r.get("name") or "", self._details(r)[0]), r)
+        candidates = [(rank_text(query, r.get("name") or "", self._passage(r)), r)
                       for r in self._eligible(ontology_ids, allowed_labels)]
         candidates.sort(key=lambda x: (-x[0], x[1]["id"]))
         shortlist = candidates[:min(candidate_limit or 120, rerank_limit or 50, 24)]
@@ -356,7 +370,8 @@ class LedgerElderRetriever:
         for row in self._eligible(ontology_ids):
             if row["id"] not in node_ids:
                 continue
-            text, properties, provenance, temporal = self._details(row)
+            text = self._identity(row)
+            properties, provenance, temporal = self._details(row)
             if self.sees_all and row.get("source_id") and row.get("section_id"):
                 lineage = _json(row.get("lineage"))
                 start, end = lineage.get("start_paragraph"), lineage.get("end_paragraph")

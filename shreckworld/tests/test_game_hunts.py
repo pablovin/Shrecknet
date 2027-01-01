@@ -322,7 +322,7 @@ def test_no_sheet_offers_the_rules_of_a_hunt(woods):
     from app.services import game_rules as rules
     *_, ids, _ = woods
     with session_factory()() as db:
-        assert game_play._round_rules(db, rules.world_blueprint(db, 7), ids["knight"]) == {"Duel Roll"}
+        assert game_play._round_rules(db, 7, rules.world_blueprint(db, 7), ids["knight"]) == {"Duel Roll"}
 
 
 def test_the_document_is_checked_stored_and_travels_in_a_version_7_bundle(woods):

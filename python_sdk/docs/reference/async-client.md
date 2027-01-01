@@ -16,7 +16,7 @@ Set bearer token used for authenticated requests.
 
 Clear bearer token for subsequent requests.
 
-### `raw_request(self, method, path, *, params=None, json=None, headers=None, files=None)`
+### `raw_request(self, method, path, *, params=None, json=None, headers=None, files=None, raw_content=False)`
 
 Execute a raw HTTP request and map Shrecknet errors to SDK exceptions.
 

@@ -4,8 +4,8 @@ Business rules (Documentation/Architecture/GAME_ENGINE_RULES.md):
 - rules are revisioned `shreck-rule/1` documents scoped to one world ontology;
 - a rule may call other saved rules of the same world, never in a cycle; a called rule can't be
   deleted while other rules call it;
-- the creator or an admin edits/deletes a rule; every author (admin, world_builder, gm) reads and
-  runs it;
+- only administrators author rules: read, edit, delete and sandbox-run them. Rules created by someone
+  else, such as a World Builder, stay in place and keep working;
 - a run reads Knowledge Graph objects through Shrecknet with the caller's token, rolls dice on
   the server (or uses sandbox-fixed dice) and appends one record to the execution log (never
   updated or deleted);
@@ -18,13 +18,14 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Set
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.deps import GAME_AUTHORS, ShrecknetPrincipal
 from app.integrations.knowledge_graph import KnowledgeGraphObject
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import (
@@ -38,10 +39,6 @@ from app.services import ontology_studio as studio
 from app.services.game_engine import _cursor, _decode_cursor, now
 from app.services.world_rules import read_world_rules
 
-if TYPE_CHECKING:  # the authenticated caller; only user_id and role are used
-    from app.api.deps import ShrecknetPrincipal
-
-AUTHOR_ROLES = frozenset({"admin", "world_builder"})
 GAME_MASTER_ROLES = frozenset({"admin", "gm"})
 ObjectReader = Callable[[int, str, str], KnowledgeGraphObject]
 
@@ -52,8 +49,8 @@ def roll_die(sides: int) -> int:
     return _random.randint(1, sides)
 
 
-def can_edit(rule: GameRule, principal: ShrecknetPrincipal) -> bool:
-    return principal.role in AUTHOR_ROLES and (principal.role == "admin" or rule.created_by == principal.user_id)
+def can_edit(principal: ShrecknetPrincipal) -> bool:
+    return principal.role in GAME_AUTHORS
 
 
 def world_blueprint(session: Session, ontology_id: int) -> engine.Blueprint:
@@ -91,7 +88,7 @@ def rule_read(rule: GameRule, principal: ShrecknetPrincipal, blueprint: engine.B
               load_rule: engine.RuleLoader | None = None) -> RuleRead:
     return RuleRead(id=rule.id, ontology_id=rule.ontology_id, name=rule.name, description=rule.description,
                     document=rule.document, revision=rule.revision, digest=rule.digest,
-                    created_by=rule.created_by, updated_by=rule.updated_by, can_edit=can_edit(rule, principal),
+                    created_by=rule.created_by, updated_by=rule.updated_by, can_edit=can_edit(principal),
                     warnings=warnings_for(rule.document, blueprint, load_rule, rule.id),
                     created_at=rule.created_at, updated_at=rule.updated_at)
 
@@ -118,9 +115,9 @@ def get_rule(session: Session, ontology_id: int, rule_id: str) -> GameRule:
     return rule
 
 
-def _require_editor(rule: GameRule, principal: ShrecknetPrincipal) -> None:
-    if not can_edit(rule, principal):
-        raise HTTPException(403, "Only the rule's author or an administrator can change it")
+def _require_editor(principal: ShrecknetPrincipal) -> None:
+    if not can_edit(principal):
+        raise HTTPException(403, "Only an administrator can change a rule")
 
 
 def create_rule(session: Session, ontology_id: int, payload: RuleWrite, principal: ShrecknetPrincipal) -> GameRule:
@@ -142,7 +139,7 @@ def create_rule(session: Session, ontology_id: int, payload: RuleWrite, principa
 def update_rule(session: Session, ontology_id: int, rule_id: str, payload: RuleUpdate,
                 principal: ShrecknetPrincipal) -> GameRule:
     rule = get_rule(session, ontology_id, rule_id)
-    _require_editor(rule, principal)
+    _require_editor(principal)
     document = _checked_document(session, ontology_id, payload.document, rule_id)
     try:
         changed = session.execute(update(GameRule).where(
@@ -169,7 +166,7 @@ def callers(session: Session, ontology_id: int, rule_id: str) -> list[GameRule]:
 
 def delete_rule(session: Session, ontology_id: int, rule_id: str, principal: ShrecknetPrincipal) -> None:
     rule = get_rule(session, ontology_id, rule_id)
-    _require_editor(rule, principal)
+    _require_editor(principal)
     calling = callers(session, ontology_id, rule_id)
     if calling:
         names = ", ".join(sorted(other.name for other in calling))

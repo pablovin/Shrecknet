@@ -28,13 +28,12 @@ from sqlalchemy.orm import Session
 from app.integrations.knowledge_graph import BatchWriter, ObjectWriteError
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameCreation
-from app.models.ontology_studio import OntologyEntity
 from app.schemas.creation import CreationDocument
 from app.schemas.game_creations import CreationFinish, CreationPatch, CreationRestart, CreationRoll, CreationStart
 from app.services import creation_engine as engine
 from app.services import game_rules as rules
 from app.services import guided_drafts as drafts
-from app.services import ontology_studio as studio
+from app.services import interface_documents
 from app.services import world_calendar as calendar
 from app.services.game_engine import _cursor, _decode_cursor, now
 from app.services.game_rule_engine import Blueprint
@@ -51,19 +50,15 @@ MAIN = "main"  # the new object's `ref` in the batch
 
 # --- Reading -------------------------------------------------------------------------------
 
-def _types(session: Session, ontology_id: int) -> list[OntologyEntity]:
-    owner = studio.root(session, ontology_id)
-    if owner is None:
-        return []
-    return [row for row in session.scalars(select(OntologyEntity).where(
-        OntologyEntity.root_id == owner.id, OntologyEntity.deleted.is_(False)).order_by(OntologyEntity.name))
-        if row.creation is not None]
+def _types(session: Session, ontology_id: int) -> list[dict[str, Any]]:
+    """The types with a creation document of their own: it isn't inherited."""
+    return interface_documents.types_with(session, ontology_id, rules.world_blueprint(session, ontology_id), "creation")
 
 
 def creation_types(session: Session, world: WorldScope) -> list[dict[str, Any]]:
     """What can be made in this world, and with which methods."""
-    return [{"entity_id": row.id, "entity_name": row.name, "title": row.creation["title"],
-             "text": row.creation.get("text"), "methods": row.creation["methods"]}
+    return [{"entity_id": row["entity_id"], "entity_name": row["entity_name"], "title": row["document"]["title"],
+             "text": row["document"].get("text"), "methods": row["document"]["methods"]}
             for row in _types(session, world.active_ontology_id)]
 
 
@@ -190,15 +185,15 @@ def start(session: Session, world: WorldScope, payload: CreationStart, principal
     player = principal.user_id if payload.player_id is None else str(payload.player_id)
     if player != principal.user_id and not is_game_master(principal):
         raise HTTPException(403, "Only a Game Master or an administrator can make one for another user")
-    entity = next((row for row in _types(session, world.active_ontology_id) if row.id == payload.entity_id), None)
+    entity = next((row for row in _types(session, world.active_ontology_id) if row["entity_id"] == payload.entity_id), None)
     if entity is None:
         raise HTTPException(404, "This entity type has no guided creation in this world")
     if session.scalar(select(func.count()).select_from(GameCreation).where(
             GameCreation.world_id == world.id, GameCreation.created_by == principal.user_id,
             GameCreation.status == "draft")) >= MAX_OPEN_DRAFTS:
         raise HTTPException(409, f"You have {MAX_OPEN_DRAFTS} open drafts here. Finish or abandon one first.")
-    row = GameCreation(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=entity.id,
-                       entity_name=entity.name, document=_in_the_table_s_period(session, world.id, entity.creation), method="", created_by=principal.user_id,
+    row = GameCreation(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=entity["entity_id"],
+                       entity_name=entity["entity_name"], document=_in_the_table_s_period(session, world.id, entity["document"]), method="", created_by=principal.user_id,
                        player_id=player, created_at=now())  # with microseconds, as the list's cursor compares it
     document = _document(row)
     row.method = _method(document, payload.method)

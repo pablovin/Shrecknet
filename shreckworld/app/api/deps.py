@@ -87,3 +87,13 @@ def require_world_manager(principal: ShrecknetPrincipal = Depends(get_current_us
     if principal.role not in {"admin", "world_builder"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="World-builder privileges required")
     return principal
+
+
+GAME_AUTHORS = frozenset({"admin"})
+
+
+def require_game_author(principal: ShrecknetPrincipal = Depends(get_current_user)) -> ShrecknetPrincipal:
+    """Who may author what defines a game: Blueprints, Game Rules and the world's active rules version."""
+    if principal.role not in GAME_AUTHORS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator privileges required")
+    return principal

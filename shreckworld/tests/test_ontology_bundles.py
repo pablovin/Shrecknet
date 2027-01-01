@@ -326,7 +326,7 @@ def test_a_long_blueprint_file_is_read_up_to_its_limit():
 
 @pytest.fixture
 def client(monkeypatch):
-    from app.api.deps import oauth2_scheme, require_world_manager, ShrecknetPrincipal
+    from app.api.deps import oauth2_scheme, require_game_author, ShrecknetPrincipal
     from app.api.routers import ontology_studio as routes
     from app.db.session import get_db
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -340,7 +340,7 @@ def client(monkeypatch):
             yield db
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[oauth2_scheme] = lambda: "token"
-    app.dependency_overrides[require_world_manager] = lambda: ShrecknetPrincipal(user_id="builder", role="admin")
+    app.dependency_overrides[require_game_author] = lambda: ShrecknetPrincipal(user_id="builder", role="admin")
     monkeypatch.setattr(routes, "resolve_ontology", lambda ontology_id, token: OntologyScope(ontology_id, "Pendragon 6e"))
     with factory() as db:
         pendragon(db, 7)

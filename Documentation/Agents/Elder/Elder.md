@@ -218,6 +218,10 @@ retrieval all use the same Ledger adapter.
   runtime is unavailable, lexical and graph retrieval remain available;
   legacy embeddings are not used. This is not a persistent Ledger vector
   index; measure large-world latency before broad rollout.
+- Only a Ledger's Identity (name, Blueprint type and description) is embedded.
+  Its stored values and its connections are structured facts: they take part in
+  lexical ranking and reach the prompt as `canonical_facts` (`game_data`,
+  `connections`), so numbers never blur the meaning of the description.
 - Evidence includes verified stored scalar sheet values only when the current
   Blueprint names them (not formulas, rules execution or invented defaults).
   Scene and milestone descriptions are hydrated intact, with current scoped

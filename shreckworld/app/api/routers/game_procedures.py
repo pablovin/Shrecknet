@@ -44,8 +44,9 @@ class _Call:
 
 
 @router.get("/objects/{object_id}/procedure", response_model=ProcedureRead)
-def overview(object_id: str, call: _Call = Depends()):
-    return service.overview(call.session, call.world, object_id, call.principal, call.token, read_kg_object)
+def overview(object_id: str, call: _Call = Depends(), interface_id: str | None = Query(
+        default=None, min_length=1, max_length=36, description="Which guided steps, where the type has several.")):
+    return service.overview(call.session, call.world, object_id, call.principal, call.token, read_kg_object, interface_id)
 
 
 @router.post("/objects/{object_id}/procedure", response_model=RunRead, status_code=status.HTTP_201_CREATED)

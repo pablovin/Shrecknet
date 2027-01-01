@@ -41,7 +41,7 @@ from app.services.world_rules import read_world_rules
 if TYPE_CHECKING:  # the authenticated caller; only user_id and role are used
     from app.api.deps import ShrecknetPrincipal
 
-AUTHOR_ROLES = frozenset({"admin", "world_builder", "gm"})
+AUTHOR_ROLES = frozenset({"admin", "world_builder"})
 GAME_MASTER_ROLES = frozenset({"admin", "gm"})
 ObjectReader = Callable[[int, str, str], KnowledgeGraphObject]
 
@@ -53,7 +53,7 @@ def roll_die(sides: int) -> int:
 
 
 def can_edit(rule: GameRule, principal: ShrecknetPrincipal) -> bool:
-    return principal.role == "admin" or rule.created_by == principal.user_id
+    return principal.role in AUTHOR_ROLES and (principal.role == "admin" or rule.created_by == principal.user_id)
 
 
 def world_blueprint(session: Session, ontology_id: int) -> engine.Blueprint:

@@ -1,5 +1,13 @@
 # ShreckWorld game engine API (Phase 1)
 
+**Rule authoring authorization:** `/api/v1/game-engine/ontologies/{ontology_id}/rules`,
+rule templates, sandbox executions, rule-pack import/export and draft rule-entry management
+require `admin` or `world_builder`. GMs and players receive `403` on these endpoints,
+even if they were the original rule author. Published rules remain available to authorized
+players and GMs through the active-rules and live gameplay APIs. Existing definitions are retained.
+See [Game Engine rules](../Architecture/GAME_ENGINE_RULES.md#4-authors-are-administrators-and-world-builders).
+
+
 Base path: `/api/v1/game-engine`. All endpoints require a Shrecknet bearer token. Manager endpoints require `admin` or `world_builder`; ontology-scoped operations also resolve the ontology through Shrecknet using the caller token and fail closed when identity is unavailable. Review and publication are administrator-only. IDs are opaque ShreckWorld UUID strings except `ontology_id`, which remains the Shrecknet integer ID.
 
 Errors use FastAPI's `{ "detail": "safe message" }` envelope. `401` means missing/invalid authentication, `403` role denied, `404` missing/inaccessible scoped resource, `409` idempotency/revision/state conflict, `410` archived table, `422` invalid request/reference, and `503` identity or queue service unavailable. Do not retry non-retryable `4xx` responses without changing the request.

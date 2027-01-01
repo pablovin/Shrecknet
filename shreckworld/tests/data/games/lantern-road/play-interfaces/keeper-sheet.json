@@ -1,0 +1,51 @@
+{
+ "format": "shreck-interface/1",
+ "key": "keeper-sheet",
+ "title": "Keeper",
+ "for": [
+  "Keeper"
+ ],
+ "body": {
+  "format": "shreck-sheet-layout/1",
+  "pages": [
+   {
+    "title": "Keeper",
+    "columns": [
+     {
+      "blocks": [
+       {
+        "type": "identity"
+       },
+       {
+        "type": "list",
+        "title": "Talents",
+        "roll": "Attempt",
+        "fields": [
+         "Wit",
+         "Grit"
+        ]
+       },
+       {
+        "type": "text",
+        "title": "Calling",
+        "fields": [
+         "Level",
+         "Calling"
+        ]
+       },
+       {
+        "type": "actions",
+        "title": "Calling",
+        "buttons": [
+         {
+          "roll": "Name the Calling"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -8,7 +8,7 @@ A formula is an expression (see `expressions`) whose operands are properties, by
      "linked": {"relationship": "owns", "entity": "Armour"}}
     {"property_named_by": "Damage Base",                       the property whose name is written
      "linked": {"relationship": "owns", "direction": "incoming"}}   in this object's "Damage Base"
-    {"entries": "History", "field": "glory",                   the sum of a number field over the entries
+    {"entries": "History", "field": "points",                  the sum of a number field over the entries
      "where": {"open": true}}                                  of a list property, all without `where`
 
 `linked` is the `source` of a sheet layout. `take` says how several linked objects make one value:

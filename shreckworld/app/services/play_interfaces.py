@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
@@ -19,15 +19,17 @@ from sqlalchemy.orm import Session
 
 from app.models.game_engine import GameRule
 from app.models.play_interfaces import PlayInterface, PlayInterfaceSource, PlayInterfaceVersion
+from app.schemas.procedure import CheckStep, ProcedureDocument
 from app.schemas.play_interface import (
     INTERFACE_FORMAT, KINDS, InterfaceDocument, InterfaceSettings,
 )
 from app.services import interface_documents as documents
 from app.services import ontology_studio as studio
 from app.services.game_engine import now
-from app.services.game_rule_engine import Blueprint, digest
+from app.services.game_rule_engine import Blueprint, call_steps, digest
 from app.services.interface_documents import same_name
 from app.services.interface_references import Reference, dotted, references
+from app.services.procedure_rules import check_steps, problems as procedure_problems
 
 if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
@@ -57,16 +59,16 @@ def envelope(document: Any) -> InterfaceDocument:
 
 
 @lru_cache(maxsize=64)
-def _analysed(kind: str, text: str) -> tuple[tuple[dict[str, str], ...], tuple[Reference, ...]]:
-    """The errors of a body and the names that it uses. Found again by its text: a long one takes a second to check."""
+def _analysed(kind: str, text: str) -> tuple[tuple[dict[str, str], ...], tuple[Reference, ...], tuple[CheckStep, ...]]:
+    """The errors of a body, the names that it uses and its `check` steps. Found again by its text: a long one takes a second to check."""
     about = KINDS[kind]
     if len(text) > about.max_chars:
-        return (_problem("error", "body", f"larger than {about.max_chars} characters"),), ()
+        return (_problem("error", "body", f"larger than {about.max_chars} characters"),), (), ()
     try:
-        body = about.model.model_validate(json.loads(text))
+        body = about.read(json.loads(text))
     except ValidationError as exc:
-        return tuple(_errors(exc, ("body",))), ()
-    return (), tuple(references(body))
+        return tuple(_errors(exc, ("body",))), (), ()
+    return (), tuple(references(body)), tuple(check_steps(body)) if isinstance(body, ProcedureDocument) else ()
 
 
 class World:
@@ -74,8 +76,16 @@ class World:
 
     def __init__(self, session: Session, ontology_id: int):
         self.blueprint = Blueprint(studio.stored_graph(session, ontology_id))
+        self._session, self._rules = session, {}
         self.rules = {rule_id: name for rule_id, name in session.execute(
             select(GameRule.id, GameRule.name).where(GameRule.ontology_id == ontology_id))}
+
+    def rule(self, rule_id: str) -> dict[str, Any] | None:
+        """A saved rule as the rule engine loads the ones that are called."""
+        if rule_id in self.rules and rule_id not in self._rules:
+            row = self._session.get(GameRule, rule_id)
+            self._rules[rule_id] = {"id": row.id, "name": row.name, "document": row.document}
+        return self._rules.get(rule_id)
 
     def types(self, names: list[str]) -> list[str | None]:
         return [next((eid for eid, entity in self.blueprint.entities.items() if same_name(entity["name"], name)), None)
@@ -106,17 +116,29 @@ def check(world: World, document: Mapping[str, Any]) -> tuple[list[dict[str, str
     """A valid envelope's problems, the types it is for and its references. Unknown names only warn: packages bring
     their parts one after the other, and what is missing is said again when the interface is opened."""
     about = InterfaceDocument.model_validate(document)
-    found_errors, refs = _analysed(about.kind, json.dumps(about.body, ensure_ascii=False))
+    found_errors, refs, checks = _analysed(about.kind, json.dumps(about.body, ensure_ascii=False))
     problems = [dict(problem) for problem in found_errors]
     types = world.types(about.for_)
     problems += [_problem("error", f"for.{at}", f"this world has no type {name!r}")
                  for at, (name, found) in enumerate(zip(about.for_, types)) if found is None]
     entity_ids = [found for found in types if found]
     resolved = [world.resolved(ref, entity_ids) for ref in refs]
+    for step in checks:
+        path = next(ref["path"][:-1] for ref in resolved if ref["kind"] == "rule" and same_name(ref["name"], step.rule)
+                    and _at(about.body, ref["path"][:-1]).get("key") == step.key)
+        for rule in (world.rule(rule_id) for rule_id, name in world.rules.items() if same_name(name, step.rule)):
+            problems += [_problem("error", dotted(("body", *path, *place)), message)
+                         for place, message in procedure_problems(step, rule, world.rule)]
     for ref in resolved:
         if not ref["ids"] and len(problems) < MAX_PROBLEMS:
             problems.append(_problem("warning", dotted(("body", *ref["path"])), "this world has " + _UNKNOWN[ref["kind"]].format(ref["name"])))
     return problems, entity_ids, resolved
+
+
+def _at(body: Any, path: list[str | int]) -> Any:
+    for key in path:
+        body = body[key]
+    return body
 
 
 # --- Reading -------------------------------------------------------------------------------
@@ -204,6 +226,24 @@ def for_object(session: Session, ontology_id: int, entity_id: str) -> list[dict[
         for at, item in enumerate(items if kind in SEVERAL else items[:1]):
             found.append({"id": item.interface_id, "key": item.key, "title": item.title, "description": item.description, "kind": kind,
                           "entity_id": item.entity_id, "is_default": at == 0, "document": item.document if kind == "sheet" else None})
+    return found
+
+
+def exported(session: Session, ontology_id: int) -> list[dict[str, Any]]:
+    """Everything that people can open in this world as envelopes with today's names, for a game package."""
+    blueprint, found = Blueprint(studio.stored_graph(session, ontology_id)), []
+    source = documents.source_of(session, ontology_id)
+    for row, version in _rows(session, ontology_id):
+        if version is None or not row.enabled or source == documents.BLUEPRINT:
+            continue
+        types = [blueprint.entities[entity_id]["name"] for entity_id in version.entity_ids if entity_id in blueprint.entities]
+        if types:
+            body = documents.current(version.document["body"], version.resolved_refs["refs"], blueprint,
+                                     lambda: documents.rule_names(session, ontology_id))
+            found.append({"is_default": row.is_default, "document": {**version.document, "for": types, "body": body}})
+    for kind, document, entity in on_blueprint(session, ontology_id):
+        key = _free_key(session, ontology_id, entity["id"], entity["name"], kind)
+        found.append({"is_default": True, "document": _wrapped(entity["name"], kind, document, key)})
     return found
 
 
@@ -316,7 +356,7 @@ def delete(session: Session, row: PlayInterface) -> None:
 # --- What uses what ------------------------------------------------------------------------
 
 def usage(session: Session, ontology_id: int, kind: str, definition_id: str) -> list[dict[str, Any]]:
-    """Interfaces, and documents on the blueprint, that use a property, a rule, a type or a relationship."""
+    """Interfaces, rules, and documents on the blueprint, that use a property, a rule, a type or a relationship."""
     world, found = World(session, ontology_id), []
 
     def places(refs: list[Mapping[str, Any]], types: list[str]) -> list[str]:
@@ -336,7 +376,27 @@ def usage(session: Session, ontology_id: int, kind: str, definition_id: str) -> 
         if paths:
             found.append({"kind": "blueprint", "id": entity["id"], "name": entity["name"], "interface_kind": kind_of,
                           "published": True, "paths": paths})
+    for rule_id, name in sorted(world.rules.items(), key=lambda item: item[1].casefold()):
+        paths = [dotted(path) for path in _rule_places(world, world.rule(rule_id)["document"], kind, definition_id)]
+        if paths:
+            found.append({"kind": "rule", "id": rule_id, "name": name, "interface_kind": None, "published": True, "paths": paths})
     return found
+
+
+def _rule_places(world: World, document: Mapping[str, Any], kind: str, definition_id: str) -> Iterator[tuple[str | int, ...]]:
+    """Where a saved rule names a definition. A property that it finds by its semantic type is nobody's in particular."""
+    if kind == "rule":
+        yield from (("steps", at, "rule") for at, step in call_steps(document) if step["rule"] == definition_id)
+        return
+    prop = world.blueprint.properties.get(definition_id)
+    for at, item in enumerate(document.get("inputs") or []):
+        if kind == "entity" and definition_id in (item.get("entity_ids") or []):
+            yield "inputs", at, "entity_ids"
+        elif kind == "property" and prop and item["kind"] == "property" and same_name(item.get("property"), prop["name"]):
+            yield "inputs", at, "property"
+        elif kind == "relationship" and item["kind"] == "linked" and any(
+                rid == definition_id for rid, _ in world.blueprint.link_directions(item["relationship"])):
+            yield "inputs", at, "relationship"
 
 
 def on_blueprint(session: Session, ontology_id: int) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:

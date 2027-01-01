@@ -1,0 +1,84 @@
+{
+ "format": "shreckworld.ontology-blueprints",
+ "format_version": 1,
+ "name": "Tidewrack",
+ "blueprints": [
+  {
+   "name": "Diver",
+   "description": "Somebody who goes down.",
+   "properties": [
+    {
+     "name": "Lungs",
+     "data_type": "integer",
+     "semantic_type": "Knack",
+     "definition": {
+      "sheet": {
+       "group": "Knacks",
+       "order": 1
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Hands",
+     "data_type": "integer",
+     "semantic_type": "Knack",
+     "definition": {
+      "sheet": {
+       "group": "Knacks",
+       "order": 2
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Pearls",
+     "data_type": "integer",
+     "definition": {
+      "sheet": {
+       "group": "Purse",
+       "order": 3
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Scars",
+     "data_type": "integer",
+     "definition": {
+      "sheet": {
+       "group": "Purse",
+       "order": 4
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "relationships": []
+}

@@ -3,22 +3,24 @@
 
     python scripts/export_game_system.py <new folder> --name "Rust and Rain Rule Set v1" [--edition 1] [--world NAME] [--character "Mo"]...
 
-Needs Python 3.10+ and nothing else, an administrator account, and running Shrecknet and ShreckWorld. It writes the blueprints with all their
-documents, the rules that are in play (with the rules they call), the chosen characters with what belongs to them, and `system.json`. It changes nothing in
+Needs Python 3.10+ and nothing else, an administrator account, and running Shrecknet and ShreckWorld. It writes the blueprints,
+the rules that are in play (with the rules they call), the published play interfaces, the chosen characters with what belongs to them, and `system.json`. It changes nothing in
 the world and never writes into a folder that has files. A token in SHRECKNET_TOKEN is used instead of a sign-in.
 The way there: Documentation/Engineering/ADDING_A_GAME_SYSTEM.md
 """
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from install_game_system import ENGINE, PACKAGE_FORMAT, STUDIO, Http, Package, Stop, choose_world, sign_in  # noqa: E402
+from install_game_system import ENGINE, KINDS, PACKAGE_FORMAT, STUDIO, Http, Package, Stop, choose_world, sign_in  # noqa: E402
 
 # (method, path, body=None, query=None) -> the answer's bytes
 Fetch = Callable[..., bytes]
@@ -35,8 +37,11 @@ class Exporter:
         if folder.exists() and any(folder.iterdir()):
             raise Stop(f"{folder} has files already. Choose a new folder. Nothing was written.")
         # Everything is fetched before the first file is written, so a failure leaves no half package.
-        files = {"system.json": json.dumps({"format": PACKAGE_FORMAT, "name": name, "edition": edition}, indent=2, ensure_ascii=False).encode(),
-                 "blueprints.zip": self.engine("GET", f"{STUDIO}/{self.ontology}/export"), "rules.json": self.rules()}
+        opened = json.loads(self.engine("GET", f"{ENGINE}/ontologies/{self.ontology}/interfaces/export"))["interfaces"]
+        system = {"format": PACKAGE_FORMAT, "name": name, "edition": edition,
+                  "default_interfaces": [item["document"]["key"] for item in opened if item["is_default"]]}
+        files = {"system.json": _text(system), "blueprints.zip": without_documents(self.engine("GET", f"{STUDIO}/{self.ontology}/export")),
+                 "rules.json": self.rules(), **{f"play-interfaces/{item['document']['key']}.json": _text(item["document"]) for item in opened}}
         for alias in characters or []:
             file = "characters/" + (re.sub(r"[^\w]+", "-", alias.lower()).strip("-") or "character") + ".json"
             if file in files:
@@ -46,7 +51,7 @@ class Exporter:
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
             (folder / path).write_bytes(content)
         package = Package(folder)  # reads it as the installer will
-        self.say(f"{name}: {len(package.blueprints)} blueprints, {len(package.rules)} rules, {len(package.characters)} characters -> {folder}")
+        self.say(f"{name}: {len(package.blueprints)} blueprints, {len(package.rules)} rules, {len(package.interfaces)} play interfaces, {len(package.characters)} characters -> {folder}")
         return package
 
     def rules(self) -> bytes:
@@ -81,6 +86,22 @@ class Exporter:
         if len(found) != 1:
             raise Stop(f"{len(found)} objects are called \"{alias}\". Nothing was written.")
         return self.net("GET", f"{objects}/{found[0]['id']}/export")
+
+
+def _text(value: object) -> bytes:
+    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+
+
+def without_documents(bundle: bytes) -> bytes:
+    """The blueprint bundle without the documents that the package has as play interfaces."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(bundle)) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            content = old.read(name)
+            if name.startswith("blueprints/"):
+                content = _text({key: value for key, value in json.loads(content).items() if key not in KINDS})
+            new.writestr(name, content)
+    return out.getvalue()
 
 
 def main(argv: list[str] | None = None) -> None:

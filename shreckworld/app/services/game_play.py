@@ -34,7 +34,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.integrations.knowledge_graph import ObjectWriteError, ObjectWriter, write_values
+from app.integrations.knowledge_graph import ObjectsChanger, ObjectWriteError, ObjectWriter, change_batch, write_values
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameExecution, GameRulesetVersion
 from app.schemas.contest import ContestDocument
@@ -159,7 +159,8 @@ def _replayed(session: Session, world: WorldScope, definition_id: str, principal
 def live_run(session: Session, world: WorldScope, definition_id: str, payload: LiveRunCreate,
              principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
              roll: Callable[[int], int] = rules.roll_die,
-             write_object: ObjectWriter = write_values, unknown: Set[str] = frozenset(), leads: bool = False) -> tuple[GameExecution, bool]:
+             write_object: ObjectWriter = write_values, unknown: Set[str] = frozenset(), leads: bool = False,
+             change_objects: ObjectsChanger = change_batch) -> tuple[GameExecution, bool]:
     """Roll a rule in play and write its effects. Returns the record and whether it is new.
 
     `unknown`: objects that players may not know of, see `rules.run_and_log`. It is read after the objects.
@@ -198,7 +199,7 @@ def live_run(session: Session, world: WorldScope, definition_id: str, payload: L
         return existing, False
     if not leads and principal.role not in ROLL_ROLES and calendar.read(session, world.id).approval:
         _hold(session, execution, resolved.objects.values())
-    write_effects(session, execution, resolved.objects.values(), ontology_id, token, write_object)
+    write_effects(session, execution, resolved.objects.values(), ontology_id, token, write_object, change_objects)
     return execution, True
 
 
@@ -225,7 +226,8 @@ def world_rolls(session: Session, world: WorldScope, principal: ShrecknetPrincip
 
 
 def decide(session: Session, world: WorldScope, execution_id: str, add: bool, principal: ShrecknetPrincipal,
-           token: str, read_object: ObjectReader, write_object: ObjectWriter = write_values) -> GameExecution:
+           token: str, read_object: ObjectReader, write_object: ObjectWriter = write_values,
+           change_objects: ObjectsChanger = change_batch) -> GameExecution:
     """A Game Master writes what a roll asked for, on the sheet as it is now, or skips it."""
     _only_game_masters(principal)
     execution = session.get(GameExecution, execution_id, populate_existing=True)
@@ -251,7 +253,7 @@ def decide(session: Session, world: WorldScope, execution_id: str, add: bool, pr
     session.refresh(execution)
     if won != 1:
         raise HTTPException(409, "Nothing of this roll waits for a decision")
-    write_effects(session, execution, objects, world.active_ontology_id, token, write_object)
+    write_effects(session, execution, objects, world.active_ontology_id, token, write_object, change_objects)
     if add and any(execution.effects[index]["status"] in ("conflict", "failed") for index in asked):
         # It can be tried again.
         execution.effects = [{**effect, "status": "waiting"} if index in asked and effect["status"] in ("conflict", "failed")
@@ -295,12 +297,13 @@ def _apply(entry: dict[str, Any], effect: dict[str, Any]) -> bool:
 
 
 def write_effects(session: Session, execution: GameExecution, objects: Iterable[dict[str, Any]],
-                  ontology_id: int, token: str, write_object: ObjectWriter) -> None:
-    """Write a stored live record's `pending` effects, one Knowledge Graph write per object (decision 8).
+                  ontology_id: int, token: str, write_object: ObjectWriter, change_objects: ObjectsChanger = change_batch) -> None:
+    """Write a stored live record's `pending` effects, all of them or none (decision 8).
 
-    Each write sends the changed property entries (stored entry with the effects' slots replaced
-    and their list entries added, changed or removed) at the revision the run read. An effect that
-    the sheet already shows is `unchanged` and needs no write; a 409 marks the object's effects `conflict`, any other refusal `failed`.
+    What changes one object is one Knowledge Graph write, and what changes several is one batch. It sends the changed
+    property entries (stored entry with the effects' slots replaced and their list entries added, changed or removed)
+    at the revisions the run read. An effect that the sheet already shows is `unchanged` and needs no write; a 409
+    marks the others `conflict`, any other refusal `failed`, and then nothing was written.
     """
     effects = [dict(effect) for effect in execution.effects or []]
     by_id = {str(obj["id"]): obj for obj in objects}
@@ -310,6 +313,8 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
             pending.setdefault(effect["object_id"], []).append(index)
     if not pending:
         return
+    writes: list[dict[str, Any]] = []
+    written: dict[str, list[int]] = {}
     for object_id, indexes in pending.items():
         obj = by_id[object_id]
         stored = obj.get("values") or {}
@@ -324,19 +329,26 @@ def write_effects(session: Session, execution: GameExecution, objects: Iterable[
                 continue
             entries[pid] = entry
             changed.append(index)
-        if not entries:
-            continue
-        try:
-            updated = write_object(ontology_id, object_id, token, obj["revision"], entries)
-        except ObjectWriteError as exc:
-            status = "conflict" if exc.conflict else "failed"
-            message = (f"{obj['alias']} changed after the roll read it: nothing was written" if exc.conflict
-                       else str(exc))
-            for index in changed:
-                effects[index].update(status=status, message=message)
-        else:
-            for index in changed:
-                effects[index].update(status="applied", object_revision=updated.revision)
+        if entries:
+            writes.append({"object_id": object_id, "expected_revision": obj["revision"], "values": entries})
+            written[object_id] = changed
+    try:
+        if len(writes) == 1:
+            one = writes[0]
+            updated = [write_object(ontology_id, one["object_id"], token, one["expected_revision"], one["values"])]
+        else:  # a later decision about the same roll is a batch of its own
+            key = f"roll-{execution.id}-{min(min(indexes) for indexes in written.values())}" if writes else ""
+            updated = change_objects(ontology_id, token, {"idempotency_key": key, "changes": writes}) if writes else []
+    except ObjectWriteError as exc:
+        names = " or ".join(by_id[object_id]["alias"] for object_id in written)
+        message = f"{names} changed after the roll read it: nothing was written" if exc.conflict else str(exc)
+        for index in (index for indexes in written.values() for index in indexes):
+            effects[index].update(status="conflict" if exc.conflict else "failed", message=message)
+    else:
+        revisions = {item.id: item.revision for item in updated}
+        for object_id, indexes in written.items():
+            for index in indexes:
+                effects[index].update(status="applied", object_revision=revisions.get(object_id))
     execution.effects = effects
     session.commit()
     session.refresh(execution)

@@ -1,9 +1,12 @@
-"""Procedure document (`shreck-procedure/1`): guided steps that take a stored object through something.
+"""Procedure documents (`shreck-procedure/1` and `/2`): guided steps that take a stored object through something.
 
-A procedure is data on a blueprint entity type (`procedure`), such as a character's winter or a manor's
-year. Its steps are the shared ones of `app.schemas.steps`; new are rolls against a value (`tests`), the two
+A procedure is data on a blueprint entity type (`procedure`), such as a character's yearly training or a
+town's harvest. Its steps are the shared ones of `app.schemas.steps`; new are rolls against a value (`tests`), the two
 about checks (`improve`, `marks`), one chosen thing (`which`), the groups of values they and others use, and
-the linked objects that may change too. It knows no game. `app.services.procedure_engine` works a document out for one run; this module only
+the linked objects that may change too. It knows no game.
+
+Version 2 has no dice convention and needs no period: a roll is a `check`, which calls a Game Rule and goes on from its
+outcome, and `numbers` may have prices. It leaves out `tests`, `improve` and what belongs to them. `app.services.procedure_engine` works a document out for one run; this module only
 checks its shape. Names that the blueprint does not have are reported by the run.
 Canonical design: `Documentation/Architecture/PROCEDURES.md`.
 """
@@ -16,13 +19,14 @@ from pydantic import AfterValidator, Field, model_validator
 
 from app.schemas.creation import Record
 from app.schemas.steps import (
-    MAX_TABLE_DEPTH, ApplyStep, BaseStep, CasesStep, ChoiceStep, DiceText, EntryChange, Expression, FormStep, Help, Key,
+    MAX_TABLE_DEPTH, ApplyStep, BaseStep, CasesStep, Changes, ChoiceStep, DiceText, EntryChange, Expression, FormStep, Help, Key,
     Label, LinkedChange, Name, Need, NumbersStep, Outcome, PickStep, RollStep, RoundsStep, Strict, TableStep, TestResult,
-    Where, check_references, depth, references, unique,
+    Value, Where, check_references, depth, references, unique,
 )
 from shreckrules.dice import parse_dice
 
 PROCEDURE_FORMAT = "shreck-procedure/1"
+PROCEDURE_FORMAT_2 = "shreck-procedure/2"
 MAX_PROCEDURE_CHARS = 1_000_000
 
 Slot = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,59}$")]
@@ -235,6 +239,61 @@ class EachStep(Strict):
     steps: list[InnerStep] = Field(min_length=1, max_length=20)
 
 
+class CheckOutcome(Changes):
+    """What these outcomes of the rule bring."""
+    on: list[Key] = Field(min_length=1, max_length=20)
+    label: Label | None = None
+
+
+class CheckStep(BaseStep):
+    """A Game Rule in play, rolled with the object as it is at this point. The rule only answers: what its outcome
+    changes is said here and is saved with everything else, so a rule that changes sheets itself can't be used.
+
+    `inputs` by the rule's input keys: {"property": name} names a property or gives its value, whichever the input asks for."""
+    kind: Literal["check"]
+    rule: Name
+    inputs: dict[Key, Value] = Field(default_factory=dict, max_length=20)
+    # Vars that keep a value of the rule, by its step or number input.
+    keep: dict[Key, Key] = Field(default_factory=dict, max_length=20)
+    # An outcome that none of them names changes nothing.
+    outcomes: list[CheckOutcome] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _outcomes_once(self):
+        unique("outcome", [key for outcome in self.outcomes for key in outcome.on])
+        return self
+
+
+class PricedNumbersStep(NumbersStep):
+    """`numbers` whose points may buy things at different prices."""
+    # What raising a property by one costs, 1 without it. `{"var": "to"}` in it is the value that is being bought.
+    costs: dict[Name, Expression] = Field(default_factory=dict, max_length=200)
+    # What must be true before a property can be raised.
+    requires: dict[Name, Need] = Field(default_factory=dict, max_length=200)
+    # A var that keeps the points that are left, such as to write them back to the property they came from.
+    left: Key | None = None
+
+    @model_validator(mode="after")
+    def _about_points(self):
+        for name in [*self.costs, *self.requires]:
+            if name not in self.properties:
+                raise ValueError(f"{name!r} is not one of the step's properties")
+        if (self.costs or self.requires or self.left) and self.points is None:
+            raise ValueError("'costs', 'requires' and 'left' are for points")
+        if (self.costs or self.requires) and self.two_sided:
+            raise ValueError("'costs' and 'requires' are for one-sided properties")
+        return self
+
+
+InnerStep2 = Annotated[Union[
+    ChoiceStep, FormStep, PricedNumbersStep, PickStep, RoundsStep, TableStep, RollStep, CasesStep, ApplyStep, MarksStep,
+    WhichStep, CheckStep], Field(discriminator="kind")]
+
+
+class EachStep2(EachStep):
+    steps: list[InnerStep2] = Field(min_length=1, max_length=20)
+
+
 ProcedureStep = Annotated[Union[InnerStep, EachStep], Field(discriminator="kind")]
 
 
@@ -244,6 +303,10 @@ class ProcedurePage(Strict):
     title: Label
     text: Help | None = None
     steps: list[ProcedureStep] = Field(min_length=1, max_length=40)
+
+
+class ProcedurePage2(ProcedurePage):
+    steps: list[Annotated[Union[InnerStep2, EachStep2], Field(discriminator="kind")]] = Field(min_length=1, max_length=40)
 
 
 class Trial(Strict):
@@ -279,7 +342,7 @@ class ProcedureDocument(Strict):
 
     def start_needs_linked(self) -> bool:
         """Whether the linked objects have a say in which period it is and whether a run can start."""
-        return any(_walk([self.period.value, [need.when for need in self.needs]], "linked"))
+        return any(_walk([self.period and self.period.value, [need.when for need in self.needs]], "linked"))
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -332,8 +395,44 @@ class ProcedureDocument(Strict):
                 _lists([one for one in _walk(content["pages"], "linked") if not isinstance(one, str)], "marks")):
             raise ValueError("a check of a linked object needs 'marks', which says where checks are kept")
         rolled = [*tests, *(step.key for step in steps if isinstance(step, TestsStep))]
-        check_references(self, steps, variables=["period"], tests=tests, rolled=rolled)
+        checks = {step.key: {key for outcome in step.outcomes for key in outcome.on} for step in steps if isinstance(step, CheckStep)}
+        check_references(self, steps, variables=self._variables(content), tests=tests, rolled=rolled, more=checks)
         return self
+
+    def _variables(self, _content: dict[str, Any]) -> list[str]:
+        """Vars that no step has to fill."""
+        return ["period"]
+
+
+class ProcedureDocument2(ProcedureDocument):
+    """Guided steps without a dice convention. Without a `period`, how often they can be run is for the interface to say."""
+    format: Literal["shreck-procedure/2"]
+    period: Period | None = None
+    pages: list[ProcedurePage2] = Field(min_length=1, max_length=40)
+
+    def _variables(self, content: dict[str, Any]) -> list[str]:
+        def bought(node: Any) -> int:
+            return sum(key == "var" and value == "to" for key, value in references(node))
+        if bought(content) != sum(bought(costs) for costs in _walk(content["pages"], "costs")):
+            raise ValueError("the var 'to' has a meaning only in 'costs'")
+        return ["to", *(["period"] if self.period else [])]
+
+    @model_validator(mode="after")
+    def _only_what_it_has(self):
+        if self.rerolls is not None or any(group.fumble for group in self.groups):
+            raise ValueError("'rerolls' and 'fumble' belong to the 'tests' of version 1")
+        if self.trials and self.period is None:
+            raise ValueError("'trials' go through one period after the other, so they need a 'period'")
+        return self
+
+
+PROCEDURES: dict[str, type[ProcedureDocument]] = {PROCEDURE_FORMAT: ProcedureDocument, PROCEDURE_FORMAT_2: ProcedureDocument2}
+
+
+def read_procedure(content: Any) -> ProcedureDocument:
+    """A document of either version; ValidationError when it doesn't fit."""
+    form = content.get("format") if isinstance(content, dict) else None
+    return PROCEDURES.get(form if isinstance(form, str) else "", ProcedureDocument).model_validate(content)
 
 
 def _link_ends(node: Any) -> Iterator[str]:

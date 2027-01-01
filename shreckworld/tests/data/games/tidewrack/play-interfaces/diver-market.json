@@ -1,0 +1,86 @@
+{
+ "format": "shreck-interface/1",
+ "key": "diver-market",
+ "title": "Spend pearls",
+ "for": [
+  "Diver"
+ ],
+ "repeat": "any_time",
+ "body": {
+  "format": "shreck-procedure/2",
+  "title": "Spend pearls",
+  "needs": [
+   {
+    "when": {
+     "gt": [
+      {
+       "property": "Pearls"
+      },
+      0
+     ]
+    },
+    "message": "No pearls to spend"
+   }
+  ],
+  "pages": [
+   {
+    "key": "buy",
+    "title": "Buy",
+    "steps": [
+     {
+      "key": "lessons",
+      "kind": "numbers",
+      "title": "Lessons",
+      "points": {
+       "property": "Pearls"
+      },
+      "up_to": true,
+      "left": "left",
+      "properties": [
+       "Lungs",
+       "Hands"
+      ],
+      "limits": [
+       {
+        "max": 5
+       }
+      ],
+      "costs": {
+       "Lungs": 2,
+       "Hands": {
+        "mul": [
+         {
+          "var": "to"
+         },
+         2
+        ]
+       }
+      },
+      "requires": {
+       "Hands": {
+        "when": {
+         "gte": [
+          {
+           "property": "Lungs"
+          },
+          2
+         ]
+        },
+        "message": "First Lungs 2"
+       }
+      }
+     },
+     {
+      "key": "paid",
+      "kind": "apply",
+      "set": {
+       "Pearls": {
+        "var": "left"
+       }
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

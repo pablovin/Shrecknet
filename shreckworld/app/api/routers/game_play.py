@@ -30,6 +30,10 @@ def write_kg_values(ontology_id: int, object_id: str, token: str, expected_revis
     return knowledge_graph.write_values(ontology_id, object_id, token, expected_revision, values, **table)
 
 
+def change_kg_objects(ontology_id: int, token: str, request: dict, **table: int) -> list[knowledge_graph.KnowledgeGraphObject]:
+    return knowledge_graph.change_batch(ontology_id, token, request, **table)
+
+
 router = APIRouter(prefix="/api/v1/game-engine/worlds/{world_id}", tags=["ShreckWorld game engine play"])
 
 
@@ -65,7 +69,8 @@ def live_run(definition_id: str, payload: LiveRunCreate, response: Response, wor
         raise HTTPException(422, "This table plays in another world")
     led = play_table.led_by(session, table.id, principal.user_id) if table is not None else {}
     execution, created = service.live_run(session, world, definition_id, payload, principal, token, partial(read_kg_object, **led),
-                                          write_object=partial(write_kg_values, **led), leads=bool(led))
+                                          write_object=partial(write_kg_values, **led), leads=bool(led),
+                                          change_objects=partial(change_kg_objects, **led))
     if not created:
         response.status_code = status.HTTP_200_OK
     if table is not None and execution.table_id == str(table.id):
@@ -93,7 +98,7 @@ def table_dice(world: WorldScope = Depends(member_world), principal: ShrecknetPr
 def decide(execution_id: str, payload: ExecutionDecision, world: WorldScope = Depends(member_world),
            token: str = Depends(oauth2_scheme), principal: ShrecknetPrincipal = Depends(get_current_user),
            session: Session = Depends(get_db)):
-    return service.decide(session, world, execution_id, payload.add, principal, token, read_kg_object, write_kg_values)
+    return service.decide(session, world, execution_id, payload.add, principal, token, read_kg_object, write_kg_values, change_kg_objects)
 
 
 @router.get("/objects/{object_id}/executions", response_model=ExecutionPage)

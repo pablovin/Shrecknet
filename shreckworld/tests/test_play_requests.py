@@ -253,14 +253,18 @@ def test_a_new_game_master_gets_what_waits(duel):
 
 
 def test_each_side_writes_its_own_sheet(duel, monkeypatch):
-    written = []
+    from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectWriteError
+    written, refused_side = [], []
 
-    def write(_, object_id, token, revision, values, **table):
+    def change(_, token, batch, **table):
         assert not table  # neither side leads the table
-        from app.integrations.knowledge_graph import KnowledgeGraphObject
-        written.append((object_id, token, values[duel.sword]["improvement_mark"]))
-        return KnowledgeGraphObject.model_validate({**duel.objects[object_id], "revision": revision + 1})
-    monkeypatch.setattr("app.api.routers.play_table.write_kg_values", write)
+        if token in refused_side:
+            raise ObjectWriteError("No", conflict=True)
+        (one,) = batch["changes"]
+        if not batch.get("dry_run"):
+            written.append((one["object_id"], token, one["values"][duel.sword]["improvement_mark"]))
+        return [KnowledgeGraphObject.model_validate({**duel.objects[one["object_id"]], "revision": one["expected_revision"] + 1})]
+    monkeypatch.setattr("app.api.routers.play_table.change_kg_objects", change)
     request = duel.ask(to_user_id="4").json()["requests"][0]["id"]
     duel.objects["obj-gawain"]["can_change_values"] = False
     refused = duel.accept("4", request)  # who answers may not change this sheet
@@ -269,3 +273,7 @@ def test_each_side_writes_its_own_sheet(duel, monkeypatch):
     duel.dice.extend([9, 9])
     assert duel.accept("4", request).status_code == 200
     assert written == [("obj-percival", ASKER, True), ("obj-gawain", ANSWERER, True)]
+    refused_side.append(ANSWERER)  # one side's sheet changed meanwhile: the other one's stays as it was, too
+    duel.dice.extend([9, 9])
+    assert duel.accept("4", duel.ask(to_user_id="4").json()["requests"][0]["id"]).status_code == 200
+    assert len(written) == 2

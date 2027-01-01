@@ -1,0 +1,123 @@
+{
+ "format": "shreck-interface/1",
+ "key": "keeper-year",
+ "title": "The long night",
+ "for": [
+  "Keeper"
+ ],
+ "repeat": "once_per_period",
+ "body": {
+  "format": "shreck-procedure/2",
+  "title": "The long night",
+  "text": "Once a year, every light is tended.",
+  "period": {
+   "label": "Night of {period}",
+   "value": {
+    "property": "Year"
+   },
+   "property": "Tended"
+  },
+  "pages": [
+   {
+    "key": "night",
+    "title": "The night",
+    "steps": [
+     {
+      "key": "vigil",
+      "kind": "check",
+      "title": "Keep the light",
+      "rule": "Attempt",
+      "inputs": {
+       "talent": {
+        "property": "Grit"
+       },
+       "hard": {
+        "add": [
+         8,
+         {
+          "property": "Level"
+         }
+        ]
+       }
+      },
+      "keep": {
+       "total": "total"
+      },
+      "outcomes": [
+       {
+        "on": [
+         "lit"
+        ],
+        "label": "The light holds: {total}",
+        "add": {
+         "Level": 1
+        }
+       },
+       {
+        "on": [
+         "dark"
+        ],
+        "label": "The light goes out"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "dawn",
+    "title": "Dawn",
+    "steps": [
+     {
+      "key": "calling",
+      "kind": "cases",
+      "cases": [
+       {
+        "when": {
+         "gte": [
+          {
+           "property": "Level"
+          },
+          2
+         ]
+        },
+        "set": {
+         "Calling": "Warden"
+        }
+       },
+       {
+        "set": {
+         "Calling": "Spark"
+        }
+       }
+      ]
+     },
+     {
+      "key": "learn",
+      "kind": "pick",
+      "title": "What you learned",
+      "when": {
+       "chosen": [
+        "vigil",
+        "lit"
+       ]
+      },
+      "properties": [
+       "Wit",
+       "Grit"
+      ],
+      "add": 1
+     }
+    ]
+   }
+  ],
+  "record": {
+   "list": "Logbook",
+   "field": "what",
+   "values": {
+    "year": {
+     "var": "period"
+    }
+   }
+  }
+ }
+}

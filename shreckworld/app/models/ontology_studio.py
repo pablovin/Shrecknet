@@ -36,7 +36,7 @@ class OntologyEntity(Base):
     creation: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # What an instance can buy, and for how much (app/schemas/market.py); null = no market.
     market: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
-    # A guided sequence that an instance goes through, such as a winter (app/schemas/procedure.py); null = none.
+    # A guided sequence that an instance goes through, such as a yearly training (app/schemas/procedure.py); null = none.
     procedure: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # How two instances meet in a bout, such as a joust (app/schemas/contest.py); null = none.
     contest: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)

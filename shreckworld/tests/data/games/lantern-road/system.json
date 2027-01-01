@@ -1,0 +1,8 @@
+{
+ "format": "shreck-game-system/2",
+ "name": "Lantern Road",
+ "edition": "1",
+ "default_interfaces": [
+  "keeper-sheet"
+ ]
+}

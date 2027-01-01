@@ -122,7 +122,7 @@ class WhichAnswer(AnswerModel):
 ANSWERS: dict[str, type[AnswerModel]] = {
     "choice": ChoiceAnswer, "form": FormAnswer, "numbers": NumbersAnswer, "pick": PickAnswer, "rounds": RoundsAnswer,
     "kit": KitAnswer, "improve": ImproveAnswer, "marks": MarksAnswer, "roll": RollAnswer, "tests": TestsAnswer,
-    "which": WhichAnswer}
+    "which": WhichAnswer, "check": RollAnswer}
 
 
 def bare_key(key: str) -> str:
@@ -272,7 +272,7 @@ def _has_dice(step: Any, method: str) -> bool:
         return bool(step.dice) and (step.dice_methods is None or method in step.dice_methods)
     if step.kind == "numbers":
         return step.dice is not None or isinstance(step.points, str)
-    return step.kind in ("table", "roll", "improve", "tests")
+    return step.kind in ("table", "roll", "improve", "tests", "check")
 
 
 # --- The draft -----------------------------------------------------------------------------
@@ -676,10 +676,14 @@ class Evaluation:
         view.update(points=left, values=[])
         # All limits are those before this step's points, so the order of the properties does not matter.
         limits = {name: self.limits(step, name) for name in step.properties}
+        costs = getattr(step, "costs", {})
+        locked = {name: need.message for name, need in getattr(step, "requires", {}).items() if self.number(need.when) is not True}
         for name in step.properties:
             base, spent, (low, high) = self.get(name, 0), points.get(name, 0), limits[name]
             value = base + spent
-            left -= abs(spent)
+            left -= abs(spent) if name not in costs else sum(self.cost(costs[name], base + at) for at in range(1, spent + 1))
+            if name in locked and spent:
+                view.problem(f"{name}: {locked[name]}", property=name)
             if low is not None and value < low:
                 view.problem(f"{name} must be at least {low}", property=name)
             if high is not None and spent > 0 and value > high:
@@ -690,14 +694,28 @@ class Evaluation:
                 view.problem(f"{name} must be from 0 to {step.two_sided}", property=name)
             self.put(name, value)
             view["values"].append({"property": name, "base": base, "points": spent, "value": value, "min": low,
-                                   "max": high})
+                                   "max": high, **({"cost": self.cost(costs[name], value + 1)} if name in costs else {}),
+                                   **({"locked": locked[name]} if name in locked else {})})
         if step.entries is not None:
             left -= self.buy(step.entries, answer.get("entries") or [])
         view["left"] = left
+        if getattr(step, "left", None):
+            self.draft.vars[step.left] = left
         if left < 0:
             view.problem(f"{points_text(-left)} too many")
         elif left and not step.up_to:
             view.problem(f"{points_text(left)} left")
+
+    def cost(self, price: Any, to: Any) -> Any:
+        """What raising a value by one to `to` costs."""
+        self.draft.vars["to"] = to
+        try:
+            cost = whole(self.number(price))
+        finally:
+            del self.draft.vars["to"]
+        if cost < 0:
+            raise ex.ExpressionError("a price can't be below 0")
+        return cost
 
     def buy(self, pool: doc.EntryPool, wanted: list[dict[str, Any]]) -> int:
         """Add the entries bought with points; returns what they cost."""

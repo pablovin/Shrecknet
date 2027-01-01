@@ -143,15 +143,16 @@ def create_batch(ontology_id: int, token: str, request: dict[str, Any]) -> dict[
         raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc
 
 
-def change_batch(ontology_id: int, token: str, request: dict[str, Any]) -> list[KnowledgeGraphObject]:
+def change_batch(ontology_id: int, token: str, request: dict[str, Any], table_id: int | None = None) -> list[KnowledgeGraphObject]:
     """The same for a request that changes several stored objects: returns those, in the order of `changes`."""
-    raw = _batch(ontology_id, token, request)
+    raw = _batch(ontology_id, token, request, table_id)
     try:
         return [KnowledgeGraphObject.model_validate(item) for item in raw["changes"]]
     except (KeyError, TypeError, ValidationError) as exc:
         raise ObjectWriteError("Invalid Shrecknet Knowledge Graph response") from exc
 
 
-def _batch(ontology_id: int, token: str, request: dict[str, Any]) -> Any:
-    return _send("POST", f"/knowledge-graph/ontologies/{ontology_id}/objects/batch", token, request,
+def _batch(ontology_id: int, token: str, request: dict[str, Any], table_id: int | None = None) -> Any:
+    lent = "" if table_id is None else f"?table_id={table_id}"
+    return _send("POST", f"/knowledge-graph/ontologies/{ontology_id}/objects/batch{lent}", token, request,
                  timeout=10 if request.get("dry_run") else 30)

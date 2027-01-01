@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
-from app.api.routers.game_play import led_table, member_world, write_kg_values
+from app.api.routers.game_play import change_kg_objects, led_table, member_world, write_kg_values
 from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
@@ -33,6 +33,7 @@ class _Call(Call):
                  led: dict[str, int] = Depends(led_table)):
         super().__init__(session, world, principal, token, partial(read_kg_object, **led))
         self.led, self.write_object = led, partial(write_kg_values, **led)
+        self.change_objects = partial(change_kg_objects, **led)
 
     def get(self, hunt_id: str):
         row = service.get(self.session, self.world, hunt_id)

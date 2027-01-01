@@ -1,0 +1,877 @@
+[
+ {
+  "key": "d20-roll-under",
+  "name": "Unopposed Roll",
+  "description": "Roll 1d20 against a characteristic: equal is a critical, 20 a fumble, below a success, otherwise a failure. Above 20, the excess is added to the roll and a total of 20 or more is a critical (a target of 20 or more never fumbles).",
+  "document": {
+   "format": "shreck-rule/1",
+   "inputs": [
+    {
+     "key": "character",
+     "kind": "object",
+     "label": "Character"
+    },
+    {
+     "key": "characteristic",
+     "kind": "property",
+     "label": "Characteristic",
+     "object": "character",
+     "semantic_type": "Characteristic"
+    }
+   ],
+   "steps": [
+    {
+     "id": "target",
+     "op": "read",
+     "property": "characteristic",
+     "slot": "current_value"
+    },
+    {
+     "id": "roll",
+     "op": "roll",
+     "count": 1,
+     "sides": 20
+    },
+    {
+     "id": "total",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "roll"
+       },
+       {
+        "max": [
+         {
+          "sub": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "key": "critical",
+     "label": "Critical",
+     "when": {
+      "or": [
+       {
+        "eq": [
+         {
+          "var": "roll"
+         },
+         {
+          "var": "target"
+         }
+        ]
+       },
+       {
+        "and": [
+         {
+          "gte": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         {
+          "gte": [
+           {
+            "var": "total"
+           },
+           20
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "fumble",
+     "label": "Fumble",
+     "when": {
+      "eq": [
+       {
+        "var": "roll"
+       },
+       20
+      ]
+     }
+    },
+    {
+     "key": "success",
+     "label": "Success",
+     "when": {
+      "lt": [
+       {
+        "var": "roll"
+       },
+       {
+        "var": "target"
+       }
+      ]
+     }
+    },
+    {
+     "key": "failure",
+     "label": "Failure"
+    }
+   ]
+  }
+ },
+ {
+  "key": "d20-opposed",
+  "name": "Opposed Roll",
+  "description": "A character and an opponent each roll 1d20 against a skill plus a modifier. If both fail, nobody wins; otherwise the better result wins (critical over success), and between two successes the higher total wins; two criticals tie. Each side's excess over 20 is added to its own roll, as in the Unopposed Roll.",
+  "document": {
+   "format": "shreck-rule/1",
+   "inputs": [
+    {
+     "key": "character",
+     "kind": "object",
+     "label": "Character"
+    },
+    {
+     "key": "opponent",
+     "kind": "object",
+     "label": "Opponent"
+    },
+    {
+     "key": "character_skill",
+     "kind": "property",
+     "label": "Character's skill",
+     "object": "character",
+     "semantic_type": "Skill"
+    },
+    {
+     "key": "opponent_skill",
+     "kind": "property",
+     "label": "Opponent's skill",
+     "object": "opponent",
+     "semantic_type": "Skill"
+    },
+    {
+     "key": "character_modifier",
+     "kind": "number",
+     "label": "Character's modifier",
+     "default": 0,
+     "min": -20,
+     "max": 20
+    },
+    {
+     "key": "opponent_modifier",
+     "kind": "number",
+     "label": "Opponent's modifier",
+     "default": 0,
+     "min": -20,
+     "max": 20
+    }
+   ],
+   "steps": [
+    {
+     "id": "character_value",
+     "op": "read",
+     "property": "character_skill"
+    },
+    {
+     "id": "opponent_value",
+     "op": "read",
+     "property": "opponent_skill"
+    },
+    {
+     "id": "character_target",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "character_value"
+       },
+       {
+        "var": "character_modifier"
+       }
+      ]
+     }
+    },
+    {
+     "id": "opponent_target",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "opponent_value"
+       },
+       {
+        "var": "opponent_modifier"
+       }
+      ]
+     }
+    },
+    {
+     "id": "character_roll",
+     "op": "roll",
+     "count": 1,
+     "sides": 20
+    },
+    {
+     "id": "opponent_roll",
+     "op": "roll",
+     "count": 1,
+     "sides": 20
+    },
+    {
+     "id": "character_total",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "character_roll"
+       },
+       {
+        "max": [
+         {
+          "sub": [
+           {
+            "var": "character_target"
+           },
+           20
+          ]
+         },
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "opponent_total",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "opponent_roll"
+       },
+       {
+        "max": [
+         {
+          "sub": [
+           {
+            "var": "opponent_target"
+           },
+           20
+          ]
+         },
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "character_rank",
+     "op": "compute",
+     "expr": {
+      "if": [
+       {
+        "or": [
+         {
+          "eq": [
+           {
+            "var": "character_roll"
+           },
+           {
+            "var": "character_target"
+           }
+          ]
+         },
+         {
+          "and": [
+           {
+            "gte": [
+             {
+              "var": "character_target"
+             },
+             20
+            ]
+           },
+           {
+            "gte": [
+             {
+              "var": "character_total"
+             },
+             20
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       3,
+       {
+        "if": [
+         {
+          "eq": [
+           {
+            "var": "character_roll"
+           },
+           20
+          ]
+         },
+         0,
+         {
+          "if": [
+           {
+            "lt": [
+             {
+              "var": "character_roll"
+             },
+             {
+              "var": "character_target"
+             }
+            ]
+           },
+           2,
+           1
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "opponent_rank",
+     "op": "compute",
+     "expr": {
+      "if": [
+       {
+        "or": [
+         {
+          "eq": [
+           {
+            "var": "opponent_roll"
+           },
+           {
+            "var": "opponent_target"
+           }
+          ]
+         },
+         {
+          "and": [
+           {
+            "gte": [
+             {
+              "var": "opponent_target"
+             },
+             20
+            ]
+           },
+           {
+            "gte": [
+             {
+              "var": "opponent_total"
+             },
+             20
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       3,
+       {
+        "if": [
+         {
+          "eq": [
+           {
+            "var": "opponent_roll"
+           },
+           20
+          ]
+         },
+         0,
+         {
+          "if": [
+           {
+            "lt": [
+             {
+              "var": "opponent_roll"
+             },
+             {
+              "var": "opponent_target"
+             }
+            ]
+           },
+           2,
+           1
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "key": "both_fail",
+     "label": "Both fail",
+     "when": {
+      "and": [
+       {
+        "lt": [
+         {
+          "var": "character_rank"
+         },
+         2
+        ]
+       },
+       {
+        "lt": [
+         {
+          "var": "opponent_rank"
+         },
+         2
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "character_wins",
+     "label": "Character wins",
+     "when": {
+      "or": [
+       {
+        "gt": [
+         {
+          "var": "character_rank"
+         },
+         {
+          "var": "opponent_rank"
+         }
+        ]
+       },
+       {
+        "and": [
+         {
+          "eq": [
+           {
+            "var": "character_rank"
+           },
+           2
+          ]
+         },
+         {
+          "eq": [
+           {
+            "var": "opponent_rank"
+           },
+           2
+          ]
+         },
+         {
+          "gt": [
+           {
+            "var": "character_total"
+           },
+           {
+            "var": "opponent_total"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "opponent_wins",
+     "label": "Opponent wins",
+     "when": {
+      "or": [
+       {
+        "gt": [
+         {
+          "var": "opponent_rank"
+         },
+         {
+          "var": "character_rank"
+         }
+        ]
+       },
+       {
+        "and": [
+         {
+          "eq": [
+           {
+            "var": "opponent_rank"
+           },
+           2
+          ]
+         },
+         {
+          "eq": [
+           {
+            "var": "character_rank"
+           },
+           2
+          ]
+         },
+         {
+          "gt": [
+           {
+            "var": "opponent_total"
+           },
+           {
+            "var": "character_total"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "tie",
+     "label": "Tie"
+    }
+   ]
+  }
+ },
+ {
+  "key": "d20-mount-roll",
+  "name": "Horse Roll",
+  "description": "Roll 1d20 against a characteristic of the character's horse (linked through 'rides') plus a modifier, with the outcomes of the Unopposed Roll (targets above 20 included).",
+  "document": {
+   "format": "shreck-rule/1",
+   "inputs": [
+    {
+     "key": "character",
+     "kind": "object",
+     "label": "Character"
+    },
+    {
+     "key": "horse",
+     "kind": "linked",
+     "label": "Horse",
+     "object": "character",
+     "relationship": "rides"
+    },
+    {
+     "key": "characteristic",
+     "kind": "property",
+     "label": "Horse's characteristic",
+     "object": "horse",
+     "semantic_type": "Characteristic"
+    },
+    {
+     "key": "modifier",
+     "kind": "number",
+     "label": "Modifier",
+     "default": 0,
+     "min": -20,
+     "max": 20
+    }
+   ],
+   "steps": [
+    {
+     "id": "value",
+     "op": "read",
+     "property": "characteristic"
+    },
+    {
+     "id": "target",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "value"
+       },
+       {
+        "var": "modifier"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roll",
+     "op": "roll",
+     "count": 1,
+     "sides": 20
+    },
+    {
+     "id": "total",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "roll"
+       },
+       {
+        "max": [
+         {
+          "sub": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "key": "critical",
+     "label": "Critical",
+     "when": {
+      "or": [
+       {
+        "eq": [
+         {
+          "var": "roll"
+         },
+         {
+          "var": "target"
+         }
+        ]
+       },
+       {
+        "and": [
+         {
+          "gte": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         {
+          "gte": [
+           {
+            "var": "total"
+           },
+           20
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "fumble",
+     "label": "Fumble",
+     "when": {
+      "eq": [
+       {
+        "var": "roll"
+       },
+       20
+      ]
+     }
+    },
+    {
+     "key": "success",
+     "label": "Success",
+     "when": {
+      "lt": [
+       {
+        "var": "roll"
+       },
+       {
+        "var": "target"
+       }
+      ]
+     }
+    },
+    {
+     "key": "failure",
+     "label": "Failure"
+    }
+   ]
+  }
+ },
+ {
+  "key": "d20-skill-check",
+  "name": "Skill Roll with experience check",
+  "description": "Roll 1d20 against a skill plus a modifier, with the outcomes of the Unopposed Roll. A success or a critical marks the skill's experience check (the 'improvement_mark' slot) on the sheet. Targets above 20 work as in the Unopposed Roll.",
+  "document": {
+   "format": "shreck-rule/1",
+   "inputs": [
+    {
+     "key": "character",
+     "kind": "object",
+     "label": "Character"
+    },
+    {
+     "key": "skill",
+     "kind": "property",
+     "label": "Skill",
+     "object": "character",
+     "semantic_type": "Skill"
+    },
+    {
+     "key": "modifier",
+     "kind": "number",
+     "label": "Modifier",
+     "default": 0,
+     "min": -20,
+     "max": 20
+    }
+   ],
+   "steps": [
+    {
+     "id": "value",
+     "op": "read",
+     "property": "skill"
+    },
+    {
+     "id": "target",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "value"
+       },
+       {
+        "var": "modifier"
+       }
+      ]
+     }
+    },
+    {
+     "id": "roll",
+     "op": "roll",
+     "count": 1,
+     "sides": 20
+    },
+    {
+     "id": "total",
+     "op": "compute",
+     "expr": {
+      "add": [
+       {
+        "var": "roll"
+       },
+       {
+        "max": [
+         {
+          "sub": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "outcomes": [
+    {
+     "key": "critical",
+     "label": "Critical",
+     "when": {
+      "or": [
+       {
+        "eq": [
+         {
+          "var": "roll"
+         },
+         {
+          "var": "target"
+         }
+        ]
+       },
+       {
+        "and": [
+         {
+          "gte": [
+           {
+            "var": "target"
+           },
+           20
+          ]
+         },
+         {
+          "gte": [
+           {
+            "var": "total"
+           },
+           20
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     "effects": [
+      {
+       "op": "set",
+       "property": "skill",
+       "slot": "improvement_mark",
+       "value": true
+      }
+     ]
+    },
+    {
+     "key": "fumble",
+     "label": "Fumble",
+     "when": {
+      "eq": [
+       {
+        "var": "roll"
+       },
+       20
+      ]
+     }
+    },
+    {
+     "key": "success",
+     "label": "Success",
+     "when": {
+      "lt": [
+       {
+        "var": "roll"
+       },
+       {
+        "var": "target"
+       }
+      ]
+     },
+     "effects": [
+      {
+       "op": "set",
+       "property": "skill",
+       "slot": "improvement_mark",
+       "value": true
+      }
+     ]
+    },
+    {
+     "key": "failure",
+     "label": "Failure"
+    }
+   ]
+  }
+ }
+]

@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Puts a game system into one of your worlds: its blueprints with their documents, its rules in play, and its example characters.
+"""Puts a game system into one of your worlds: its blueprints, its rules in play, its play interfaces, and its example characters.
 
     python scripts/install_game_system.py <package folder> [--world NAME] [--yes]
 
 Needs Python 3.10+ and nothing else, an administrator account, and running Shrecknet and ShreckWorld. A package is a folder:
 
-    system.json       {"format": "shreck-game-system/1", "name": "Rust and Rain", "edition": "1", "ruleset"?: "..."}
-    blueprints.zip    a blueprint bundle (or blueprints.json, the same as one document)
-    rules.json        a rule pack (optional)
-    characters/*.json exported Knowledge Graph objects, one main object each (optional)
+    system.json            {"format": "shreck-game-system/2", "name": "Rust and Rain", "edition": "1", "ruleset"?: "...",
+                            "default_interfaces"?: ["drifter-sheet"]}
+    blueprints.zip         a blueprint bundle (or blueprints.json, the same as one document)
+    rules.json             a rule pack (optional)
+    play-interfaces/*.json sheets, guided steps and the other documents people open, one `shreck-interface/1` each (optional)
+    characters/*.json      exported Knowledge Graph objects, one main object each (optional)
+
+A package of format shreck-game-system/1 has these documents in its blueprints instead. It can still be installed.
 
 Everything is matched by name. What the world lacks is added; before anything that the world already has is replaced the script asks
 (--yes answers every question with yes). Running it again is safe. A token in SHRECKNET_TOKEN is used instead of a sign-in.
@@ -28,10 +32,13 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-PACKAGE_FORMAT = "shreck-game-system/1"
+PACKAGE_FORMAT = "shreck-game-system/2"
+READABLE_FORMATS = ("shreck-game-system/1", PACKAGE_FORMAT)
 STUDIO, ENGINE = "/api/v1/ontology-studio/worlds", "/api/v1/game-engine"
 DOCUMENTS = {"sheet_layout": "sheet layout", "creation": "character creation", "market": "market", "procedure": "guided steps",
              "contest": "contests", "hunt": "hunts", "play_table": "table statuses"}
+# The kind of play interface that a blueprint's document is.
+KINDS = {"sheet_layout": "sheet", "creation": "creation", "market": "market", "procedure": "guided", "contest": "contest", "hunt": "hunt"}
 DEFINITION_FIELDS = ("data_type", "cardinality", "semantic_type", "value_schema", "definition")
 
 # (method, path, body=None, query=None, upload=None) -> the answer's JSON; upload is (file, form fields)
@@ -90,8 +97,8 @@ class Package:
                 raise Stop(f"Can't read {file}: {error}") from error
 
         system = read(folder / "system.json")
-        if not isinstance(system, dict) or system.get("format") != PACKAGE_FORMAT or not system.get("name"):
-            raise Stop(f"system.json needs \"format\": \"{PACKAGE_FORMAT}\" and a \"name\".")
+        if not isinstance(system, dict) or system.get("format") not in READABLE_FORMATS or not system.get("name"):
+            raise Stop(f"system.json needs \"format\": \"{PACKAGE_FORMAT}\" (or {READABLE_FORMATS[0]}) and a \"name\".")
         self.name, self.edition = system["name"], str(system.get("edition") or "1")
         self.ruleset = system.get("ruleset") or self.name
         self.bundle = next((folder / name for name in ("blueprints.zip", "blueprints.json") if (folder / name).is_file()), None)
@@ -107,6 +114,12 @@ class Package:
             self.blueprints = read(self.bundle)["blueprints"]
         self.rule_file = folder / "rules.json"
         self.rules = read(self.rule_file)["rules"] if self.rule_file.is_file() else []
+        defaults = system.get("default_interfaces") or []
+        self.interfaces = [read(file) for file in sorted((folder / "play-interfaces").glob("*.json"))]
+        if any(not isinstance(item, dict) or not item.get("key") or not item.get("for") or not isinstance(item.get("body"), dict) for item in self.interfaces):
+            raise Stop("Every file in play-interfaces needs a \"key\", a \"for\" and a \"body\".")
+        # The first one that is published for a type opens by itself there.
+        self.interfaces.sort(key=lambda item: item["key"] not in defaults)
         self.characters = [read(file) for file in sorted((folder / "characters").glob("*.json"))]
 
 
@@ -121,7 +134,7 @@ class Installer:
                  say: Callable[[str], None] = print):
         self.package, self.world, self.net, self.engine, self.ask, self.say = package, world, shrecknet, shreckworld, ask, say
         self.ontology = world["active_ontology_id"]
-        self.studio = f"{STUDIO}/{self.ontology}"
+        self.studio, self.interfaces_path = f"{STUDIO}/{self.ontology}", f"{ENGINE}/ontologies/{self.ontology}/interfaces"
         self.types: dict[str, str] = {}
         self.here: dict[str, set[str]] = {}
 
@@ -129,6 +142,8 @@ class Installer:
         self.blueprints()
         if self.package.rules:
             self.put_in_play(self.rules())
+        if self.package.interfaces:
+            self.interfaces()
         for character in self.package.characters:
             self.character(character)
 
@@ -152,12 +167,24 @@ class Installer:
             self.say("Kept. The sheet, rules and guided steps may not fit them.")
             return
         for _, path, fields in changes:
-            graph = self.engine("PATCH", self.studio + path, {"expected_revision": graph["revision"], **fields})
+            if path.startswith("/interfaces/"):
+                self.publish_interface(self.engine("GET", self.interfaces_path + path.removeprefix("/interfaces")), fields)
+            else:
+                graph = self.engine("PATCH", self.studio + path, {"expected_revision": graph["revision"], **fields})
         self.say("Replaced.")
 
     def differences(self, graph: dict) -> list[tuple[str, str, dict]]:
         """What the world has in another version: (what, path, fields), the properties before the documents that name them."""
         properties, documents = [], []
+        # Where people open play interfaces, a document that differs is changed there: the blueprint's own doesn't count any more.
+        about = self.engine("GET", self.interfaces_path) if any(theirs.get(key) for theirs in self.package.blueprints for key in KINDS) else {"items": []}
+        opened = [item for item in about["items"] if item["enabled"] and item["published_number"] is not None]
+        opened.sort(key=lambda item: not item["is_default"])
+
+        def place(entity: dict, key: str, document: dict) -> tuple[str, dict]:
+            item = next((item for item in opened if item["kind"] == KINDS.get(key) and any(_same(name, entity["name"]) for name in item["for"])), None)
+            return (f"/interfaces/{item['id']}", {"body": document}) if item else (f"/entities/{entity['id']}", {key: document})
+
         for theirs in self.package.blueprints:
             entity = next(item for item in graph["entities"] if _same(item["name"], theirs["name"]))
             for new in theirs.get("properties", []):
@@ -165,7 +192,7 @@ class Installer:
                 fields = {key: new[key] for key in DEFINITION_FIELDS if key in new and (new[key] or None) != (old.get(key) or None)}
                 if fields:
                     properties.append((f"{entity['name']}: {old['name']}", f"/properties/{old['id']}", fields))
-            documents += [(f"{entity['name']}: {label}", f"/entities/{entity['id']}", {key: theirs[key]})
+            documents += [(f"{entity['name']}: {label}", *place(entity, key, theirs[key]))
                           for key, label in DOCUMENTS.items() if theirs.get(key) and entity.get(key) != theirs[key]]
         return properties + documents
 
@@ -234,6 +261,44 @@ class Installer:
         revision = entry["definition_revision"]
         self.engine("POST", path + "/approve", query={"expected_revision": revision})
         return self.engine("POST", path + "/publish", {"expected_revision": revision, "supersedes_version_id": latest and latest["id"]})
+
+    # ---- play interfaces
+
+    def interfaces(self) -> None:
+        """Publishes what the world lacks, by key, and offers the package's version of the others."""
+        about = self.engine("GET", self.interfaces_path)
+        if about["source"] == "blueprint":
+            self.say("This world was switched back to its blueprint's own documents, so nobody can open play interfaces until it is switched again.")
+        here = {item["key"]: item for item in about["items"]}
+        added, stale = [], []
+        for document in self.package.interfaces:
+            item = here.get(document["key"])
+            if item is None:
+                self.publish_interface(self.engine("POST", self.interfaces_path, {"document": document}), document)
+                added.append(document["title"])
+                continue
+            item = self.engine("GET", f"{self.interfaces_path}/{item['id']}")
+            if item["published"] != document:
+                stale.append((item, document))
+        self.say("Play interfaces added: " + (", ".join(added) or "none, they are all here"))
+        if not stale:
+            return
+        self.say("The world has another version of the play interfaces: " + ", ".join(item["title"] for item, _ in stale))
+        if not self.ask("Replace them with the package's version? Earlier versions stay in their history."):
+            self.say("Kept.")
+            return
+        for item, document in stale:
+            self.publish_interface(item, document)
+        self.say("Replaced.")
+
+    def publish_interface(self, item: dict, fields: dict) -> None:
+        document = {**(item["published"] or item["draft"]), **fields} if "format" not in fields else fields
+        path = f"{self.interfaces_path}/{item['id']}"
+        if item["draft"] != document:
+            item = self.engine("PUT", path, {"document": document, "expected_revision": item["revision"]})
+        item = self.engine("POST", path + "/publish", {"expected_revision": item["revision"]})
+        for problem in item["problems"]:
+            self.say(f"  {item['title']}: {problem['message']}")
 
     # ---- characters
 

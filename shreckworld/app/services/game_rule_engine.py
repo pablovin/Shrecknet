@@ -40,7 +40,7 @@ MAX_SEMANTIC_TYPES = 10
 CURRENT_VALUE = "current_value"
 # Value slot types an effect can set (the property's `data_type` for `current_value`, else the
 # slot's `value_schema` type).
-SETTABLE_TYPES = {"integer", "number", "boolean"}
+SETTABLE_TYPES = {"integer", "number", "boolean", "text"}
 LIST_EFFECTS = {"add", "change", "remove"}
 # What an effect can write into an entry about another input, and the type of field that holds it: a
 # property input's id (the entry then aims at that property, as `sum` matches it) or its name, or a text
@@ -356,8 +356,18 @@ class _Validator:
                     self.error(where, f"{prop}.{slot} is already set by this outcome")
                 targets.add((prop, slot))
             if "value" in effect:
-                if self.expression(f"{where}.value", effect["value"], variables) == DICE:
-                    self.error(f"{where}.value", "Must be a number or a condition")
+                self.set_value(f"{where}.value", effect["value"], variables)
+
+    def set_value(self, path: str, value: Any, variables: Mapping[str, str | None]) -> None:
+        """What `set` writes: an expression, a text as it is, or `{"text": <text input>}`."""
+        if isinstance(value, str):
+            if not value.strip() or len(value) > MAX_ENTRY_TEXT:
+                self.error(path, f"Must be non-empty text of at most {MAX_ENTRY_TEXT} characters")
+        elif (reference(value) or ("",))[0] == "text":
+            if self.named(value["text"]).get("kind") != "text":
+                self.error(f"{path}.text", "Must name a text input")
+        elif self.expression(path, value, variables) == DICE:
+            self.error(path, "Must be a number, a condition or text")
 
     def list_effect(self, path: str, effect: Mapping[str, Any], variables: Mapping[str, str | None]) -> None:
         op = effect["op"]
@@ -437,6 +447,14 @@ class _Validator:
             self.error(f"{path}.field", "Must match ^[a-z][a-z0-9_]{0,39}$")
         if "where" in step:
             self.where(f"{path}.where", step["where"], references=True)
+
+    def at_least(self, path: str, step: Mapping[str, Any], variables: Mapping[str, str | None]) -> None:
+        """A dice pool: the step's value is how many of its dice show at least this number."""
+        if "at_least" in step:
+            if self.expression(f"{path}.at_least", step["at_least"], variables) not in (NUMBER, None):
+                self.error(f"{path}.at_least", "Must be a number")
+            if "keep" in step:
+                self.error(f"{path}.keep", "Can't be combined with 'at_least', which counts every die")
 
     def entity_ids(self, path: str, item: Mapping[str, Any]) -> None:
         ids = item.get("entity_ids")
@@ -682,12 +700,14 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
         elif op == "sum":
             v.sum(path, step)
         elif op == "roll" and "dice" in step:
-            v.keys(path, step, {"id", "op", "dice"}, {"id", "op", "dice"})
+            v.keys(path, step, {"id", "op", "dice", "at_least"}, {"id", "op", "dice"})
+            v.at_least(path, step, variables)
             rolled = v.expression(f"{path}.dice", step["dice"], variables)
             if rolled is not None and rolled != DICE:
                 v.error(f"{path}.dice", "Must be dice, such as a value read as dice or {\"dice\": [2, 6]}")
         elif op == "roll":
-            v.keys(path, step, {"id", "op", "count", "sides", "keep"}, {"id", "op", "count", "sides"})
+            v.keys(path, step, {"id", "op", "count", "sides", "keep", "at_least"}, {"id", "op", "count", "sides"})
+            v.at_least(path, step, variables)
             count, sides = step.get("count"), step.get("sides")
             count_ok = isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= MAX_DICE
             if "count" in step and not count_ok:
@@ -1526,7 +1546,11 @@ class _Runner:
                                        f"(set by the outcome {outcome['key']!r})")
                 if kind not in SETTABLE_TYPES or (slot == CURRENT_VALUE and prop.get("cardinality") == "many"):
                     raise RuleRunError(f"A rule can't set {prop['name']} ({slot}): it holds "
-                                       f"{kind or 'untyped'} values, not numbers or true/false")
+                                       f"{kind or 'untyped'} values, not numbers, text or true/false")
+                given = effect["value"]
+                if (kind == "text") != (isinstance(given, str) or (reference(given) or ("",))[0] == "text"):
+                    raise RuleRunError(f"{prop['name']} ({slot}) holds {kind} values: the outcome {outcome['key']!r} "
+                                       "writes another kind")
                 calculated = objects[by_key[effect["property"]]["object"]].get("calculated") or []
                 if any(item.get("calculated") and item.get("slot") == slot
                        and item.get("property_id") == resolved[effect["property"]]["property_id"] for item in calculated):
@@ -1567,7 +1591,13 @@ class _Runner:
                 continue
             slot = effect.get("slot", CURRENT_VALUE)
             entry = (obj.get("values") or {}).get(pid)
-            value = _safe_evaluate(effect["value"], variables, where)
+            given = effect["value"]
+            if (reference(given) or ("",))[0] == "text":
+                value = resolved[given["text"]]["value"]
+                if value is None:
+                    continue  # nothing was typed, so nothing changes
+            else:
+                value = given if isinstance(given, str) else _safe_evaluate(given, variables, where)
             record = {**target, "slot": slot, "previous": entry.get(slot) if isinstance(entry, Mapping) else None,
                       "value": value, "status": "pending"}
             problem = _slot_fit(_slot_type(prop, slot), value)
@@ -1635,11 +1665,12 @@ class _Runner:
                 value = self.read(step, objects, by_key, resolved, chosen, variables, prefix)
             elif op == "sum":
                 value = self.sum(step, objects, by_key, resolved, chosen, prefix)
-            elif op == "roll" and "dice" in step:
-                value = self.roll_dice(_safe_evaluate(step["dice"], variables, f"Step {prefix + step_id!r}"),
-                                       prefix + step_id)
             elif op == "roll":
-                value = self.roll(step, prefix + step_id)
+                where = f"Step {prefix + step_id!r}"
+                value = (self.roll_dice(_safe_evaluate(step["dice"], variables, where), prefix + step_id) if "dice" in step
+                         else self.roll(step, prefix + step_id))
+                if "at_least" in step:
+                    value = self.successes(_safe_evaluate(step["at_least"], variables, where), where)
             elif op == "compute":
                 value = _safe_evaluate(step["expr"], variables, f"Step {prefix + step_id!r}")
             else:
@@ -1762,6 +1793,14 @@ class _Runner:
         self.dice.append(entry)
         return value
 
+    def successes(self, least: int | float, where: str) -> int:
+        """How many of the dice just rolled show at least this."""
+        entry = self.dice[-1]
+        if entry.get("bonus"):
+            raise RuleRunError(f"{where}: dice that are counted can't have a number added to them")
+        entry.update(at_least=least, total=sum(die >= least for die in entry["rolls"]))
+        return entry["total"]
+
     def call(self, step: Mapping[str, Any], objects: Mapping[str, Mapping[str, Any]], properties: Mapping[str, str],
              variables: Mapping[str, Any], prefix: str, depth: int) -> dict[str, Any]:
         """Run a called rule with inputs bound from the caller (decision 14)."""
@@ -1829,166 +1868,86 @@ def run(document: Mapping[str, Any], blueprint: Blueprint, objects: Mapping[str,
 
 # ---------------------------------------------------------------------------------- templates
 
-def _d20_total(roll: str, target: str) -> dict[str, Any]:
-    """The roll plus the target's excess over 20 (Pendragon's critical bonus; 0 for targets up to 20)."""
-    return {"add": [{"var": roll}, {"max": [{"sub": [{"var": target}, 20]}, 0]}]}
-
-
-def _d20_critical(roll: str, target: str, total: str) -> dict[str, Any]:
-    """Pendragon critical: the roll equals the target, or the target is 20 or more and the total reaches 20.
-
-    A target of 20 or more therefore never fumbles: a natural 20 always brings the total to 20 or more.
-    """
-    r, t = {"var": roll}, {"var": target}
-    return {"or": [{"eq": [r, t]}, {"and": [{"gte": [t, 20]}, {"gte": [{"var": total}, 20]}]}]}
-
-
-def _d20_rank(roll: str, target: str, total: str) -> dict[str, Any]:
-    """Pendragon result rank of a d20 roll-under: critical 3, fumble 0, success 2, failure 1."""
-    r, t = {"var": roll}, {"var": target}
-    return {"if": [_d20_critical(roll, target, total), 3,
-                   {"if": [{"eq": [r, 20]}, 0, {"if": [{"lt": [r, t]}, 2, 1]}]}]}
-
+# Starters for an author, each another way to roll. They belong to no game: what a world needs is changed in its copy.
 
 def _modifier(key: str, label: str) -> dict[str, Any]:
     return {"key": key, "kind": "number", "label": label, "default": 0, "min": -20, "max": 20}
 
 
-# The step every single-roll d20 template adds after its roll: the roll plus the target's excess over 20.
-_D20_TOTAL = {"id": "total", "op": "compute", "expr": _d20_total("roll", "target")}
-
-_D20_OUTCOMES = [
-    {"key": "critical", "label": "Critical", "when": _d20_critical("roll", "target", "total")},
-    {"key": "fumble", "label": "Fumble", "when": {"eq": [{"var": "roll"}, 20]}},
-    {"key": "success", "label": "Success", "when": {"lt": [{"var": "roll"}, {"var": "target"}]}},
-    {"key": "failure", "label": "Failure"},
-]
+def _sum(*names: str) -> dict[str, Any]:
+    return {"add": [{"var": name} for name in names]}
 
 
-def _side_wins(side: str, other: str) -> dict[str, Any]:
-    """`side` ranks higher, or both succeed normally and `side`'s total (roll plus critical bonus) is higher."""
-    mine, theirs = {"var": f"{side}_rank"}, {"var": f"{other}_rank"}
-    return {"or": [{"gt": [mine, theirs]},
-                   {"and": [{"eq": [mine, 2]}, {"eq": [theirs, 2]},
-                            {"gt": [{"var": f"{side}_total"}, {"var": f"{other}_total"}]}]}]}
-
+_CHARACTER = {"key": "character", "kind": "object", "label": "Character"}
+_SKILL = {"key": "skill", "kind": "property", "label": "Skill", "object": "character", "semantic_type": "Skill"}
 
 TEMPLATES: list[dict[str, Any]] = [{
-    "key": "d20-roll-under",
-    "name": "Unopposed Roll",
-    "description": "Roll 1d20 against a characteristic: equal is a critical, 20 a fumble, "
-                   "below a success, otherwise a failure. Above 20, the excess is added to the roll and "
-                   "a total of 20 or more is a critical (a target of 20 or more never fumbles).",
+    "key": "die-plus-value",
+    "name": "Skill Roll",
+    "description": "Roll one die and add a skill: reaching the difficulty is a success.",
     "document": {
         "format": RULE_FORMAT,
-        "inputs": [
-            {"key": "character", "kind": "object", "label": "Character"},
-            {"key": "characteristic", "kind": "property", "label": "Characteristic",
-             "object": "character", "semantic_type": "Characteristic"},
-        ],
-        "steps": [
-            {"id": "target", "op": "read", "property": "characteristic", "slot": "current_value"},
-            {"id": "roll", "op": "roll", "count": 1, "sides": 20},
-            _D20_TOTAL,
-        ],
-        "outcomes": _D20_OUTCOMES,
+        "inputs": [_CHARACTER, _SKILL,
+                   {"key": "difficulty", "kind": "number", "label": "Difficulty", "default": 10, "min": 0, "max": 100}],
+        "steps": [{"id": "value", "op": "read", "property": "skill"},
+                  {"id": "roll", "op": "roll", "count": 1, "sides": 20},
+                  {"id": "total", "op": "compute", "expr": _sum("roll", "value")}],
+        "outcomes": [{"key": "success", "label": "Success", "when": {"gte": [{"var": "total"}, {"var": "difficulty"}]}},
+                     {"key": "failure", "label": "Failure"}],
     },
 }, {
-    "key": "d20-opposed",
+    "key": "roll-under",
+    "name": "Roll Under",
+    "description": "Roll one die against a skill: a success when the die shows the skill's value or less.",
+    "document": {
+        "format": RULE_FORMAT,
+        "inputs": [_CHARACTER, _SKILL, _modifier("modifier", "Modifier")],
+        "steps": [{"id": "value", "op": "read", "property": "skill"},
+                  {"id": "target", "op": "compute", "expr": _sum("value", "modifier")},
+                  {"id": "roll", "op": "roll", "count": 1, "sides": 20}],
+        "outcomes": [{"key": "success", "label": "Success", "when": {"lte": [{"var": "roll"}, {"var": "target"}]}},
+                     {"key": "failure", "label": "Failure"}],
+    },
+}, {
+    "key": "dice-pool",
+    "name": "Dice Pool",
+    "description": "Roll as many dice as the skill says and count those that show enough.",
+    "document": {
+        "format": RULE_FORMAT,
+        "inputs": [_CHARACTER, _SKILL,
+                   {"key": "shows", "kind": "number", "label": "A die counts from", "default": 5, "min": 1, "max": 6},
+                   {"key": "needed", "kind": "number", "label": "Successes needed", "default": 1, "min": 1, "max": 100}],
+        "steps": [{"id": "dice", "op": "read", "property": "skill"},
+                  {"id": "successes", "op": "roll", "dice": {"dice": [{"var": "dice"}, 6]}, "at_least": {"var": "shows"}}],
+        "outcomes": [{"key": "success", "label": "Success", "when": {"gte": [{"var": "successes"}, {"var": "needed"}]}},
+                     {"key": "failure", "label": "Failure"}],
+    },
+}, {
+    "key": "opposed-roll",
     "name": "Opposed Roll",
-    "description": "A character and an opponent each roll 1d20 against a skill plus a modifier. If both "
-                   "fail, nobody wins; otherwise the better result wins (critical over success), and "
-                   "between two successes the higher total wins; two criticals tie. Each side's excess "
-                   "over 20 is added to its own roll, as in the Unopposed Roll.",
+    "description": "A character and an opponent each roll one die and add a skill. The higher total wins.",
     "document": {
         "format": RULE_FORMAT,
-        "inputs": [
-            {"key": "character", "kind": "object", "label": "Character"},
-            {"key": "opponent", "kind": "object", "label": "Opponent"},
-            {"key": "character_skill", "kind": "property", "label": "Character's skill",
-             "object": "character", "semantic_type": "Skill"},
-            {"key": "opponent_skill", "kind": "property", "label": "Opponent's skill",
-             "object": "opponent", "semantic_type": "Skill"},
-            _modifier("character_modifier", "Character's modifier"),
-            _modifier("opponent_modifier", "Opponent's modifier"),
-        ],
-        "steps": [
-            {"id": "character_value", "op": "read", "property": "character_skill"},
-            {"id": "opponent_value", "op": "read", "property": "opponent_skill"},
-            {"id": "character_target", "op": "compute",
-             "expr": {"add": [{"var": "character_value"}, {"var": "character_modifier"}]}},
-            {"id": "opponent_target", "op": "compute",
-             "expr": {"add": [{"var": "opponent_value"}, {"var": "opponent_modifier"}]}},
-            {"id": "character_roll", "op": "roll", "count": 1, "sides": 20},
-            {"id": "opponent_roll", "op": "roll", "count": 1, "sides": 20},
-            {"id": "character_total", "op": "compute", "expr": _d20_total("character_roll", "character_target")},
-            {"id": "opponent_total", "op": "compute", "expr": _d20_total("opponent_roll", "opponent_target")},
-            {"id": "character_rank", "op": "compute",
-             "expr": _d20_rank("character_roll", "character_target", "character_total")},
-            {"id": "opponent_rank", "op": "compute",
-             "expr": _d20_rank("opponent_roll", "opponent_target", "opponent_total")},
-        ],
-        "outcomes": [
-            {"key": "both_fail", "label": "Both fail",
-             "when": {"and": [{"lt": [{"var": "character_rank"}, 2]}, {"lt": [{"var": "opponent_rank"}, 2]}]}},
-            {"key": "character_wins", "label": "Character wins", "when": _side_wins("character", "opponent")},
-            {"key": "opponent_wins", "label": "Opponent wins", "when": _side_wins("opponent", "character")},
-            {"key": "tie", "label": "Tie"},
-        ],
-    },
-}, {
-    "key": "d20-mount-roll",
-    "name": "Horse Roll",
-    "description": "Roll 1d20 against a characteristic of the character's horse (linked through "
-                   "'rides') plus a modifier, with the outcomes of the Unopposed Roll (targets above 20 "
-                   "included).",
-    "document": {
-        "format": RULE_FORMAT,
-        "inputs": [
-            {"key": "character", "kind": "object", "label": "Character"},
-            {"key": "horse", "kind": "linked", "label": "Horse", "object": "character", "relationship": "rides"},
-            {"key": "characteristic", "kind": "property", "label": "Horse's characteristic",
-             "object": "horse", "semantic_type": "Characteristic"},
-            _modifier("modifier", "Modifier"),
-        ],
-        "steps": [
-            {"id": "value", "op": "read", "property": "characteristic"},
-            {"id": "target", "op": "compute", "expr": {"add": [{"var": "value"}, {"var": "modifier"}]}},
-            {"id": "roll", "op": "roll", "count": 1, "sides": 20},
-            _D20_TOTAL,
-        ],
-        "outcomes": _D20_OUTCOMES,
-    },
-}, {
-    "key": "d20-skill-check",
-    "name": "Skill Roll with experience check",
-    "description": "Roll 1d20 against a skill plus a modifier, with the outcomes of the Unopposed Roll. "
-                   "A success or a critical marks the skill's experience check (the 'improvement_mark' "
-                   "slot) on the sheet. Targets above 20 work as in the Unopposed Roll.",
-    "document": {
-        "format": RULE_FORMAT,
-        "inputs": [
-            {"key": "character", "kind": "object", "label": "Character"},
-            {"key": "skill", "kind": "property", "label": "Skill", "object": "character", "semantic_type": "Skill"},
-            _modifier("modifier", "Modifier"),
-        ],
-        "steps": [
-            {"id": "value", "op": "read", "property": "skill"},
-            {"id": "target", "op": "compute", "expr": {"add": [{"var": "value"}, {"var": "modifier"}]}},
-            {"id": "roll", "op": "roll", "count": 1, "sides": 20},
-            _D20_TOTAL,
-        ],
-        "outcomes": [
-            {**outcome, "effects": [{"op": "set", "property": "skill", "slot": "improvement_mark", "value": True}]}
-            if outcome["key"] in {"critical", "success"} else outcome
-            for outcome in _D20_OUTCOMES
-        ],
+        "inputs": [_CHARACTER, {"key": "opponent", "kind": "object", "label": "Opponent"}, _SKILL,
+                   {"key": "opponent_skill", "kind": "property", "label": "Opponent's skill", "object": "opponent",
+                    "semantic_type": "Skill"}],
+        "steps": [{"id": "value", "op": "read", "property": "skill"},
+                  {"id": "opponent_value", "op": "read", "property": "opponent_skill"},
+                  {"id": "roll", "op": "roll", "count": 1, "sides": 20},
+                  {"id": "opponent_roll", "op": "roll", "count": 1, "sides": 20},
+                  {"id": "total", "op": "compute", "expr": _sum("roll", "value")},
+                  {"id": "opponent_total", "op": "compute", "expr": _sum("opponent_roll", "opponent_value")}],
+        "outcomes": [{"key": "character_wins", "label": "The character wins",
+                      "when": {"gt": [{"var": "total"}, {"var": "opponent_total"}]}},
+                     {"key": "opponent_wins", "label": "The opponent wins",
+                      "when": {"lt": [{"var": "total"}, {"var": "opponent_total"}]}},
+                     {"key": "tie", "label": "Tie"}],
     },
 }, {
     "key": "linked-dice-roll",
     "name": "Damage Roll",
     "description": "Roll the dice written in a value of an object the character owns, such as the damage of "
-                   "a weapon (4D6, 2D6+4). Extra D6 adds dice (a critical adds 4 in Pendragon) and the "
+                   "a weapon (4D6, 2D6+4). Extra D6 adds dice and the "
                    "modifier adds points.",
     "document": {
         "format": RULE_FORMAT,

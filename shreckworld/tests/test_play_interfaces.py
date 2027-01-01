@@ -250,14 +250,14 @@ def test_usage_names_every_place(admin, ids):
 ])
 def test_references_say_whose_property_it_is(body, wanted):
     from app.schemas.play_interface import KIND_OF_FORMAT, KINDS
-    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].model.model_validate(body))
+    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].read(body))
     assert {(ref.kind, ref.name, ref.about) for ref in found} == wanted
 
 
 @pytest.mark.parametrize("body", BODIES.values(), ids=BODIES)
 def test_every_reference_leads_to_its_name(body):
     from app.schemas.play_interface import KIND_OF_FORMAT, KINDS
-    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].model.model_validate(body))
+    found = references(KINDS[KIND_OF_FORMAT[body["format"]]].read(body))
     assert found and len({ref.path for ref in found}) == len(found)
     for ref in found:
         node = body

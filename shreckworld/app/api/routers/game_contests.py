@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
-from app.api.routers.game_play import led_table, member_world, write_kg_values
+from app.api.routers.game_play import change_kg_objects, led_table, member_world, write_kg_values
 from app.api.routers.game_rules import read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
@@ -46,7 +46,9 @@ class _Call:
 
     def bout(self, contest_id: str, key: str):
         self.get(contest_id)  # who leads its table is its Game Master
-        return service.BoutCall(self.session, self.world, contest_id, key, self.principal, self.token, self.read_object)
+        bout = service.BoutCall(self.session, self.world, contest_id, key, self.principal, self.token, self.read_object)
+        bout.change_objects = partial(change_kg_objects, **self.led)
+        return bout
 
 
 @router.get("", response_model=ContestList)

@@ -31,17 +31,18 @@ from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectsChange
 from app.integrations.worlds import WorldScope
 from app.models.game_engine import GameProcedure
 from app.schemas.game_procedures import RunFinish, RunNext, RunPage, RunPatch, RunRefresh, RunRoll, RunStart
-from app.schemas.procedure import ProcedureDocument
+from app.schemas.procedure import ProcedureDocument, read_procedure
 from app.services import game_rules as rules
 from app.services import guided_drafts as drafts
 from app.services import procedure_engine as engine
+from app.services import procedure_rules
 from app.services import world_calendar as calendar
 from app.services.game_engine import now
 from app.services.game_rule_engine import CURRENT_VALUE, Blueprint, entry_fields
 from app.services.game_rules import ObjectReader
 from app.services.guided_drafts import MAX_RECORD_CHARS, agreed_text, is_game_master, placed, settle, times
 from app.services import interface_documents
-from app.services.interface_documents import Found
+from app.services.interface_documents import Found, same_name
 from app.services.object_requests import entity_named, values_by_id
 from app.services.step_engine import GameMasterOnly, StepError, bare_key, check_answer
 from shreckrules.expressions import is_number
@@ -72,7 +73,7 @@ def _object(ontology_id: int, object_id: str, token: str, read_object: ObjectRea
 def _checked(text: str) -> ProcedureDocument:
     """A large document takes most of a second to check, and every request needs it, some more than once.
     It is found again by its whole text, so a changed one is always checked. Nobody may change what this returns."""
-    return ProcedureDocument.model_validate(json.loads(text))
+    return read_procedure(json.loads(text))
 
 
 def _document(content: Any) -> ProcedureDocument:
@@ -144,18 +145,37 @@ def _take(blueprint: Blueprint, document: ProcedureDocument, obj: KnowledgeGraph
     return {"object": _copy(blueprint, obj, slots), "linked": linked}
 
 
+def _rules(session: Session, world: WorldScope, document: ProcedureDocument) -> dict[str, dict[str, Any]]:
+    """The rules in play that the `check` steps roll, by the names the document has for them; StepError when one can't be used."""
+    steps, used = procedure_rules.check_steps(document), {}
+    if not steps:
+        return used
+    entries = rules.active_version(session, world)[1]
+    load = rules.version_loader(entries)
+    for step in steps:
+        entry = next((entry for entry in entries if same_name(entry["name"], step.rule)), None)
+        if entry is None:
+            raise StepError(f"The rule {step.rule!r} is not in play in this world")
+        rule = rules.entry_rule_data(entry)
+        found = next(procedure_rules.problems(step, rule, load), None)
+        if found is not None:
+            raise StepError(f"{document.title} can't be run: {found[1]}")
+        try:
+            used.setdefault(step.rule, {"rule": rule, "called": rules.call_tree(load, rule)})
+        except HTTPException as exc:
+            raise StepError(str(exc.detail)) from exc
+    return used
+
+
 def _outside(start: Mapping[str, Any], obj: KnowledgeGraphObject) -> bool:
     return start["object"]["revision"] != obj.revision
 
 
 # --- Reading -------------------------------------------------------------------------------
 
-def _label(document: ProcedureDocument, period: int) -> str:
-    return document.period.label.replace("{period}", str(period))
-
-
 def summary(row: GameProcedure) -> dict[str, Any]:
-    return {"label": row.document["period"]["label"].replace("{period}", str(row.period)),
+    period = row.document.get("period")  # read without the whole document: a list has many runs
+    return {"label": period["label"].replace("{period}", str(row.period)) if period else row.document["title"],
             "title": row.document["title"], **{key: getattr(row, key) for key in ("id", "interface_id", "object_id", "object_name", "period", "status", "revision",
                                                   "created_by", "created_at", "updated_at")}}
 
@@ -179,11 +199,12 @@ def overview(session: Session, world: WorldScope, object_id: str, principal: Shr
     again = waiting = False
     try:
         period = engine.period_of(document, start)
-        label = _label(document, period)
+        label = engine.label_of(document, period)
+        _rules(session, world, document)
         problem = engine.refusal(document, start, period)
-        if problem is None and _was_run(document, start, period):
+        if problem is None and _was_run(session, found, document, start, period):
             again, problem = True, f"{label} was finished already"
-        if (problem is None or again) and (table := calendar.waiting(session, world.id, period)) is not None:
+        if period is not None and (problem is None or again) and (table := calendar.waiting(session, world.id, period)) is not None:
             waiting, problem = True, problem or _too_early(label, table)
     except StepError as exc:
         problem = str(exc)
@@ -195,7 +216,12 @@ def _too_early(label: str, table: int) -> str:
     return f"{label} can't be run yet: the table is in {table}, and the Game Master ends it"
 
 
-def _was_run(document: ProcedureDocument, start: Mapping[str, Any], period: int) -> bool:
+def _was_run(session: Session, found: Found, document: ProcedureDocument, start: Mapping[str, Any], period: int | None) -> bool:
+    """Whether this can't be run again: the period is over, or it can be run only once."""
+    if document.period is None:
+        return found.repeat == "once" and session.scalar(select(GameProcedure.id).where(
+            GameProcedure.object_id == start["object"]["id"], GameProcedure.interface_id == found.interface_id,
+            GameProcedure.status == "finished").limit(1)) is not None
     wanted = document.period.property.strip().casefold()
     last = next((value for name, value in start["object"]["values"].items() if name.casefold() == wanted), None)
     return is_number(last) and last >= period
@@ -268,7 +294,7 @@ def read(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, princi
         blueprint = rules.world_blueprint(session, row.ontology_id)
         request, unknown = build_request(blueprint, row, state)
         state["problems"] += [{"message": message} for message in unknown]
-        if not outdated:
+        if not outdated and _sends(request):
             try:
                 calculated = [found for changed in change_objects(row.ontology_id, token, {**request, "dry_run": True})
                               for found in _calculated(changed, blueprint)]
@@ -331,6 +357,8 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
     begin = _take(blueprint, document, obj, token, read_object)
     try:
         period = engine.period_of(document, begin)
+        if used := _rules(session, world, document):
+            begin["checks"] = procedure_rules.taken(blueprint, obj.entity_id, used)
     except StepError as exc:
         raise HTTPException(422, str(exc)) from exc
     chosen = next((trial for trial in document.trials if trial.key == payload.trial), None)
@@ -341,21 +369,21 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
     refusal = None if trial else engine.refusal(document, begin, period)
     if refusal:
         raise HTTPException(422, refusal)
-    if not trial and _was_run(document, begin, period):
-        label = _label(document, period)
+    if not trial and _was_run(session, found, document, begin, period):
+        label = engine.label_of(document, period)
         if not is_game_master(principal):
             raise HTTPException(403, f"{label} was finished already. Only a Game Master can run it again")
         if not payload.again:
             raise HTTPException(409, f"{label} was finished already. Say 'again' to run it once more")
-    table = None if trial else calendar.waiting(session, world.id, period)
+    table = None if trial or period is None else calendar.waiting(session, world.id, period)
     if table is not None and not (payload.early and is_game_master(principal)):
-        raise HTTPException(409 if is_game_master(principal) else 403, _too_early(_label(document, period), table))
+        raise HTTPException(409 if is_game_master(principal) else 403, _too_early(engine.label_of(document, period), table))
     open_key = _trial_key(obj.id, principal.user_id, "draft:" if payload.draft else "") if trial else obj.id
     if payload.draft:
         session.execute(update(GameProcedure).where(GameProcedure.open_key == open_key).values(status="abandoned", open_key=None))
     row = GameProcedure(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=obj.entity_id, object_id=obj.id,
                         object_name=obj.alias, open_key=open_key, trial=trial,
-                        document=found.document, interface_id=found.interface_id, period=period, start=begin, created_by=principal.user_id, created_at=now())
+                        document=found.document, interface_id=found.interface_id, period=1 if period is None else period, start=begin, created_by=principal.user_id, created_at=now())
     document = _document_of(row)
     row.closed = _pass(document, _evaluate(row, document), [])
     session.add(row)
@@ -405,11 +433,11 @@ def _answers_the_die(state: Mapping[str, Any], key: str, before: Mapping[str, An
                      after: Mapping[str, Any] | None) -> bool:
     """Whether only the answer to the last die of a step changes: what goes down for what it raised."""
     view = next(step for step in state["steps"] if step["key"] == key)
-    if after is None or view["kind"] not in ("improve", "tests", "roll"):
+    if after is None or view["kind"] not in ("improve", "tests", "roll", "check"):
         return False
     if any((after.get(part) or None) != (before.get(part) or None) for part in ("order", "picks")):
         return False
-    if view["kind"] == "roll":
+    if view["kind"] in ("roll", "check"):
         return True
     thrown = ([str(at) for at, item in enumerate(view.get("improved") or []) if "die" in item] if view["kind"] == "improve"
               else [item["id"] for item in view.get("tests") or [] if "die" in item])
@@ -505,7 +533,7 @@ def reopen(session: Session, row: GameProcedure, payload: RunPage, principal: Sh
     gone = {key: rolled for key, rolled in (row.rolls or {}).items() if bare_key(key) in kinds}
     def kept(key: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """An order and what went down belong to the dice; every other answer stays and can be changed."""
-        if key not in gone or kinds[bare_key(key)] not in ("improve", "roll", "tests"):
+        if key not in gone or kinds[bare_key(key)] not in ("improve", "roll", "tests", "check"):
             return answer
         return {"picks": answer["picks"]} if answer.get("picks") else None
 
@@ -524,13 +552,16 @@ def refresh(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, pay
     _require_open(row, payload.expected_revision)
     _require_real(row)
     document = _document_of(row)
-    begin = _take(rules.world_blueprint(session, row.ontology_id), document, obj, token, read_object)
+    blueprint = rules.world_blueprint(session, row.ontology_id)
+    begin = _take(blueprint, document, obj, token, read_object)
+    if "checks" in row.start:  # the rules stay those that the run began with
+        begin["checks"] = procedure_rules.taken(blueprint, obj.entity_id, row.start["checks"]["rules"])
     try:
         period = engine.period_of(document, begin)
     except StepError as exc:
         raise HTTPException(422, str(exc)) from exc
-    if period != row.period:
-        raise HTTPException(409, f"The sheet says {_label(document, period)} by now, so this run can't go on. "
+    if period is not None and period != row.period:
+        raise HTTPException(409, f"The sheet says {engine.label_of(document, period)} by now, so this run can't go on. "
                                  "A Game Master can give it up.")
     state = _evaluate(row, document, begin)
     # A page that has something to do again is open again, until somebody goes on from it.
@@ -559,7 +590,7 @@ def next_period(session: Session, row: GameProcedure, payload: RunNext) -> GameP
     lines = [{"title": titles.get(bare_key(step["key"])), "about": (step.get("about") or {}).get("name"),
               "results": step["results"]} for step in state["steps"] if step.get("results")]
     created = [item["name"] for items in state["linked"].values() for item in items if item.get("new") and not item["released"]]
-    over = {"period": row.period, "label": _label(document, row.period), "lines": lines, "created": created}
+    over = {"period": row.period, "label": state["label"], "lines": lines, "created": created}
     row.trial = {**row.trial, "past": [*row.trial["past"], over]}
     row.start, row.period = _carried_on(row, state), row.period + 1
     row.answers, row.rolls, row.past = {}, {}, []
@@ -572,7 +603,7 @@ def _carried_on(row: GameProcedure, state: Mapping[str, Any]) -> dict[str, Any]:
         kept = {key: value for key, value in item.items() if key not in ("new", "released", "links")}
         return {**kept, "entries": item.get("entries") or {}, "marks": item.get("marks") or []}
 
-    return {"object": {**row.start["object"], "values": state["values"], "entries": state["entries"],
+    return {**row.start, "object": {**row.start["object"], "values": state["values"], "entries": state["entries"],
                        "marks": [list(key) for key in state["marks"]]},
             "linked": {key: [linked(item) for item in items if not item["released"]] for key, items in state["linked"].items()}}
 
@@ -617,7 +648,7 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
     problems: list[str] = []
     begin = row.start["object"]
     # The period is written also when it stays the same, so a run that changed nothing still has something to send.
-    period = row.document["period"]["property"].strip().casefold()
+    period = (row.document.get("period") or {}).get("property", "").strip().casefold()
     named = {name: value for name, value in state["values"].items()
              if value != begin["values"].get(name) or name.casefold() == period}
     lists = {name: state["entries"].get(name, []) for name in {**begin["entries"], **state["entries"]}}
@@ -646,6 +677,11 @@ def build_request(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, 
     objects, links = _new_objects(blueprint, row, state, problems)
     return {"idempotency_key": f"procedure-{row.id}", "changes": [item for item in changes if item["values"]],
             "release": release, **({"objects": objects, "links": links} if objects else {})}, list(dict.fromkeys(problems))
+
+
+def _sends(request: Mapping[str, Any]) -> bool:
+    """A run without a period may have changed nothing."""
+    return any(request.get(part) for part in ("changes", "release", "objects"))
 
 
 def _new_objects(blueprint: Blueprint, row: GameProcedure, state: Mapping[str, Any],
@@ -716,9 +752,9 @@ def finish(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, payl
     if not again:
         _require_open(row, payload.expected_revision)
         document = _document_of(row)
-        table = calendar.waiting(session, row.world_id, row.period)
+        table = None if document.period is None else calendar.waiting(session, row.world_id, row.period)
         if table is not None and not is_game_master(principal):  # the Game Master went back to it
-            raise HTTPException(403, f"{_label(document, row.period)} can't be finished yet: the table is in {table} "
+            raise HTTPException(403, f"{engine.label_of(document, row.period)} can't be finished yet: the table is in {table} "
                                      "again. Everything stays as it is until the Game Master ends it")
         state = _evaluate(row, document)
         if current_page(document, state, row.closed or []) is not None:
@@ -735,7 +771,8 @@ def finish(session: Session, row: GameProcedure, obj: KnowledgeGraphObject, payl
         request, _ = build_request(blueprint, row, state, record_text(row, state, problems))
         _save(session, row, status="finishing", request=request)
     try:
-        change_objects(row.ontology_id, token, row.request)
+        if _sends(row.request):
+            change_objects(row.ontology_id, token, row.request)
     except ObjectWriteError as exc:
         # As for creation drafts: a refusal means that there is no batch with this key, except when a
         # second try isn't let in, which says nothing about the first one.

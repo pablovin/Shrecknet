@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 import pytest
 
 from app.services import game_rule_engine as engine
 from test_upload_metadata_api import api  # noqa: F401  (fixture)
 
-TEMPLATE = engine.TEMPLATES[0]["document"]
+# Rules with a good deal in them, as test data: the starters that authors get are simpler (`engine.TEMPLATES`).
+RULES = {rule["key"]: rule["document"] for rule in json.loads((Path(__file__).parent / "data" / "d20_rules.json").read_text("utf-8"))}
+TEMPLATE = RULES["d20-roll-under"]
+STARTERS = ["die-plus-value", "roll-under", "dice-pool", "opposed-roll", "linked-dice-roll"]
 CHARACTER, KNIGHT, HORSE = "ent-character", "ent-knight", "ent-horse"
 STR, DEX, GLORY, SPEED, NAME = "p-str", "p-dex", "p-glory", "p-speed", "p-name"
 
@@ -386,8 +391,7 @@ def test_a_rule_cannot_set_a_calculated_value():
 
 # ------------------------------------------------------------------------------ slice 3: operations
 
-OPPOSED = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-opposed")
-MOUNT = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-mount-roll")
+OPPOSED, MOUNT = RULES["d20-opposed"], RULES["d20-mount-roll"]
 
 
 def horse(**values) -> dict:
@@ -443,9 +447,9 @@ def test_linked_choices_have_what_the_rule_needs():
 
 def test_new_templates_are_valid():
     keys = [t["key"] for t in engine.TEMPLATES]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]
-    for template in engine.TEMPLATES:
-        engine.validate_document(template["document"])
+    assert keys == STARTERS
+    for document in [*(template["document"] for template in engine.TEMPLATES), *RULES.values()]:
+        engine.validate_document(document)
 
 
 @pytest.mark.parametrize(("mine", "theirs", "mods", "outcome"), [
@@ -739,7 +743,7 @@ def test_run_step_budget():
 
 # ------------------------------------------------------------------------------ write-back (Phase 4 slice 2)
 
-SKILL_CHECK = next(t["document"] for t in engine.TEMPLATES if t["key"] == "d20-skill-check")
+SKILL_CHECK = RULES["d20-skill-check"]
 MARK = {"improvement_mark": {"type": "boolean", "required": False}}
 
 
@@ -837,7 +841,9 @@ def _props(pid, **changes) -> dict:
 @pytest.mark.parametrize(("sword", "message"), [
     ({"value_schema": {}}, "Sword has no value slot 'improvement_mark' (set by the outcome 'critical')"),
     ({"value_schema": {"improvement_mark": {"type": "text"}}},
-     "A rule can't set Sword (improvement_mark): it holds text values, not numbers or true/false"),
+     "Sword (improvement_mark) holds text values: the outcome 'critical' writes another kind"),
+    ({"value_schema": {"improvement_mark": {"type": "date"}}},
+     "A rule can't set Sword (improvement_mark): it holds date values, not numbers, text or true/false"),
 ])
 def test_effect_slots_are_checked_before_rolling(sword, message):
     rolled = []
@@ -1008,7 +1014,7 @@ def _create(client, headers, name="Unopposed Roll", document=TEMPLATE):
 def test_rule_authoring_lifecycle(world):
     client, headers, _, _ = world
     templates = client.get("/api/v1/game-engine/rule-templates", headers=headers).json()
-    assert templates[0]["key"] == "d20-roll-under" and templates[0]["document"] == TEMPLATE
+    assert templates[0]["key"] == STARTERS[0]
     rule = _create(client, headers)
     assert rule["revision"] == 1 and rule["can_edit"] is True and rule["digest"] == engine.digest(TEMPLATE)
     assert client.post(f"{BASE}/rules", headers=headers, json={"name": "Unopposed Roll", "document": TEMPLATE}
@@ -1402,7 +1408,7 @@ def test_rules_call_rules_without_cycles(world):
 def test_templates_endpoint_lists_the_templates(world):
     client, headers, _, _ = world
     keys = [t["key"] for t in client.get("/api/v1/game-engine/rule-templates", headers=headers).json()]
-    assert keys == ["d20-roll-under", "d20-opposed", "d20-mount-roll", "d20-skill-check", "linked-dice-roll"]
+    assert keys == STARTERS
 
 
 # ------------------------------------------------------------------------------ API, live play (Phase 4)
@@ -1981,7 +1987,8 @@ def test_only_a_set_or_a_change_can_ask():
     engine.validate_document(document)
 
 
-def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_value():
+@pytest.mark.parametrize("refusal", [None, "conflict", "failed"])
+def test_write_effects_writes_every_object_or_none_and_skips_slots_that_already_hold_the_value(refusal):
     from types import SimpleNamespace
 
     from app.integrations.knowledge_graph import KnowledgeGraphObject, ObjectWriteError
@@ -1993,25 +2000,28 @@ def test_write_effects_groups_by_object_and_skips_slots_that_already_hold_the_va
 
     objects = [{"id": "me", "alias": "Me", "revision": 3, "values": {"p-sword": {"current_value": 15, "improvement_mark": 1}}},
                {"id": "rival", "alias": "Rival", "revision": 8, "values": {}}]
-    execution = SimpleNamespace(effects=[effect("me", "current_value", 15), effect("me", "improvement_mark", True),
+    execution = SimpleNamespace(id="run", effects=[effect("me", "current_value", 15), effect("me", "improvement_mark", True),
                                          effect("rival", "improvement_mark", True), effect("me", "glory", 2, "failed")])
     calls = []
 
-    def write(ontology_id, object_id, _token, expected_revision, values):
-        calls.append((object_id, expected_revision, values))
-        if object_id == "rival":
-            raise ObjectWriteError("Object revision conflict; reload before editing", conflict=True)
-        return KnowledgeGraphObject(id=object_id, ontology_id=ontology_id, entity_id="e", alias="Me", values={},
-                                    revision=expected_revision + 1)
+    def change(ontology_id, _token, request):
+        calls.append(request)
+        if refusal:
+            raise ObjectWriteError("No", conflict=refusal == "conflict")
+        return [KnowledgeGraphObject(id=item["object_id"], ontology_id=ontology_id, entity_id="e", alias="Me", values={},
+                                     revision=item["expected_revision"] + 1) for item in request["changes"]]
 
     session = SimpleNamespace(commit=lambda: None, refresh=lambda _: None)
-    write_effects(session, execution, objects, 7, "token", write)
-    # One write per object; a stored 1 is not true; the failed effect is left alone.
-    assert calls == [("me", 3, {"p-sword": {"current_value": 15, "improvement_mark": True}}),
-                     ("rival", 8, {"p-sword": {"improvement_mark": True}})]
+    write_effects(session, execution, objects, 7, "token", None, change)
+    # One batch for all of them; a stored 1 is not true; the failed effect is left alone.
+    assert calls == [{"idempotency_key": "roll-run-1", "changes": [
+        {"object_id": "me", "expected_revision": 3, "values": {"p-sword": {"current_value": 15, "improvement_mark": True}}},
+        {"object_id": "rival", "expected_revision": 8, "values": {"p-sword": {"improvement_mark": True}}}]}]
+    status = refusal or "applied"
     assert [(e["status"], e.get("object_revision")) for e in execution.effects] == [
-        ("unchanged", None), ("applied", 4), ("conflict", None), ("failed", None)]
-    assert execution.effects[2]["message"] == "Rival changed after the roll read it: nothing was written"
+        ("unchanged", None), (status, None if refusal else 4), (status, None if refusal else 9), ("failed", None)]
+    assert execution.effects[2].get("message") == {
+        None: None, "conflict": "Me or Rival changed after the roll read it: nothing was written", "failed": "No"}[refusal]
 
 
 # ------------------------------------------------------------------------------ lists of entries (wounds)

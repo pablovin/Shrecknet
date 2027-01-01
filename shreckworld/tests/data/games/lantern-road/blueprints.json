@@ -1,0 +1,144 @@
+{
+ "format": "shreckworld.ontology-blueprints",
+ "format_version": 1,
+ "name": "Lantern Road",
+ "blueprints": [
+  {
+   "name": "Keeper",
+   "description": "Somebody who tends the lights.",
+   "properties": [
+    {
+     "name": "Wit",
+     "data_type": "integer",
+     "semantic_type": "Talent",
+     "definition": {
+      "sheet": {
+       "group": "Talents",
+       "order": 1
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Grit",
+     "data_type": "integer",
+     "semantic_type": "Talent",
+     "definition": {
+      "sheet": {
+       "group": "Talents",
+       "order": 2
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Level",
+     "data_type": "integer",
+     "definition": {
+      "sheet": {
+       "group": "Calling",
+       "order": 3
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Calling",
+     "data_type": "text",
+     "definition": {
+      "sheet": {
+       "group": "Calling",
+       "order": 4
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "text",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Year",
+     "data_type": "integer",
+     "definition": {
+      "sheet": {
+       "group": "Calling",
+       "order": 5
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Tended",
+     "data_type": "integer",
+     "definition": {
+      "sheet": {
+       "group": "Calling",
+       "order": 6
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "integer",
+       "required": true,
+       "nullable": true
+      }
+     }
+    },
+    {
+     "name": "Logbook",
+     "data_type": "json",
+     "definition": {
+      "sheet": {
+       "group": "Calling",
+       "order": 7
+      }
+     },
+     "value_schema": {
+      "current_value": {
+       "type": "json",
+       "required": true,
+       "nullable": true,
+       "fields": {
+        "year": {
+         "type": "integer"
+        },
+        "what": {
+         "type": "text"
+        }
+       }
+      }
+     },
+     "cardinality": "many"
+    }
+   ]
+  }
+ ],
+ "relationships": []
+}

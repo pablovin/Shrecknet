@@ -16,7 +16,7 @@ from app.api.routers.game_rules import authorized_world, read_kg_object
 from app.db.session import get_db
 from app.integrations.worlds import WorldScope
 from app.schemas.play_interface import (
-    InterfaceList, InterfacePublish, InterfaceRead, InterfaceSettings, InterfaceUpdate, InterfaceVersionRead, InterfaceWrite,
+    InterfaceExport, InterfaceList, InterfacePublish, InterfaceRead, InterfaceSettings, InterfaceUpdate, InterfaceVersionRead, InterfaceWrite,
     ObjectInterface, Problem, SourceChange, SourceRead, UsageRead,
 )
 from app.services import play_interfaces as service
@@ -57,6 +57,12 @@ def validate_document(payload: InterfaceWrite, call: _Call = Depends()):
 def change_source(payload: SourceChange, call: _Call = Depends()):
     """Switch a migrated world back to its blueprint's documents, or to the interfaces. `dry_run` only says what would disappear."""
     return service.switch(call.session, call.ontology_id, payload.source, payload.dry_run, call.principal)
+
+
+@router.get(INTERFACES + "/export", response_model=InterfaceExport)
+def export_interfaces(call: _Call = Depends()):
+    """Everything that people can open in this world, as a game package holds it."""
+    return {"interfaces": service.exported(call.session, call.ontology_id)}
 
 
 @router.get(INTERFACES + "/{interface_id}", response_model=InterfaceRead)

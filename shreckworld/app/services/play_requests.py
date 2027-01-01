@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal
-from app.integrations.knowledge_graph import ObjectWriter
+from app.integrations.knowledge_graph import ObjectsChanger, ObjectWriter, change_batch
 from app.integrations.worlds import WorldScope
 from app.models.play_table import PlayScene, PlayTable, PlayToken
 from app.models.shrecktables import Table
@@ -170,7 +170,8 @@ def _find(table: Table, request_id: str) -> _Request:
 
 
 def answer(session: Session, table: Table, request_id: str, payload: RollAnswer, principal: ShrecknetPrincipal, token: str, read_object: ObjectReader,
-           write_object: ObjectWriter, signed_in: Callable[[str], object], roll: Callable[[int], int] = roll_die) -> None:
+           write_object: ObjectWriter, signed_in: Callable[[str], object], roll: Callable[[int], int] = roll_die,
+           change_objects: ObjectsChanger = change_batch) -> None:
     """Accept: the rule runs once with what both sides brought, for the one who asked."""
     gm_user_id, table_id = play_table.game_master_of(session, table.id), table.id
     with _lock:
@@ -213,13 +214,24 @@ def answer(session: Session, table: Table, request_id: str, payload: RollAnswer,
             whose, led = side(object_id)
             return write_object(ontology_id, object_id, whose, revision, values, **led)
 
+        def change_sides(ontology_id: int, _: str, batch: dict) -> list:
+            """Each side writes its own objects. Both are tried before either is written, so that a refusal leaves both alone."""
+            sides: dict[str, tuple[dict, dict]] = {}
+            for change in batch["changes"]:
+                whose, led = side(change["object_id"])
+                sides.setdefault(whose, (led, {**batch, "changes": []}))[1]["changes"].append(change)
+            if len(sides) > 1:
+                for whose, (led, part) in sides.items():
+                    change_objects(ontology_id, whose, {**part, "dry_run": True}, **led)
+            return [found for whose, (led, part) in sides.items() for found in change_objects(ontology_id, whose, part, **led)]
+
         secret = request.gm_only or payload.gm_only
         theirs = {str(value) for key, value in payload.inputs.items() if allowed[key] in engine.OBJECT_KINDS}
         execution, _ = game_play.live_run(
             session, request.world, request.definition_id,
             LiveRunCreate(inputs={**request.given, **payload.inputs}, version_id=request.version_id, idempotency_key=request.id, gm_only=secret or request.hidden, table_id=table_id),
             request.principal, request.token, read_side, roll,
-            write_side, unknown=unknown, leads=bool(asker))
+            write_side, unknown=unknown, leads=bool(asker), change_objects=change_sides)
         done = True
         against = next((shown_as.get(given["object_id"]) or ("" if given["object_id"] in unknown else given["alias"]) for given in execution.inputs.values()
                         if given.get("kind") in engine.OBJECT_KINDS and given.get("object_id") in theirs - request.objects), None)

@@ -1,0 +1,56 @@
+{
+ "format": "shreck-interface/1",
+ "key": "diver-wreck",
+ "title": "The wreck",
+ "for": [
+  "Diver"
+ ],
+ "repeat": "once",
+ "body": {
+  "format": "shreck-procedure/2",
+  "title": "The wreck",
+  "pages": [
+   {
+    "key": "down",
+    "title": "Down",
+    "steps": [
+     {
+      "key": "search",
+      "kind": "check",
+      "title": "Search it",
+      "rule": "Dive",
+      "inputs": {
+       "knack": {
+        "property": "Hands"
+       }
+      },
+      "keep": {
+       "hits": "hits"
+      },
+      "outcomes": [
+       {
+        "on": [
+         "trove",
+         "find"
+        ],
+        "add": {
+         "Pearls": {
+          "var": "hits"
+         }
+        }
+       },
+       {
+        "on": [
+         "nothing"
+        ],
+        "add": {
+         "Scars": 1
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

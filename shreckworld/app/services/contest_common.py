@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.integrations.knowledge_graph import ObjectWriter
+from app.integrations.knowledge_graph import ObjectsChanger, ObjectWriter, change_batch
 from app.integrations.worlds import WorldScope
 from app.schemas.contest import Npc
 from app.schemas.game_rules import LiveRunCreate
@@ -160,6 +160,7 @@ class Call:
 
     def __init__(self, session: Session, world: WorldScope, principal: ShrecknetPrincipal, token: str, read_object: ObjectReader):
         self.session, self.world, self.principal, self.token, self.read_object = session, world, principal, token, read_object
+        self.change_objects: ObjectsChanger = change_batch  # a route says at which table
 
     def require_owner(self, ontology_id: int, object_id: str, name: str) -> None:
         """Only who may change the sheet acts for it."""
@@ -174,7 +175,7 @@ class Call:
         payload = LiveRunCreate(version_id=version.id, idempotency_key=key,
                                 inputs={**inputs, rules.primary_key(entry["document"]): object_id})
         return play.live_run(self.session, self.world, entry["definition_id"], payload, self.principal, self.token,
-                             self.read_object, write_object=write_object)[0]
+                             self.read_object, write_object=write_object, change_objects=self.change_objects)[0]
 
     def settle(self, take: bool, change: Callable[[Callable[[Any, dict[str, Any]], None]], Any],
                find: Callable[[Any], dict[str, Any]], allow: Callable[[Any, dict[str, Any]], None],

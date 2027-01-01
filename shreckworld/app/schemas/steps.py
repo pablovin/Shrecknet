@@ -9,7 +9,7 @@ Canonical design: `Documentation/Architecture/CHARACTER_CREATION.md` (the steps)
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Annotated, Any, Literal, Union, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -627,10 +627,10 @@ def depth(table: Table) -> int:
 
 
 def check_references(document: BaseModel, steps: Iterable[Any], *, variables: Iterable[str] = (),
-                     tests: Iterable[str] = (), rolled: Iterable[str] = ()) -> None:
-    """Every `chosen`, `rounds`, `result`, `rolled`, `var` and `given` of an expression names something the document has."""
+                     tests: Iterable[str] = (), rolled: Iterable[str] = (), more: Mapping[str, set[str]] | None = None) -> None:
+    """`more`: what other steps than choices can have chosen. Every `chosen`, `rounds`, `result`, `rolled`, `var` and `given` of an expression names something the document has."""
     steps = list(steps)
-    options = {step.key: {option.key for option in step.options} for step in steps if isinstance(step, ChoiceStep)}
+    options = {step.key: {option.key for option in step.options} for step in steps if isinstance(step, ChoiceStep)} | dict(more or {})
     rounds = {step.key for step in steps if isinstance(step, RoundsStep)}
     content = document.model_dump(exclude_none=True)
     known, tests, rolled = {*_vars(content), *variables}, set(tests), set(rolled)
@@ -672,8 +672,10 @@ def _vars(document: dict[str, Any]) -> Iterator[str]:
                 yield from node["dice"]
             if isinstance(node.get("var"), str) and len(node) > 1:
                 yield node["var"]
-            if node.get("kind") == "which" and isinstance(node.get("keep"), dict):
+            if node.get("kind") in ("which", "check") and isinstance(node.get("keep"), dict):
                 yield from node["keep"]
+            if node.get("kind") == "numbers" and isinstance(node.get("left"), str):
+                yield node["left"]
             if node.get("kind") == "each" and "place" in node:
                 yield node["place"]
             for value in node.values():

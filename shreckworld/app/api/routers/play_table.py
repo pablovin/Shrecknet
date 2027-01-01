@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import ShrecknetPrincipal, get_current_user, oauth2_scheme
-from app.api.routers.game_play import write_kg_values
+from app.api.routers.game_play import change_kg_objects, write_kg_values
 from app.api.routers.game_rules import read_kg_object
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
@@ -101,7 +101,8 @@ def ask_for_a_roll(table_id: int, payload: RollRequestCreate, token: str = Depen
 def accept_a_roll(table_id: int, request_id: str, payload: RollAnswer, token: str = Depends(oauth2_scheme),
                   principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     table = member_table(session, table_id, principal)
-    play_requests.answer(session, table, request_id, payload, principal, token, read_kg_object, write_kg_values, lambda asked: get_current_user(asked))
+    play_requests.answer(session, table, request_id, payload, principal, token, read_kg_object, write_kg_values, lambda asked: get_current_user(asked),
+                         change_objects=change_kg_objects)
     return play_requests.read(session, table, principal)
 
 

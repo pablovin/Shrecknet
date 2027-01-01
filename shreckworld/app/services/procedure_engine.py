@@ -1,8 +1,8 @@
-"""Works out one run of a procedure document (`shreck-procedure/1`): pure, no IO, no dice of its own.
+"""Works out one run of a procedure document (`shreck-procedure/1` or `/2`): pure, no IO, no dice of its own.
 
 The shared steps are worked out by `app.services.step_engine`, here from a stored object on (`Start`:
-a copy of it and of the linked objects that the document names). New are rolls against a value (`tests`),
-checks (`improve`, `marks`), one chosen thing (`which`), groups whose sum is limited, and the result as
+a copy of it and of the linked objects that the document names). New are rolls by a Game Rule (`check`, version 2),
+rolls against a value (`tests`, version 1), checks (`improve`, `marks`), one chosen thing (`which`), groups whose sum is limited, and the result as
 differences to the start.
 Contract: `Documentation/Architecture/PROCEDURES.md`.
 """
@@ -16,12 +16,15 @@ from typing import Any
 
 from app.schemas import procedure as doc
 from app.schemas.steps import EachChange, references
+from app.services import procedure_rules
+from app.services.game_rule_engine import RuleRunError
 from app.services.step_engine import Draft, Evaluation, NoValue, StepError, bare_key, find_name, find_step, fits, thrown_by, whole
 from shreckrules import expressions as ex
 from shreckrules.dice import parse_dice
 
 # {"object": {"name", "values", "entries", "marks": [[property, side], ...]},
-#  "linked": {key: [{"id", "name", "values"}, ...]}}, all by name; more keys are left alone.
+#  "linked": {key: [{"id", "name", "values"}, ...]}}, all by name; more keys are left alone. With `check` steps also
+# "checks", the rules that it rolls (`procedure_rules.taken`), and the object as it is stored.
 Start = Mapping[str, Any]
 
 
@@ -102,7 +105,7 @@ class _Run(Evaluation):
         self.go_on, self.kept = go_on, kept or {}
         # The raw dice of every roll of the `tests` steps: the opponent's value, the own die, the opponent's, the rest.
         self.parts: dict[tuple[str, str], list[list[int]]] = {}
-        self.start, self.period, self.groups = start, period, {group.key: group for group in document.groups}
+        self.start, self.period, self.groups = start, period if document.period else None, {group.key: group for group in document.groups}
         keys = [page.key for page in document.pages]
         self.later = set(keys[keys.index(until) + 1:]) if until else set()
         self.within = ""  # and that step
@@ -374,6 +377,31 @@ class _Run(Evaluation):
         super().do_roll(step, answer)
         self.settle(sums, answer.get("lower") or [], self.risen(before))
 
+    def do_check(self, step: doc.CheckStep, answer: Any) -> None:
+        view, kept = self.view, self.start["checks"]
+        view.update(results=[], rollable=procedure_rules.rolls_dice(kept, step.rule))
+        sums, before = self.sums(), self.standing()
+        try:
+            found = procedure_rules.run(kept, step, self.start["object"], self.draft.values, self.draft.entries, self.value,
+                                        lambda sides: self.dice.throw(f"1D{sides}")[1])
+        except RuleRunError as exc:
+            raise ex.ExpressionError(str(exc)) from exc
+        view["dice"] = [{"dice": f"{item['count']}D{item['sides']}" if item["count"] else "0", "rolls": item["rolls"],
+                         "total": item["total"], "about": None} for item in found["dice"]]
+        outcome = found["outcome"]
+        view["outcome"] = {"key": outcome["key"], "label": outcome["label"]}
+        for var, key in step.keep.items():
+            value = found["variables"].get(key)
+            if isinstance(value, bool) or ex.is_number(value):
+                self.draft.vars[var] = value
+        brought = next((item for item in step.outcomes if outcome["key"] in item.on), None)
+        if brought is not None:
+            self.draft.chosen[bare_key(step.key)] = outcome["key"]
+            if brought.label:
+                view["results"].append(self.words(brought.label))
+            self.apply(brought)
+        self.settle(sums, answer.get("lower") or [], self.risen(before))
+
     def do_which(self, step: doc.WhichStep, answer: Any) -> None:
         change = step.linked or step.entry
         where = self.where(change.where)
@@ -589,17 +617,17 @@ class _Run(Evaluation):
 
     # -- the end -----------------------------------------------------------
     def result(self) -> dict[str, Any]:
-        period, record, rerolls = self.document.period, self.document.record, self.document.rerolls
+        record, rerolls = self.document.record, self.document.rerolls
         rerolls = 0 if rerolls is None else self.final(rerolls) or 0
-        self.put(period.property, self.period)
+        self.keep_period()
         written = record and {"list": record.list, "field": record.field, "values": {
             key: value if isinstance(value, str) else self.final(value) for key, value in record.values.items()}}
         if self.shown is not None:
             self.draft = self.shown
-            self.put(period.property, self.period)
+            self.keep_period()
         draft = self.draft
         return {
-            "name": draft.name, "period": self.period, "label": period.label.replace("{period}", str(self.period)),
+            "name": draft.name, "period": self.period, "label": label_of(self.document, self.period),
             "values": draft.values, "entries": {name: entries for name, entries in draft.entries.items() if entries},
             "marks": [list(key) for key, on in draft.marks.items() if on],
             "linked": draft.linked, "steps": self.steps, "agreed": self.agreed, "rerolls": max(0, int(rerolls)),
@@ -608,10 +636,14 @@ class _Run(Evaluation):
                          for step in self.steps for problem in step["problems"]],
             "changes": self.changes(), "record": written}
 
+    def keep_period(self) -> None:
+        if self.document.period is not None:
+            self.put(self.document.period.property, self.period)
+
     def changes(self) -> list[dict[str, Any]]:
         """What is different from the start, for people: values, checks, entries and linked objects."""
         begin, draft, found = self.start["object"], self.draft, []
-        unsaid = self.known(self.document.period.property)
+        unsaid = self.document.period and self.known(self.document.period.property)
         for name, value in draft.values.items():
             if value != begin["values"].get(name) and name != unsaid:
                 found.append({"kind": "value", "name": name, "before": begin["values"].get(name), "after": value})
@@ -660,21 +692,28 @@ def _bare(document: doc.ProcedureDocument, start: Start, period: int | None = No
     return _Run(document.model_copy(update={"pages": []}), start, period, {}, {})
 
 
-def period_of(document: doc.ProcedureDocument, start: Start) -> int:
-    """The number of the period that the object is in; StepError while it has none."""
+def label_of(document: doc.ProcedureDocument, period: int | None) -> str:
+    """What a run is called: by its period, or like the document where it has none."""
+    return document.title if document.period is None else document.period.label.replace("{period}", str(period))
+
+
+def period_of(document: doc.ProcedureDocument, start: Start) -> int | None:
+    """The number of the period that the object is in, None for a document without periods; StepError while it has none."""
+    if document.period is None:
+        return None
     value = _bare(document, start).final(document.period.value)
     if not ex.is_whole(value):
         raise StepError(f"{document.title} can't start: the sheet doesn't say which period it is")
     return int(value)
 
 
-def refusal(document: doc.ProcedureDocument, start: Start, period: int) -> str | None:
+def refusal(document: doc.ProcedureDocument, start: Start, period: int | None) -> str | None:
     """Why this object can't begin a run, if so."""
     run = _bare(document, start, period)
     return next((need.message for need in document.needs if run.final(need.when) is not True), None)
 
 
-def evaluate(document: doc.ProcedureDocument, start: Start, period: int, answers: Mapping[str, Any],
+def evaluate(document: doc.ProcedureDocument, start: Start, period: int | None, answers: Mapping[str, Any],
              rolls: Mapping[str, list[int]], until: str | None = None) -> dict[str, Any]:
     """The run as it stands. `rolls` holds the results of the dice that count now, by step.
 
@@ -684,7 +723,7 @@ def evaluate(document: doc.ProcedureDocument, start: Start, period: int, answers
     return _Run(document, start, period, answers, rolls, until=until).result()
 
 
-def roll_step(document: doc.ProcedureDocument, start: Start, period: int, answers: Mapping[str, Any],
+def roll_step(document: doc.ProcedureDocument, start: Start, period: int | None, answers: Mapping[str, Any],
               rolls: Mapping[str, list[int]], key: str, roll: Callable[[int], int]) -> list[int]:
     """Throw the dice of one step. Those of an `improve` step follow the ones it has, and so do those of
     `tests` that stopped for a choice."""
@@ -693,7 +732,7 @@ def roll_step(document: doc.ProcedureDocument, start: Start, period: int, answer
     return thrown_by(_Run(document, start, period, answers, rolls, key, roll, go_on=go_on), key)
 
 
-def repeat_test(document: doc.ProcedureDocument, start: Start, period: int, answers: Mapping[str, Any],
+def repeat_test(document: doc.ProcedureDocument, start: Start, period: int | None, answers: Mapping[str, Any],
                 rolls: Mapping[str, list[int]], key: str, test: str,
                 roll: Callable[[int], int]) -> tuple[list[int], int, dict[str, Any]]:
     """The dice of a `tests` step with the own die of one roll thrown again, what that die was, and the

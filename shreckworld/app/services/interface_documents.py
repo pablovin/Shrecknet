@@ -72,7 +72,7 @@ def require_editable(session: Session, ontology_id: int, entity_id: str | None, 
         raise HTTPException(409, "This type has a published Play Interface for that. Change it there.")
 
 
-def _rule_names(session: Session, ontology_id: int) -> dict[str, str]:
+def rule_names(session: Session, ontology_id: int) -> dict[str, str]:
     """Names of the rules in play by the id of the rule they were published from: a sheet rolls a rule by that name."""
     versions = session.scalars(select(GameRulesetVersion).join(WorldRuleset, WorldRuleset.version_id == GameRulesetVersion.id).join(
         GameBinding, GameBinding.ruleset_id == GameRulesetVersion.ruleset_id).where(GameBinding.ontology_id == ontology_id))
@@ -115,9 +115,9 @@ def by_type(session: Session, ontology_id: int, blueprint: Blueprint, kind: str,
     if source != BLUEPRINT:
         names: dict[str, str] | None = None
 
-        def rule_names() -> dict[str, str]:
+        def names_now() -> dict[str, str]:
             nonlocal names
-            names = _rule_names(session, ontology_id) if names is None else names
+            names = rule_names(session, ontology_id) if names is None else names
             return names
 
         for row, version in _published(session, ontology_id, kind, PlayInterface, PlayInterfaceVersion):
@@ -125,7 +125,7 @@ def by_type(session: Session, ontology_id: int, blueprint: Blueprint, kind: str,
             if not row.enabled:
                 continue
             envelope = version.document
-            body = current(envelope["body"], version.resolved_refs["refs"], blueprint, rule_names)
+            body = current(envelope["body"], version.resolved_refs["refs"], blueprint, names_now)
             for entity_id in version.entity_ids:
                 if entity_id in blueprint.entities:
                     found.setdefault(entity_id, []).append(Found(

@@ -1,0 +1,42 @@
+{
+ "format": "shreck-interface/1",
+ "key": "diver-sheet",
+ "title": "Diver",
+ "for": [
+  "Diver"
+ ],
+ "body": {
+  "format": "shreck-sheet-layout/1",
+  "pages": [
+   {
+    "title": "Diver",
+    "columns": [
+     {
+      "blocks": [
+       {
+        "type": "identity"
+       },
+       {
+        "type": "list",
+        "title": "Knacks",
+        "roll": "Dive",
+        "fields": [
+         "Lungs",
+         "Hands"
+        ]
+       },
+       {
+        "type": "text",
+        "title": "Purse",
+        "fields": [
+         "Pearls",
+         "Scars"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -66,6 +66,8 @@ _FIELDS: dict[type[BaseModel], dict[str, tuple]] = {
     procedure.Group: {"properties": _P, "sides": (*_P, "keys")},
     procedure.Test: {"property": _P},
     procedure.WhichStep: {"keep": _F},
+    procedure.CheckStep: {"rule": ("rule", "")},
+    procedure.PricedNumbersStep: {"costs": (*_P, "keys"), "requires": (*_P, "keys")},
     procedure.EachStep: {"where": (*_F, "keys"), "order": _F},
     creation.Record: {"list": _P},
     market.Money: {"property": _P},

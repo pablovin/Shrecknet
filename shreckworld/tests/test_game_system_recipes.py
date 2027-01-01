@@ -275,6 +275,21 @@ def test_installs_into_an_empty_world_and_changes_nothing_the_second_time(folder
     assert services[1]("GET", "/api/v1/ontology-studio/worlds/7/ontology")["revision"] == graph["revision"]
 
 
+def test_a_package_of_version_1_fits_a_world_that_was_moved_to_play_interfaces(folder, services):
+    install(folder, services)
+    api_, moving = services[1], "/api/v1/game-engine/ontologies/7/interfaces"
+    preview = api_("POST", "/admin/migration-center/interface-preview", {"ontology_id": 7})
+    api_("POST", "/admin/migration-center/interface-apply", {"ontology_id": 7, "fingerprint": preview["fingerprint"]})
+    assert install(folder, services)[1] == []
+    bundle = json.loads((folder / "blueprints.json").read_text(encoding="utf-8"))
+    bundle["blueprints"][0]["sheet_layout"]["pages"][0]["title"] = "Mo"
+    (folder / "blueprints.json").write_text(json.dumps(bundle), encoding="utf-8")
+    said, asked = install(folder, services)
+    assert len(asked) == 1 and "Drifter: sheet layout" in said
+    sheet = api_("GET", moving)["items"][0]
+    assert sheet["published_number"] == 2 and install(folder, services)[1] == []
+
+
 def test_finds_a_character_behind_the_first_page_of_names(folder, services):
     services[2].extend([f"Stranger {n}" for n in range(450)] + ["Mo"])
     said, _ = install(folder, services)
@@ -356,7 +371,7 @@ def export(folder, services, api, **options):  # noqa: F811
 def test_an_exported_world_is_the_package_again(folder, services, api, tmp_path):  # noqa: F811
     install(folder, services)
     package, said = export(tmp_path / "out", services, api, characters=["Mo"])
-    assert "2 blueprints, 10 rules, 1 characters" in said and "left out" not in said and "CHANGED" not in said
+    assert "2 blueprints, 10 rules, 1 play interfaces, 1 characters" in said and "left out" not in said and "CHANGED" not in said
     assert package.ruleset == "Rust and Rain Rule Set v2"
     assert {rule["name"]: rule["document"] for rule in package.rules} == RULES  # a called rule by its name again
     assert next(b for b in package.blueprints if b["name"] == "Drifter")["play_table"]["opposed"] == PLAY_TABLE["opposed"]

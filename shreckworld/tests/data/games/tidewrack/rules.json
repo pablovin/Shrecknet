@@ -1,0 +1,92 @@
+{
+ "format": "shreck-rule-pack/1",
+ "rules": [
+  {
+   "name": "Dive",
+   "description": "",
+   "document": {
+    "format": "shreck-rule/1",
+    "inputs": [
+     {
+      "key": "diver",
+      "kind": "object",
+      "label": "Diver"
+     },
+     {
+      "key": "knack",
+      "kind": "property",
+      "label": "Knack",
+      "object": "diver",
+      "semantic_type": "Knack"
+     },
+     {
+      "key": "deep",
+      "kind": "number",
+      "label": "Successes needed",
+      "default": 1,
+      "min": 1
+     }
+    ],
+    "steps": [
+     {
+      "id": "dice",
+      "op": "read",
+      "property": "knack"
+     },
+     {
+      "id": "hits",
+      "op": "roll",
+      "dice": {
+       "dice": [
+        {
+         "var": "dice"
+        },
+        6
+       ]
+      },
+      "at_least": 5
+     }
+    ],
+    "outcomes": [
+     {
+      "key": "trove",
+      "label": "A trove",
+      "when": {
+       "gte": [
+        {
+         "var": "hits"
+        },
+        {
+         "add": [
+          {
+           "var": "deep"
+          },
+          2
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "key": "find",
+      "label": "A find",
+      "when": {
+       "gte": [
+        {
+         "var": "hits"
+        },
+        {
+         "var": "deep"
+        }
+       ]
+      }
+     },
+     {
+      "key": "nothing",
+      "label": "Nothing but sand"
+     }
+    ]
+   }
+  }
+ ]
+}

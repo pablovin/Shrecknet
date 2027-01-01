@@ -1,0 +1,8 @@
+{
+ "format": "shreck-game-system/2",
+ "name": "Tidewrack",
+ "edition": "1",
+ "default_interfaces": [
+  "diver-sheet"
+ ]
+}

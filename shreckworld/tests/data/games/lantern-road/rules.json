@@ -1,0 +1,146 @@
+{
+ "format": "shreck-rule-pack/1",
+ "rules": [
+  {
+   "name": "Attempt",
+   "description": "",
+   "document": {
+    "format": "shreck-rule/1",
+    "inputs": [
+     {
+      "key": "keeper",
+      "kind": "object",
+      "label": "Keeper"
+     },
+     {
+      "key": "talent",
+      "kind": "property",
+      "label": "Talent",
+      "object": "keeper",
+      "semantic_type": "Talent"
+     },
+     {
+      "key": "hard",
+      "kind": "number",
+      "label": "How hard",
+      "default": 9
+     }
+    ],
+    "steps": [
+     {
+      "id": "value",
+      "op": "read",
+      "property": "talent"
+     },
+     {
+      "id": "die",
+      "op": "roll",
+      "count": 1,
+      "sides": 12
+     },
+     {
+      "id": "total",
+      "op": "compute",
+      "expr": {
+       "add": [
+        {
+         "var": "die"
+        },
+        {
+         "var": "value"
+        }
+       ]
+      }
+     }
+    ],
+    "outcomes": [
+     {
+      "key": "lit",
+      "label": "It burns",
+      "when": {
+       "gte": [
+        {
+         "var": "total"
+        },
+        {
+         "var": "hard"
+        }
+       ]
+      }
+     },
+     {
+      "key": "dark",
+      "label": "It stays dark"
+     }
+    ]
+   }
+  },
+  {
+   "name": "Name the Calling",
+   "description": "",
+   "document": {
+    "format": "shreck-rule/1",
+    "inputs": [
+     {
+      "key": "keeper",
+      "kind": "object",
+      "label": "Keeper"
+     },
+     {
+      "key": "level",
+      "kind": "property",
+      "label": "Level",
+      "object": "keeper",
+      "property": "Level"
+     },
+     {
+      "key": "calling",
+      "kind": "property",
+      "label": "Calling",
+      "object": "keeper",
+      "property": "Calling"
+     }
+    ],
+    "steps": [
+     {
+      "id": "now",
+      "op": "read",
+      "property": "level"
+     }
+    ],
+    "outcomes": [
+     {
+      "key": "warden",
+      "label": "Warden",
+      "when": {
+       "gte": [
+        {
+         "var": "now"
+        },
+        2
+       ]
+      },
+      "effects": [
+       {
+        "op": "set",
+        "property": "calling",
+        "value": "Warden"
+       }
+      ]
+     },
+     {
+      "key": "spark",
+      "label": "Spark",
+      "effects": [
+       {
+        "op": "set",
+        "property": "calling",
+        "value": "Spark"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

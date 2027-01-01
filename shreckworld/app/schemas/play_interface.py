@@ -7,6 +7,7 @@ Canonical design: `Documentation/Architecture/PLAY_INTERFACES.md`.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal, NamedTuple
 
@@ -16,7 +17,7 @@ from app.schemas.contest import MAX_CONTEST_CHARS, ContestDocument
 from app.schemas.creation import MAX_CREATION_CHARS, CreationDocument
 from app.schemas.hunt import MAX_HUNT_CHARS, HuntDocument
 from app.schemas.market import MAX_MARKET_CHARS, MarketDocument
-from app.schemas.procedure import MAX_PROCEDURE_CHARS, ProcedureDocument
+from app.schemas.procedure import MAX_PROCEDURE_CHARS, PROCEDURE_FORMAT_2, PROCEDURES, read_procedure
 from app.schemas.sheet_layout import MAX_LAYOUT_CHARS, SheetLayout
 from app.schemas.steps import Name
 
@@ -26,22 +27,23 @@ Repeat = Literal["any_time", "once_per_period", "once"]
 
 
 class KindOf(NamedTuple):
-    """A kind of interface: the blueprint column that held such documents, their model and their largest size."""
+    """A kind of interface: the blueprint column that held such documents, what reads them and their largest size."""
     column: str
-    model: type[BaseModel]
+    read: Callable[[Any], BaseModel]
     max_chars: int
     formats: tuple[str, ...]
 
 
 KINDS: dict[str, KindOf] = {
-    "sheet": KindOf("sheet_layout", SheetLayout, MAX_LAYOUT_CHARS, ("shreck-sheet-layout/1",)),
-    "guided": KindOf("procedure", ProcedureDocument, MAX_PROCEDURE_CHARS, ("shreck-procedure/1",)),
-    "creation": KindOf("creation", CreationDocument, MAX_CREATION_CHARS, ("shreck-creation/1",)),
-    "market": KindOf("market", MarketDocument, MAX_MARKET_CHARS, ("shreck-market/1",)),
-    "contest": KindOf("contest", ContestDocument, MAX_CONTEST_CHARS, ("shreck-contest/1",)),
-    "hunt": KindOf("hunt", HuntDocument, MAX_HUNT_CHARS, ("shreck-hunt/1",)),
+    "sheet": KindOf("sheet_layout", SheetLayout.model_validate, MAX_LAYOUT_CHARS, ("shreck-sheet-layout/1",)),
+    "guided": KindOf("procedure", read_procedure, MAX_PROCEDURE_CHARS, tuple(PROCEDURES)),
+    "creation": KindOf("creation", CreationDocument.model_validate, MAX_CREATION_CHARS, ("shreck-creation/1",)),
+    "market": KindOf("market", MarketDocument.model_validate, MAX_MARKET_CHARS, ("shreck-market/1",)),
+    "contest": KindOf("contest", ContestDocument.model_validate, MAX_CONTEST_CHARS, ("shreck-contest/1",)),
+    "hunt": KindOf("hunt", HuntDocument.model_validate, MAX_HUNT_CHARS, ("shreck-hunt/1",)),
 }
 KIND_OF_FORMAT = {form: kind for kind, about in KINDS.items() for form in about.formats}
+_REPEATED = {PROCEDURE_FORMAT_2}
 KIND_OF_COLUMN = {about.column: kind for kind, about in KINDS.items()}
 
 
@@ -56,7 +58,7 @@ class InterfaceDocument(Strict):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
     for_: list[Name] = Field(alias="for", min_length=1, max_length=50)
-    # Only for guided steps without a period of their own.
+    # Only for guided steps of version 2. Without it: once per period, or any time where they have no period.
     repeat: Repeat | None = None
     body: dict[str, Any]
 
@@ -73,6 +75,10 @@ class InterfaceDocument(Strict):
             raise ValueError(f"body: 'format' must be one of {', '.join(KIND_OF_FORMAT)}")
         if self.repeat is not None and self.kind != "guided":
             raise ValueError("'repeat' is for guided steps")
+        if self.repeat is not None and self.body["format"] not in _REPEATED:
+            raise ValueError("'repeat' is for shreck-procedure/2: guided steps of version 1 are always run once per period")
+        if self.repeat is not None and (self.repeat == "once_per_period") != bool(self.body.get("period")):
+            raise ValueError("'once_per_period' goes with a 'period' in the body, and the others go without one")
         return self
 
     @property
@@ -144,6 +150,16 @@ class InterfaceList(Strict):
     source: Literal["mixed", "interfaces", "blueprint"]
     on_blueprint: list[BlueprintDocument]
     items: list[InterfaceSummary]
+
+
+class ExportedInterface(Strict):
+    # Whether it opens by itself where its types have several of its kind.
+    is_default: bool
+    document: dict[str, Any]
+
+
+class InterfaceExport(Strict):
+    interfaces: list[ExportedInterface]
 
 
 class InterfaceVersionRead(Strict):

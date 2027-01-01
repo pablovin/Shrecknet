@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.models.game_engine import WorldCalendar
 from app.schemas.world_calendar import CalendarRead, CalendarUpdate
 
-FIRST_PERIOD = 513  # until a Game Master says otherwise
+FIRST_PERIOD = 1  # until a Game Master says otherwise
 _CONFLICT = "Somebody else changed the table's year meanwhile. Reload it."
 
 

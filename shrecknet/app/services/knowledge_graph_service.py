@@ -1,4 +1,4 @@
-"""Knowledge Graph objects: real objects (e.g. a Player Knight) built from Ontology Studio blueprints.
+"""Knowledge Graph objects: real objects (e.g. a player character) built from Ontology Studio blueprints.
 
 Blueprints are read from ShreckWorld with the caller's token; objects are
 stored in Neo4j as `:KGObject` nodes (see `knowledge_graph_store`). Visibility:

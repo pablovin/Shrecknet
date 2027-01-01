@@ -293,5 +293,5 @@ See [Play Interfaces](../Architecture/PLAY_INTERFACES.md#generic-interfaces) for
 constraints, persistent instance, and complete endpoint/error table. Under
 `/api/v1/game-engine/worlds/{world_id}/play-interfaces` a member launches a published User Side interface only on an owned or
 assigned Ledger; GM Side requires current table management authority (administrators may launch world-level interfaces). All
-instance operations are restricted to the launcher. Each rule action resolves its published reference and verifies its object
+instance advances and completion are restricted to the launcher. For a shareable GM Side instance explicitly shared at a table, enrolled members with personal Ledgers in its roster can read visible records and use participant actions on their own Ledgers. Actions require the current expected_revision. Each rule action resolves its published reference and verifies its object
 inputs against the instance roster, then uses the existing live-rule service. Install the matching frontend after ShreckWorld.

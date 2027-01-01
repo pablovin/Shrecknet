@@ -121,7 +121,7 @@ def test_only_administrators_author(api, role):  # noqa: F811
     from app.api.routers import play_interfaces
     client, headers, _ = api
     _as(role)
-    routes = [(method, route.path) for route in play_interfaces.router.routes for method in route.methods if "/objects/" not in route.path]
+    routes = [(method, route.path) for route in play_interfaces.router.routes for method in route.methods if "/ontologies/" in route.path]
     routes += [("POST", "/admin/migration-center/interface-preview"), ("POST", "/admin/migration-center/interface-apply")]
     assert len(routes) > 12
     for method, path in routes:
@@ -430,3 +430,40 @@ def test_generic_interface_rejects_unknown_role(admin):
     draft = made(admin, key="bad-generic", body=doc)
     assert any(problem["level"] == "error" for problem in draft["problems"])
     admin("POST", f"/{draft['id']}/publish", 422, expected_revision=draft["revision"])
+
+
+def test_shared_gm_run_is_only_visible_to_personal_participants(world, admin):
+    from app.db.session import session_factory
+    from app.models.shrecktables import Table, TableMember
+    call, graph, _ = world
+    body = generic_body({"key": "group", "label": "Group", "for": ["Robot"], "min": 1, "max": 2})
+    body["shareable"] = True
+    item = published(admin, key="shared-group", body=body, types=(), type="gm")
+    with session_factory()() as db:
+        table = Table(world_id="world-7", ontology_id=7, name="Test", created_by="1")
+        table.memberships = [TableMember(user_id="3"), TableMember(user_id="4")]
+        db.add(table)
+        db.commit()
+        table_id = table.id
+    _as("admin")
+    try:
+        version = next(x for x in call("GET", "/play-interfaces", params={"table_id": table_id}) if x["id"] == item["id"])
+        run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"],
+                   version_id=version["version_id"], table_id=table_id, shared=True, participants={"group": ["bolt"]})
+        path = "/play-interfaces/instances/" + run["id"]
+        _as("player", "3")
+        shared = call("GET", path)
+        assert shared["shared"] and not shared["can_advance"] and shared["personal_ids"] == ["bolt"]
+        assert [x["id"] for x in call("GET", "/play-interfaces/instances", params={"object_id": "bolt", "table_id": table_id})] == [run["id"]]
+        call("PATCH", path, 403, page=1, expected_revision=run["revision"])
+        _as("player", "4")
+        call("GET", path, 404)
+        _as("admin")
+        assert call("PATCH", path, page=1, expected_revision=run["revision"])["page"] == 1
+        _as("player", "3")
+        assert call("GET", path)["page"] == 1
+        graph.objects["bolt"].owner_id = 4
+        call("GET", path, 404)
+        graph.objects["bolt"].owner_id = 3
+    finally:
+        _as("player", "3")

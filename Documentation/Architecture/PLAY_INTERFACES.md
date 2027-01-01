@@ -1,7 +1,7 @@
 # Play Interfaces
 
 Status: registry, versions, migration and the generic launch/runtime contract. Legacy document families remain supported.
-Generic runs support multiple Ledger participants and server-authorized rule actions. Shared player-controlled runs and arbitrary HTML are not supported. This page is the canonical design and contract.
+Generic runs support multiple Ledger participants and server-authorized rule actions. GM interfaces can optionally be shared with table participants. Arbitrary executable HTML is not supported. This page is the canonical design and contract.
 
 Related pages: [Character sheets](CHARACTER_SHEETS.md), [Procedures](PROCEDURES.md), [Character creation](CHARACTER_CREATION.md),
 [Market](MARKET.md), [Contests](CONTESTS.md), [Hunts](HUNTS.md), [Game Engine rules](GAME_ENGINE_RULES.md).
@@ -55,9 +55,7 @@ No upload or HTML can execute arbitrary code.
 `play_interface_instances` records world, ontology, launcher, optional table, version, active ruleset version, participant ids,
 page, revision and finish state. Data is read live from the Ledger, not copied. New runs resolve the published version;
 already started runs use their version. If the active ruleset changes, further rule actions require a new run.
-Only the launcher can access or advance an instance, and authority, record access and personal association are rechecked
-on all operations. A GM may select several participants and roll authorized rules for them; participant-controlled shared
-workflow actions, conditional page transitions, automatic triggering, reusable transaction/catalog components and conversion
+Only the launcher advances or finishes an instance. A GM Side body can declare `shareable: true` and the GM can launch with `shared: true` at a table. Only enrolled members with a personal Ledger in the roster can open the shared instance; unseen records stay hidden. Actions default to `actor: "launcher"`; a shareable interface can declare `actor: "participant"` for player actions that act for and change only personal Ledgers. Authority, record access, membership and personal association are rechecked on every operation. Conditional page transitions, automatic triggering, reusable transaction/catalog components and conversion
 of legacy body formats to generic components are later extensions. Existing specialized interfaces remain usable without conversion.
 
 ### Runtime API
@@ -68,11 +66,11 @@ Under `/api/v1/game-engine/worlds/{world_id}/play-interfaces`:
 | --- | --- | --- |
 | GET | / | Published launch options; `object_id` for User Side, `table_id` for GM Side |
 | GET | /instances | The caller's active instances for the same object/table scope |
-| POST | /instances | Launch selected `interface_id`, `version_id`, optional `object_id`, `table_id`, `participants` role-to-id-list |
+| POST | /instances | Launch selected `interface_id`, `version_id`, optional `object_id`, `table_id`, `shared`, `participants` role-to-id-list |
 | GET | /instances/{id} | Current page, definition, participant records and active-rule input specs |
 | PATCH | /instances/{id} | Set page with `expected_revision` |
 | POST | /instances/{id}/finish | Finish with page and expected revision |
-| POST | /instances/{id}/actions | Invoke current-page action key, inputs and per-click `request_id`; returns existing ExecutionRead |
+| POST | /instances/{id}/actions | Invoke current-page action key, inputs, `expected_revision` and per-click `request_id`; returns existing ExecutionRead |
 
 404 for another user's instance or another world/table; 403 for missing grants or unauthorized participant selection; 409 for
 changed versions, revisions or finished runs; 422 for incompatible participants or unavailable action. Startup creates the new

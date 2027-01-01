@@ -42,6 +42,7 @@ class Action(Strict):
     key: Key
     label: str = Field(min_length=1, max_length=200)
     rule: str = Field(min_length=1, max_length=200)
+    actor: Literal["launcher", "participant"] = "launcher"
     # Rule object-input key -> participant role. User selects a record in that role.
     bindings: dict[Key, Key] = Field(default_factory=dict, max_length=20)
 
@@ -56,6 +57,7 @@ class Page(Strict):
 
 class GenericBody(Strict):
     format: Literal["shreck-play-interface/1"]
+    shareable: bool = False
     participants: list[Participant] = Field(default_factory=list, max_length=20)
     pages: list[Page] = Field(min_length=1, max_length=100)
 
@@ -80,6 +82,7 @@ class Launch(Strict):
     version_id: str = Field(max_length=36)
     object_id: str | None = Field(default=None, max_length=64)
     table_id: int | None = Field(default=None, gt=0)
+    shared: bool = False
     participants: dict[Key, Annotated[list[Annotated[str, Field(min_length=1, max_length=64)]], Field(max_length=100)]] = Field(default_factory=dict, max_length=20)
 
 
@@ -90,5 +93,6 @@ class Move(Strict):
 
 class Invoke(Strict):
     action: Key
+    expected_revision: int = Field(ge=1)
     inputs: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=20)
     request_id: str = Field(min_length=1, max_length=64)

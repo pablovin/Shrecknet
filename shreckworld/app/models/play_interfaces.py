@@ -74,6 +74,7 @@ class PlayInterfaceInstance(Base):
     actor_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     table_id: Mapped[int | None] = mapped_column(Integer)
     participants: Mapped[dict] = mapped_column(JSON, nullable=False)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     page: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     finished: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

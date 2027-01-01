@@ -151,6 +151,8 @@ def check(world: World, document: Mapping[str, Any]) -> tuple[list[dict[str, str
                          for place, message in procedure_problems(step, rule, world.rule)]
     if about.kind == "generic" and not found_errors:
         body = GenericBody.model_validate(about.body)
+        if about.type != "gm" and body.shareable:
+            problems.append(_problem("error", "body.shareable", "Only GM Side can share a table run"))
         if about.type == "gm":
             for page in body.pages:
                 for component in page.components:
@@ -163,7 +165,11 @@ def check(world: World, document: Mapping[str, Any]) -> tuple[list[dict[str, str
                 if not isinstance(component, Action):
                     continue
                 rule_ids = [ident for ident, name in world.rules.items() if same_name(name, component.rule)]
+                if component.actor == "participant" and not body.shareable:
+                    problems.append(_problem("error", f"body.pages.{i}.components.{j}.actor", "Participant actions require a shareable GM interface"))
                 if len(rule_ids) != 1:
+                    if len(rule_ids) > 1:
+                        problems.append(_problem("error", f"body.pages.{i}.components.{j}.rule", "Rule name is ambiguous"))
                     continue
                 inputs = world.rule(rule_ids[0])["document"].get("inputs", [])
                 required = {item["key"] for item in inputs if item["kind"] in {"object", "linked"}}

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -46,11 +46,14 @@ from app.services.object_requests import entity_named, values_by_id
 from app.services.step_engine import GameMasterOnly, StepError, bare_key, check_answer
 from shreckrules.expressions import is_number
 
+from app.api.deps import GAME_AUTHORS
+
 if TYPE_CHECKING:
     from app.api.deps import ShrecknetPrincipal
 
 MAX_RUNS_SHOWN = 50
 MAX_TRIAL_PERIODS = 30
+DRAFT = ""  # in place of a trial's key: every page of an administrator's draft
 WHAT = "The run"
 _OTHER_WAY = {"outgoing": "incoming", "incoming": "outgoing"}
 _PASSED = {"apply", "cases"}  # steps that ask for nothing; others say so with `idle`
@@ -93,13 +96,15 @@ def _document_of(row: GameProcedure) -> ProcedureDocument:
     document = _document(row.document)
     if row.trial is None:
         return document
+    if row.trial["key"] == DRAFT:
+        return document.model_copy(update={"record": None})
     wanted = next(trial.pages for trial in document.trials if trial.key == row.trial["key"])
     return document.model_copy(update={"pages": [page for page in document.pages if page.key in wanted], "record": None})
 
 
-def _trial_key(object_id: str, user_id: Any) -> str:
+def _trial_key(object_id: str, user_id: Any, what: str = "") -> str:
     """What makes a user's trial with an object the only open one; as long as the column allows."""
-    return "trial:" + hashlib.sha256(f"{user_id}:{object_id}".encode()).hexdigest()[:40]
+    return "trial:" + hashlib.sha256(f"{what}{user_id}:{object_id}".encode()).hexdigest()[:40]
 
 
 def _copy(blueprint: Blueprint, obj: KnowledgeGraphObject, slots: list[str]) -> dict[str, Any]:
@@ -311,15 +316,26 @@ def _save(session: Session, row: GameProcedure, **changes: Any) -> GameProcedure
 
 def start(session: Session, world: WorldScope, object_id: str, payload: RunStart, principal: ShrecknetPrincipal,
           token: str, read_object: ObjectReader) -> tuple[GameProcedure, KnowledgeGraphObject]:
+    if payload.draft and principal.role not in GAME_AUTHORS:
+        raise HTTPException(403, "Administrator privileges required")
     obj = _object(world.active_ontology_id, object_id, token, read_object)
     blueprint = rules.world_blueprint(session, world.active_ontology_id)
-    found, document = _find_document(session, world.active_ontology_id, blueprint, obj.entity_id, payload.interface_id)
+    if payload.draft:
+        found = interface_documents.draft(session, world.active_ontology_id, payload.interface_id, "guided")
+        try:
+            document = _checked(json.dumps(found.document))
+        except ValidationError as exc:
+            raise HTTPException(422, "This draft has errors. Mend them first.") from exc
+    else:
+        found, document = _find_document(session, world.active_ontology_id, blueprint, obj.entity_id, payload.interface_id)
     begin = _take(blueprint, document, obj, token, read_object)
     try:
         period = engine.period_of(document, begin)
     except StepError as exc:
         raise HTTPException(422, str(exc)) from exc
-    trial = next((trial for trial in document.trials if trial.key == payload.trial), None)
+    chosen = next((trial for trial in document.trials if trial.key == payload.trial), None)
+    trial = ({"key": DRAFT, "title": document.title, "past": []} if payload.draft
+             else {"key": chosen.key, "title": chosen.title, "past": []} if chosen else None)
     if payload.trial is not None and trial is None:
         raise HTTPException(422, f"{document.title} has no trial {payload.trial!r}")
     refusal = None if trial else engine.refusal(document, begin, period)
@@ -334,9 +350,11 @@ def start(session: Session, world: WorldScope, object_id: str, payload: RunStart
     table = None if trial else calendar.waiting(session, world.id, period)
     if table is not None and not (payload.early and is_game_master(principal)):
         raise HTTPException(409 if is_game_master(principal) else 403, _too_early(_label(document, period), table))
+    open_key = _trial_key(obj.id, principal.user_id, "draft:" if payload.draft else "") if trial else obj.id
+    if payload.draft:
+        session.execute(update(GameProcedure).where(GameProcedure.open_key == open_key).values(status="abandoned", open_key=None))
     row = GameProcedure(world_id=world.id, ontology_id=world.active_ontology_id, entity_id=obj.entity_id, object_id=obj.id,
-                        object_name=obj.alias, open_key=_trial_key(obj.id, principal.user_id) if trial else obj.id,
-                        trial={"key": trial.key, "title": trial.title, "past": []} if trial else None,
+                        object_name=obj.alias, open_key=open_key, trial=trial,
                         document=found.document, interface_id=found.interface_id, period=period, start=begin, created_by=principal.user_id, created_at=now())
     document = _document_of(row)
     row.closed = _pass(document, _evaluate(row, document), [])

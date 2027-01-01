@@ -131,6 +131,25 @@ def test_only_administrators_author(api, role):  # noqa: F811
 
 # ------------------------------------------------------------------------------------------ playing
 
+def test_an_administrator_tries_a_draft_and_nothing_is_written(world, admin):  # noqa: F811
+    call, graph, dice = world
+    draft = made(admin, key="service", body=DOCUMENT, types=("Machine",))
+    assert shown(call) == [("guided", "Service", True)]  # still the blueprint's: a draft is seen by nobody
+    call("POST", "/objects/bolt/procedure", 403, interface_id=draft["id"], draft=True)
+    play = "/api/v1/game-engine/worlds/world-7"
+    first = admin("POST", "/objects/bolt/procedure", 201, url=play, interface_id=draft["id"], draft=True)
+    assert first["trial"]["key"] == "" and len(first["document"]["pages"]) == len(DOCUMENT["pages"])
+    second = admin("POST", "/objects/bolt/procedure", 201, url=play, interface_id=draft["id"], draft=True)
+    assert admin("GET", f"/procedures/{first['id']}", url=play)["status"] == "abandoned"  # trying again begins anew
+    admin("POST", f"/procedures/{second['id']}/finish", 409, url=play, expected_revision=second["revision"])
+    assert call("GET", "/objects/bolt/procedure")["runs"] == []
+    for wrong in ({"draft": True}, {"draft": True, "interface_id": draft["id"], "trial": "x"}):
+        admin("POST", "/objects/bolt/procedure", 422, url=play, **wrong)
+    admin("POST", "/objects/bolt/procedure", 404, url=play, interface_id="nothing", draft=True)
+    broken = admin("PUT", f"/{draft['id']}", document=envelope(key="service", body={"format": "shreck-procedure/1"}), expected_revision=1)
+    admin("POST", "/objects/bolt/procedure", 422, url=play, interface_id=broken["id"], draft=True)
+
+
 def test_a_type_has_two_guided_interfaces_and_both_are_run(world, admin):  # noqa: F811
     call, graph, dice = world
     short = {"format": "shreck-procedure/1", "title": "Oiling", "period": {"label": "Oiling {period}", "value": {"property": "Age"}, "property": "Age"},

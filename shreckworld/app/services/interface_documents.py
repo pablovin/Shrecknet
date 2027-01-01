@@ -163,6 +163,15 @@ def opened(session: Session, ontology_id: int, blueprint: Blueprint, entity_id: 
     return next((item for item in found if interface_id is None or item.interface_id == interface_id), None)
 
 
+def draft(session: Session, ontology_id: int, interface_id: str, kind: str) -> Found:
+    """An interface as it is being written, for an administrator to try."""
+    row = session.get(PlayInterface, interface_id)
+    if row is None or row.ontology_id != ontology_id or row.kind != kind:
+        raise HTTPException(404, "Play interface not found in this world")
+    about = row.draft
+    return Found("", row.id, row.key, about["title"], about.get("description") or "", row.is_default, about.get("repeat"), about["body"])
+
+
 def types_with(session: Session, ontology_id: int, blueprint: Blueprint, kind: str) -> list[dict[str, Any]]:
     """The types that have such a document themselves, by name, with the one that opens."""
     found = by_type(session, ontology_id, blueprint, kind)

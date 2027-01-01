@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Status = Literal["open", "finishing", "finished", "abandoned"]
 
@@ -26,6 +26,15 @@ class RunStart(Strict):
         "Which guided steps, where the type has several Play Interfaces of that kind. Without it the one that opens by itself."))
     trial: str | None = Field(default=None, min_length=1, max_length=40, description=(
         "Try out some pages on a copy instead: the key of one of the document's `trials`. Nothing is ever written."))
+    draft: bool = Field(default=False, description=(
+        "Try out the unpublished draft of `interface_id` on a copy, every page of it: administrators only. It takes the "
+        "place of the administrator's earlier try with this object, and nothing is ever written."))
+
+    @model_validator(mode="after")
+    def _one_way_to_try(self):
+        if self.draft and (self.trial is not None or self.interface_id is None):
+            raise ValueError("'draft' needs 'interface_id', and no 'trial'")
+        return self
 
 
 class _Versioned(Strict):

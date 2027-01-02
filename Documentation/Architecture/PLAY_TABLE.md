@@ -216,12 +216,14 @@ rolled against). Its author must be able to open the table, and the table must p
 | Field | Meaning |
 | --- | --- |
 | `message` | The [outcome's own words](GAME_ENGINE_RULES.md#the-message-of-an-outcome), or `null`. |
+| `base` | The target before anything was added, from the rule's step named `base`, or `null`. With `bonuses` and `modifier` it says how `target` came about. |
+| `modifier` | The number typed for this roll, from the rule's input named `modifier`, or `null`. |
 | `bonuses` | `[{label, value}]`: the entries that counted in a sum and weren't 0, such as a status. |
-| `changes` | `[{kind, name, asked}]`: a `check` that was ticked, an entry `gained` or `lost`. `asked: true` waits for the Game Master. |
+| `changes` | `[{kind, name, asked}]`: a `check` that was ticked, an entry `gained` or `lost`. `asked: true` waits for the Game Master; `already: true` is a check that the sheet had before. A check of a pair has the name of its side. |
 | `theme` | The colours of the character's sheet, or of the contest or hunt; `null` without any. |
 
-`bonuses` and `changes` tell of the sheet, so they are empty under the same condition that leaves out `target`: when no member plays the
-character. `message` is `null` whenever it could name somebody the players don't know (a hidden sheet, an unseen token, an enemy nobody
+`base` and `modifier` are `null`, and `bonuses` and `changes`, which tell of the sheet, are empty under the same condition that leaves out `target`: when no member plays the
+character and the line is not secret. A secret line reaches only who rolled and the Game Master, so it has the numbers of any character. `message` is `null` whenever it could name somebody the players don't know (a hidden sheet, an unseen token, an enemy nobody
 plays). `text` is the property that was rolled, else the name of the chosen entry, else the rule. Lines written before 2027-01-02
 have none of these fields and look as they did.
 
@@ -229,7 +231,7 @@ have none of these fields and look as they did.
 - The id of the execution record is the key of the line. When the answer was lost and the request is repeated, nothing is rolled again, and the line is added if it was missing.
 - A `gm_only` roll is a secret line, for who rolled and who is Game Master at this table at that moment. The world's log of rolls keeps its own rule (Game Masters by their role on the site).
   ShreckOS also makes every roll secret from the sheet of a token that players don't see, because the line names the character.
-- `target` and `result` (what the rule's step of that name came to, with everything added) are only told when a member plays that character at this table. An enemy's line has its dice and its outcome, not these numbers. ShreckOS shows `result` as the big number of the line, where there is one.
+- `base`, `modifier`, `target` and `result` (what the rule's step of that name came to, with everything added) are only told when a member plays that character at this table, or in a secret line. An enemy's line has its dice and its outcome, not these numbers. ShreckOS shows `result` as the big number of the line, where there is one.
 - `total` is null when a rule rolled several times, because the rolls don't add up.
 - Rolls without `table_id`, for example from the Character Sheets window, don't appear at any table.
 

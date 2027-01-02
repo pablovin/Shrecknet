@@ -213,7 +213,9 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
         return
     rolled = next((given["name"] for given in execution.inputs.values() if given.get("kind") == "property" and not given.get("by_name")), None)
     actor = next((given for given in execution.inputs.values() if given.get("object_id") == execution.object_id), {})
-    said, theme, known = None, None, _is_known(session, table_id, execution.object_id)
+    said, theme, blueprint, known = None, None, None, secret or _is_known(session, table_id, execution.object_id)
+    # A secret line goes to who rolled and the Game Master only, who may know the numbers of anybody they roll for.
+    number = lambda value: value if known and type(value) is int else None  # noqa: E731
     if called is None and actor:
         blueprint = game_rules.world_blueprint(session, table.ontology_id)
         theme = interface_documents.sheet_theme(session, table.ontology_id, blueprint, actor["entity_id"])
@@ -225,9 +227,11 @@ def log_run(session: Session, table: Table, execution: GameExecution, against: s
         table_id=table_id, user_id=execution.actor_id, kind="roll", text=rolled or execution.rule_name, dice=terms, total=total,
         run={"id": execution.id, "object_id": execution.object_id if called is None else None,
              "character": (execution.object_alias or "") if called is None else called, "rule": execution.rule_name,
-             "outcome": {name: execution.outcome[name] for name in ("key", "label")}, "against": against, "target": _known_number(session, table_id, execution.object_id, execution.variables.get("target")),
-             "result": _known_number(session, table_id, execution.object_id, execution.variables.get("result")),
-             "message": said, "theme": theme, "bonuses": _bonuses(execution) if known else [], "changes": _changes(execution) if known else []},
+             "outcome": {name: execution.outcome[name] for name in ("key", "label")}, "against": against, "target": number(execution.variables.get("target")),
+             "base": number(execution.variables.get("base")),
+             "modifier": number((execution.inputs.get("modifier") or {}).get("value")),
+             "result": number(execution.variables.get("result")),
+             "message": said, "theme": theme, "bonuses": _bonuses(execution) if known else [], "changes": _changes(execution, blueprint) if known else []},
         gm_only=secret, gm_user_id=game_master_of(session, table_id) if secret else None,
         idempotency_key=execution.id)
     session.add(message)
@@ -260,24 +264,28 @@ def _bonuses(execution: GameExecution) -> list[dict]:
             if "label" in read and read.get("value") and type(read["value"]) in (int, float)]
 
 
-def _changes(execution: GameExecution) -> list[dict]:
-    """What the roll did to its character: entries that came and went, and experience checks. Other numbers stay on the sheet."""
+def _changes(execution: GameExecution, blueprint: engine.Blueprint | None = None) -> list[dict]:
+    """What the roll did to its character: entries that came and went, and experience checks, also one that was there already.
+    Other numbers stay on the sheet. With the blueprint a check of a pair goes by the side that it belongs to."""
     found = []
     for effect in execution.effects or []:
         asked = effect["status"] == "waiting"
-        if effect["object_id"] != execution.object_id or not (asked or effect["status"] == "applied"):
+        already = effect["status"] == "unchanged"
+        if effect["object_id"] != execution.object_id or not (asked or already or effect["status"] == "applied"):
             continue
         before, after = effect.get("previous"), effect.get("value")
         if "op" not in effect:
             if effect["slot"].endswith(CHECK) and after is True:
-                found.append({"kind": "check", "name": effect["name"], "asked": asked})
+                prop = blueprint and blueprint.properties.get(effect.get("property_id"))
+                name = engine.property_side(prop, effect["slot"] != CHECK) if prop else effect["name"]
+                found.append({"kind": "check", "name": name, "asked": asked, "already": already})
             continue
         entry = after or before or {}
         name = entry.get("name") or next((text for field, text in entry.items() if field != "id" and isinstance(text, str) and text), effect["name"])
         if effect["op"] == "change":
-            if (after or {}).get(CHECK) is True and (before or {}).get(CHECK) is not True:
-                found.append({"kind": "check", "name": name, "asked": asked})
-        else:
+            if (after or {}).get(CHECK) is True and (already or (before or {}).get(CHECK) is not True):
+                found.append({"kind": "check", "name": name, "asked": asked, "already": already})
+        elif not already:
             found.append({"kind": "gained" if effect["op"] == "add" else "lost", "name": name, "asked": asked})
     return found
 

@@ -63,10 +63,11 @@ class RunBonus(BaseModel):
 
 
 class RunChange(BaseModel):
-    """What a roll did to the character's sheet. `check` is an experience check; `asked` while a Game Master decides."""
+    """What a roll did to the character's sheet. `check` is an experience check; `asked` while a Game Master decides, `already` when it was ticked before."""
     kind: Literal["gained", "lost", "check"]
     name: str
     asked: bool = False
+    already: bool = False
 
 
 class SheetRun(BaseModel):
@@ -77,6 +78,8 @@ class SheetRun(BaseModel):
     outcome: RunOutcome
     against: str | None = Field(default=None, description="The other side of an opposed roll, when it has a sheet.")
     target: int | None = Field(description="What it was rolled against, when the rule has a step `target`; null for whom no member plays here.")
+    base: int | None = Field(default=None, description="The target before bonuses, penalties and modifier, when the rule has a step `base`; null for whom no member plays here.")
+    modifier: int | None = Field(default=None, description="The number typed for this roll, when the rule has an input `modifier`; null for whom no member plays here.")
     result: int | None = Field(default=None, description="What it came to with everything added, when the rule has a step `result`; null for whom no member plays here.")
     event: EventRef | None = Field(default=None, description="The tournament or hunt in which it was rolled.")
     message: str | None = Field(default=None, description="What the rule says of this outcome; null when it says nothing or names somebody whom players may not know.")

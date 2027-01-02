@@ -323,14 +323,15 @@ def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(ap
 
     lines = {}
 
-    def told(run_id, object_id, thrown):
+    def told(run_id, object_id, thrown, gm_only=False):
         with session_factory()() as session:
             service.log_run(session, SimpleNamespace(id=table_id), SimpleNamespace(
-                id=run_id, actor_id="3", gm_only=False, inputs={}, dice=thrown, rule_name="Check", object_id=object_id, object_alias="Mo",
-                outcome={"key": "success", "label": "Success"}, variables={"result": 21, "target": 13},
+                id=run_id, actor_id="3", gm_only=gm_only, inputs={"modifier": {"kind": "number", "value": -1}}, dice=thrown, rule_name="Check", object_id=object_id, object_alias="Mo",
+                outcome={"key": "success", "label": "Success"}, variables={"result": 21, "target": 13, "base": 9},
                 values_read=[{"name": "Weld", "value": 9}, {"name": "Statuses", "label": "Inspired", "value": 5}, {"name": "Statuses", "label": "Idle", "value": 0}],
                 effects=[{"object_id": object_id, "name": name, "status": status, "slot": "current_value", **rest} for name, status, rest in [
                     ("Weld", "applied", {"slot": "improvement_mark", "value": True}), ("Weld", "applied", {"value": 3}),
+                    ("Row", "unchanged", {"slot": "improvement_mark", "value": True}), ("Row", "unchanged", {"value": 3}),
                     ("Statuses", "applied", {"op": "add", "previous": None, "value": {"id": "x", "name": "Inspired"}}),
                     ("Statuses", "applied", {"op": "remove", "previous": {"id": "y", "name": "Tired"}, "value": None}),
                     ("Statuses", "conflict", {"op": "add", "previous": None, "value": {"id": "z", "name": "Lost"}}),
@@ -348,10 +349,25 @@ def test_a_line_tells_what_a_players_roll_came_to_and_leaves_empty_throws_out(ap
     assert told("one", "mo", [dice(7), dice(), dice()]) == (21, 7, [[7]])
     assert told("two", "mo", [dice(10), dice(4), dice()]) == (21, None, [[10], [4]])
     assert told("three", "enemy", [dice(7)]) == (None, 7, [[7]])  # nobody plays it: its numbers stay with the Game Master
+    assert told("four", "enemy", [dice(7)], gm_only=True) == (21, 7, [[7]])  # a secret line is only for who rolled and the Game Master
+    assert (lines["four"]["base"], lines["four"]["target"]) == (9, 13) and lines["four"]["bonuses"]
     assert lines["one"]["bonuses"] == [{"label": "Inspired", "value": 5}]
-    assert [(item["kind"], item["name"], item["asked"]) for item in lines["one"]["changes"]] == [
-        ("check", "Weld", False), ("gained", "Inspired", False), ("lost", "Tired", False), ("check", "Love", True)]
+    assert (lines["one"]["base"], lines["one"]["modifier"], lines["one"]["target"]) == (9, -1, 13)
+    assert (lines["three"]["base"], lines["three"]["modifier"]) == (None, None)
+    assert [(item["kind"], item["name"], item["asked"], item.get("already", False)) for item in lines["one"]["changes"]] == [
+        ("check", "Weld", False, False), ("check", "Row", False, True), ("gained", "Inspired", False, False), ("lost", "Tired", False, False), ("check", "Love", True, False)]
     assert lines["three"]["bonuses"] == lines["three"]["changes"] == []
+
+
+def test_a_check_of_a_pair_goes_by_its_own_side():
+    from types import SimpleNamespace
+
+    from app.services import play_table as service
+
+    blueprint = SimpleNamespace(properties={"p": {"name": "Calm / Rash", "definition": {"opposite_name": "Rash"}}})
+    effect = {"object_id": "mo", "property_id": "p", "name": "Calm / Rash", "status": "applied", "value": True}
+    execution = SimpleNamespace(object_id="mo", effects=[{**effect, "slot": "improvement_mark"}, {**effect, "slot": "opposite_improvement_mark"}])
+    assert [item["name"] for item in service._changes(execution, blueprint)] == ["Calm", "Rash"]
 
 
 def test_explicit_ledger_assignments_are_private_world_scoped_and_revocable(table, monkeypatch):

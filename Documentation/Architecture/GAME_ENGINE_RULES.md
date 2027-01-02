@@ -753,6 +753,18 @@ Expressions nest at most 12 levels. A `{"var": ...}` may name a `number` or `boo
 step declared earlier, or `<call step>.<callee variable>` (a `number` or `boolean` input or step of the callee).
 It may not name a `call` step itself: its value is an outcome key, tested with `outcome`.
 
+#### Names that the roll cards read
+
+A card shows how a target came about when the rule uses these names; without them it shows less, never something wrong.
+
+| Name | Meaning |
+| --- | --- |
+| step `base` | The target before anything was added. |
+| `number` input `modifier` | What was typed for this roll. |
+| `sum` steps | Each entry that counted, with its name and its number. |
+| step `target` | What was rolled against. |
+| step `result` | What the roll came to, everything added. |
+
 #### The message of an outcome
 
 `message` (optional, 1–300 characters) is what the roll card and the log of a Play Table say, so the wording

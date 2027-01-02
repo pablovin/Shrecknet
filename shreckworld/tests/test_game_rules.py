@@ -1602,7 +1602,7 @@ def test_a_roll_at_a_play_table_stands_in_its_log(world, kg_objects):
     assert line["dice"] == [{"sides": 20, "sign": 1, "rolls": [12]}]
     assert line["run"] == {"id": first.json()["id"], "object_id": "obj-percival", "character": "Sir Percival", "rule": "Unopposed Roll",
                            "outcome": {"key": "critical", "label": "Critical"}, "against": None, "target": 12, "result": None, "event": None,
-                           "message": None, "bonuses": [], "changes": [], "theme": None}
+                           "message": None, "bonuses": [], "changes": [], "theme": None, "base": None, "modifier": None}
     assert len([one for one in log("2") if one["kind"] == "roll"]) == 1
 
     # Nobody here plays Gawain, so the players don't learn what it was rolled against.

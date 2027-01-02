@@ -79,6 +79,16 @@ def older_messages(table_id: int, before: int = Query(ge=1), principal: Shreckne
     return {"messages": rows, "has_older": older}
 
 
+@router.delete("/messages", status_code=204)
+def clear_messages(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    service.remove_messages(session, member_table(session, table_id, principal), principal)
+
+
+@router.delete("/messages/{message_id}", status_code=204)
+def remove_message(table_id: int, message_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    service.remove_messages(session, member_table(session, table_id, principal), principal, message_id)
+
+
 @router.post("/messages", response_model=MessageRead, status_code=status.HTTP_201_CREATED,
              responses={200: {"description": "The stored message of an earlier request with the same idempotency_key"}})
 def send_message(table_id: int, payload: MessageWrite, response: Response,
@@ -135,6 +145,12 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
         with session_factory()() as own:
             return RollRequestsRead.model_validate(play_requests.read(own, member_table(own, table_id, principal), principal)).model_dump_json()
 
+    def read_log() -> str:
+        with session_factory()() as own:
+            member_table(own, table_id, principal)
+            rows, older = service.messages(own, table_id, principal.user_id)
+            return MessagePage(messages=rows, has_older=older).model_dump_json()
+
     def read_missed(since: int) -> list[MessageRead] | None:
         with session_factory()() as own:
             rows = service.missed(own, table_id, principal.user_id, since)
@@ -142,7 +158,7 @@ def events(table_id: int, after: int | None = Query(default=None, ge=0, descript
 
     return StreamingResponse(
         service.stream(table_id, principal.user_id, after if after is not None else last_event_id,
-                       {"room": read_room, "stage": read_stage, "library": read_library, "requests": read_requests}, read_missed,
+                       {"room": read_room, "stage": read_stage, "library": read_library, "requests": read_requests, "log": read_log}, read_missed,
                        # Raises when the token ran out or was revoked; the page then connects again with a new one.
                        lambda: get_current_user(token)),
         media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

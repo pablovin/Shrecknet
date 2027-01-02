@@ -333,3 +333,19 @@ def test_the_engine_is_made_once_and_keeps_no_connection(stage):
     first, second = session_factory().kw["bind"], session_factory().kw["bind"]
     assert first is second
     assert isinstance(first.pool, NullPool)
+
+
+def test_ledger_token_creates_link_and_portrait_at_drop_point(stage):
+    picture = stage.picture(png(), name="Knight.png")
+    payload = {"name": "Knight", "picture_id": picture["id"], "card": {"object_id": "knight"},
+               "x": 275, "y": 425, "hidden": True, "ledger_link": True}
+    stage.call("POST", "/tokens", user="2", json=payload, expect=403)
+    token = stage.call("POST", "/tokens", json=payload)["tokens"][0]
+    assert (token["x"], token["y"], token["card"]["object_id"], token["picture_id"]) == (275, 425, "knight", picture["id"])
+    assert stage.read("2")["tokens"] == []
+    stage.call("GET", f"/pictures/{picture['id']}", "2", expect=404)
+    stage.call("PATCH", f"/tokens/{token['id']}", json={"hidden": False})
+    assert stage.read("2")["tokens"][0]["card"] is None
+    assert stage.read("2")["tokens"][0]["ledger_id"] == "knight"
+    stage.call("GET", f"/pictures/{picture['id']}", "2", expect=200)
+    stage.call("POST", "/tokens", json={**payload, "picture_id": "unknown"}, expect=422)

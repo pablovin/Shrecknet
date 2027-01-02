@@ -66,7 +66,8 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal, scene_id
                         height=scene.height, grid=Grid.model_validate(scene.grid),
                         fog=FogRead(columns=fog.columns, rows=fog.rows, runs=scene.fog) if scene.fog and scene.is_map else None),
         tokens=[TokenRead(id=token.id, user_id=token.user_id, name=token.name, colour=token.colour, picture_id=token.picture_id, size=token.size,
-                          x=token.x, y=token.y, card=token.card if leads else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id,
+                          x=token.x, y=token.y, card={k: v for k, v in token.card.items() if k != "_ledger_link"} if leads and token.card else None,
+                          ledger_id=(token.card or {}).get("object_id") if (token.card or {}).get("_ledger_link") else None, hidden=token.hidden, covered=leads and fog.covers(token.x, token.y), can_move=leads or token.user_id == user_id,
                           state=token.state, statuses=token.statuses or [], way=token.path if scene.turns and (leads or token.user_id) else [])
                 for token in tokens],
         # What the Game Master draws in the fog would show that something is there.
@@ -314,8 +315,14 @@ def _add_tokens(session: Session, table: Table, step: _Step, payload: TokenCreat
         raise HTTPException(409, f"A map holds at most {MOST_TOKENS} tokens")
     npc = prepared_npc(session, table, payload.npc_id, principal) if payload.npc_id is not None else None
     name = (payload.name or (npc.name if npc else "")).strip() or "Token"
+    if payload.picture_id:
+        picture = session.get(PlayPicture, payload.picture_id)
+        if picture is None or picture.table_id != table.id or not may_use_picture(session, picture, principal):
+            raise HTTPException(422, "This picture isn't on the table")
     looks = {"colour": payload.colour or (npc.colour if npc else None), "size": payload.size or (npc.size if npc else 1),
-             "picture_id": npc.picture_id if npc else None, "card": npc.card if npc else None}
+             "picture_id": npc.picture_id if npc else payload.picture_id, "card": npc.card if npc else (payload.card.model_dump() if payload.card else None)}
+    if payload.ledger_link:
+        looks["card"]["_ledger_link"] = True
     for at, (x, y) in enumerate(_free_places(session, scene, payload.count, payload.x, payload.y)):
         if payload.count == 1 and (payload.x is not None and payload.y is not None):
             x, y = _on_map(scene, payload.x, payload.y)
@@ -347,6 +354,8 @@ def update_token(session: Session, table: Table, token_id: int, payload: TokenUp
         token = _token(session, step.map(), token_id, principal.user_id, leads=True)
         changes = payload.model_dump(exclude_unset=True)
         _member(table, changes.get("user_id"))
+        if changes.get("card") and (token.card or {}).get("_ledger_link"):
+            changes["card"]["_ledger_link"] = True
         step.will_change("token", token)
         for name, value in changes.items():
             if value is not None or name in ("user_id", "colour"):

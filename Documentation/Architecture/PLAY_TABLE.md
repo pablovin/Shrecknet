@@ -19,7 +19,7 @@ here, who runs the game, and one log of what is said and rolled. No game system 
 | **Stage** | `play_scenes`, `play_tokens`, `play_shapes`, `play_undos` | What lies on the table, see [The stage](#the-stage). |
 | **NPCs** | `play_npcs` | What a Game Master prepared to put on maps. |
 | **Pictures** | `play_pictures`, files in `<media root>/play-tables/<table id>/` | Uploaded maps and pictures to show. They aren't public media: ShreckWorld checks who asks. |
-| **Log** | `play_messages` in ShreckWorld | Append-only: something said (`chat`), dice (`roll`), a new Game Master (`gm`). Nothing changes or deletes a line; they go only with the table. |
+| **Log** | `play_messages` in ShreckWorld | Moderatable: something said (`chat`), dice (`roll`), a new Game Master (`gm`). Authors can remove their own lines; the active GM can remove any visible line or clear the whole table log. Game executions are not undone. |
 | **Who is here** | The memory of the API process | Never stored. |
 | **Opposed rolls that wait** | The memory of the API process | Never stored, see [Opposed rolls](#opposed-rolls). |
 
@@ -311,3 +311,7 @@ existing maps default to the root. Both folder paths and Ledger sharing are pers
 ShreckWorld database. Startup adds nullable JSON columns to existing databases, without rewriting
 maps or tokens. Older clients ignore the additive library fields. On rollback, the extra columns can
 remain in the database; a client without the new reader will not receive the new read grants.
+
+### Ledger tokens and shared artwork
+
+The active GM can create a map token from a Ledger with its table-owned portrait and a private token-card Ledger reference. Private Ledger tokens start hidden in the browser workflow. Token card contents remain GM-only; visible direct Ledger tokens expose only an opaque Ledger shortcut, which does not grant access. Showing an individual Ledger image uploads a separate table picture and reveals that picture, not the Ledger.

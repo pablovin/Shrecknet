@@ -205,7 +205,7 @@ def _live(table):
     from app.api.deps import ShrecknetPrincipal
     from app.api.routers.shrecktables import _table
     from app.db.session import session_factory
-    from app.schemas.play_table import MessageRead
+    from app.schemas.play_table import MessagePage, MessageRead
     from app.services import play_library, play_stage
     from app.services import play_table as service
 
@@ -224,6 +224,11 @@ def _live(table):
             who = ShrecknetPrincipal(user_id=user_id, role="player")
             return play_library.read(session, _table(session, table.id, who), who).model_dump_json()
 
+    def log(user_id):
+        with session_factory()() as session:
+            rows, older = service.messages(session, table.id, user_id)
+            return MessagePage(messages=rows, has_older=older).model_dump_json()
+
     def missed(user_id, after):
         with session_factory()() as session:
             rows = service.missed(session, table.id, user_id, after)
@@ -236,7 +241,7 @@ def _live(table):
 
     def stream(user_id, after=None, allowed=lambda: None):
         return service.stream(table.id, user_id, after, {"room": lambda: room(user_id), "stage": lambda: stage(user_id),
-                                                          "library": lambda: library(user_id)},
+                                                          "library": lambda: library(user_id), "log": lambda: log(user_id)},
                               lambda since: missed(user_id, since), allowed)
     return stream, send
 
@@ -292,7 +297,7 @@ def test_the_stream_ends_when_its_user_is_signed_out(table, monkeypatch):
 
     async def read():
         return [_event(frame)[0] async for frame in stream("2", allowed=signed_out)]
-    assert asyncio.run(asyncio.wait_for(read(), 5)) == ["room", "stage", "library"]
+    assert asyncio.run(asyncio.wait_for(read(), 5)) == ["room", "stage", "library", "log"]
 
 
 def test_a_short_break_does_not_empty_the_seat(table, monkeypatch):
@@ -466,3 +471,45 @@ def test_ledger_sharing_is_read_only_scoped_and_revocable(table, monkeypatch):
     assert action("private-owned","hide").status_code == 200
     with signed_in("2"):
         assert ids().json() == []
+
+
+def test_chat_removal_is_scoped_to_author_and_active_gm(table):
+    first = table.say("GM's message").json()["id"]
+    with signed_in("2"):
+        own = table.say("Player's message").json()["id"]
+        assert table.client.delete(f"{table.url}/messages/{first}", headers=table.headers).status_code == 403
+        assert table.client.delete(f"{table.url}/messages", headers=table.headers).status_code == 403
+        assert table.client.delete(f"{table.url}/messages/{own}", headers=table.headers).status_code == 204
+        assert [m["id"] for m in table.read().json()["messages"]] == [first]
+    with signed_in("3"):
+        private = table.say("Private roll", gm_only=True).json()["id"]
+    assert table.choose("2").status_code == 200
+    with signed_in("2"):
+        assert table.client.delete(f"{table.url}/messages/{private}", headers=table.headers).status_code == 404
+        assert table.client.delete(f"{table.url}/messages/{first}", headers=table.headers).status_code == 204
+        assert table.client.delete(f"{table.url}/messages", headers=table.headers).status_code == 204
+    assert table.read().json()["messages"] == []
+    assert table.older(99999).json() == {"messages": [], "has_older": False}
+    assert table.say("New message").json()["id"] > private
+
+def test_log_removal_reaches_connected_and_reconnecting_viewers(table):
+    stream, send = _live(table)
+    first = send("2", "Visible")
+    secret = send("2", "Secret", gm_only=True)
+
+    async def play():
+        viewer = stream("3")
+        try:
+            assert [row["id"] for row in (await _until(viewer, "log"))["messages"]] == [first]
+            def remove():
+                return table.client.delete(f"{table.url}/messages/{first}", headers=table.headers)
+            assert (await asyncio.to_thread(remove)).status_code == 204
+            assert (await _until(viewer, "log"))["messages"] == []
+        finally:
+            await viewer.aclose()
+        again = stream("2", secret)
+        try:
+            assert [row["id"] for row in (await _until(again, "log"))["messages"]] == [secret]
+        finally:
+            await again.aclose()
+    asyncio.run(play())

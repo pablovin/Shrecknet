@@ -47,6 +47,13 @@ class SourceCreate(Contract):
     hierarchy_template_version: int = Field(default=1, ge=1)
 
 
+class StoryCreate(Contract):
+    title: Title
+    parent_id: Identifier | None = None
+    entry_id: Identifier | None = None
+    expected_revision: int = Field(ge=1)
+
+
 class SourceSettings(SourceCreate):
     expected_revision: int = Field(ge=1)
 
@@ -132,3 +139,4 @@ class OrganizationRead(Contract):
     revision: int
     nodes: list[SourceSection]
     unresolved_section_ids: list[str] = Field(default_factory=list)
+

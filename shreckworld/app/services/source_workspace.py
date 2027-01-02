@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from typing import Callable
 from html.parser import HTMLParser
 from pathlib import Path
 import os
@@ -63,9 +64,15 @@ def list_hierarchies(db: Session) -> list[HierarchyRead]:
     records = db.scalars(select(SourceHierarchy).order_by(
         SourceHierarchy.id, SourceHierarchy.version.desc(),
     )).all()
+    # Custom definitions belong to their collection, not the global picker.
+    private_ids = set(db.scalars(select(SourceCollection.id).where(
+        SourceCollection.id == SourceCollection.hierarchy_template_id,
+        SourceCollection.source_type == "narrative",
+    )))
     latest: dict[str, SourceHierarchy] = {}
     for record in records:
-        latest.setdefault(record.id, record)
+        if record.id not in private_ids:
+            latest.setdefault(record.id, record)
     return [hierarchy_read(row) for row in latest.values()]
 
 
@@ -284,6 +291,7 @@ def _write_authored_revision(item: ShreckWorldLibraryItem, data: bytes) -> Path:
 def create_authored_source(
     db: Session, scope: OntologyScope, payload: SourceCreate, *,
     source_id: str | None = None, paragraphs: list[Paragraph] | None = None,
+    plain: bool = False, before_commit: Callable[[ShreckWorldLibraryItem], None] | None = None,
 ) -> ShreckWorldLibraryItem:
     template = db.get(SourceHierarchy, (payload.hierarchy_template_id, payload.hierarchy_template_version))
     if template is None or template.archived:
@@ -303,7 +311,7 @@ def create_authored_source(
     # template levels to the ontology or overwriting an existing source.
     outline = [_root(item)]
     parent_id = outline[0].id
-    for section_type in template.section_types:
+    for section_type in ([] if plain else template.section_types):
         section_id = str(uuid4())
         outline.append(SourceSection(
             id=section_id, parent_id=parent_id, order=0,
@@ -314,7 +322,7 @@ def create_authored_source(
     if paragraphs:
         outline[-1].title = payload.title
         outline[-1].content_reference = AuthoredContent(paragraphs=paragraphs)
-    content = render_authored_markdown(outline)
+    content = b"" if plain and not paragraphs else render_authored_markdown(outline)
     try:
         path = _write_authored_revision(item, content)
     except OSError as exc:
@@ -331,6 +339,9 @@ def create_authored_source(
             source_id=item.id, revision=1,
             nodes=[node.model_dump(mode="json") for node in outline],
         ))
+        if before_commit is not None:
+            db.flush()
+            before_commit(item)
         db.commit()
     except Exception:
         db.rollback()
@@ -699,3 +710,4 @@ def hierarchy_image_path(db: Session, hierarchy_id: str, version: int) -> Path:
     if media_root not in path.parents or not path.is_file() or path.suffix.lower() not in {".png", ".jpg", ".webp"}:
         _fail(404, "Hierarchy image not available")
     return path
+

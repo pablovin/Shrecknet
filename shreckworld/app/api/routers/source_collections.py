@@ -10,8 +10,12 @@ from app.api.routers.sources_workspace import require_source_admin
 from app.db.session import get_db
 from app.integrations.ontologies import authorized_ontology
 from app.repositories.source_scope import OntologyScope
-from app.schemas.source_collections import CollectionCreate, CollectionRead, CollectionUpdate, CollectionTemplateUpdate
-from app.services import source_collections as collections
+from app.schemas.source_collections import CollectionCreate, CollectionRead, CollectionUpdate, CollectionTemplateUpdate, CustomHierarchyCreate
+from app.services import source_collections as collections, source_workspace
+from app.schemas.sources import SourceCreate, StoryCreate
+from app.schemas.shreckworld import ShreckWorldLibraryItemRead
+from app.models.sources import SourceHierarchy
+from sqlalchemy import select
 
 router = APIRouter(prefix="/ontologies/{ontology_id}/source-collections", tags=["Source collections"])
 manager = [Depends(require_source_admin)]
@@ -32,6 +36,29 @@ def assign_hierarchy(
     scope: OntologyScope = Depends(authorized_ontology), db: Session = Depends(get_db),
 ):
     return collections.create_collection(db, scope, payload)
+
+
+@router.post("/custom", response_model=CollectionRead, status_code=201, dependencies=manager)
+def create_custom(payload: CustomHierarchyCreate,
+    scope: OntologyScope = Depends(authorized_ontology), db: Session = Depends(get_db),
+):
+    return collections.create_custom_hierarchy(db, scope, payload)
+
+
+@router.post("/{collection_id}/stories", response_model=ShreckWorldLibraryItemRead, status_code=201, dependencies=manager)
+def create_story(collection_id: str, payload: StoryCreate,
+    scope: OntologyScope = Depends(authorized_ontology), db: Session = Depends(get_db),
+):
+    # The internal document template is not the user's organizational hierarchy.
+    template = db.scalar(select(SourceHierarchy).where(SourceHierarchy.id == "rpg-campaign",
+        SourceHierarchy.archived.is_(False)).order_by(SourceHierarchy.version.desc()).limit(1))
+    if template is None:
+        collections.fail(409, "Narrative document storage is unavailable")
+    return source_workspace.create_authored_source(db, scope, SourceCreate(title=payload.title,
+        source_type="narrative", hierarchy_template_id=template.id,
+        hierarchy_template_version=template.version), plain=True,
+        before_commit=lambda item: collections.stage_story(db, scope, item, collection_id,
+            payload.parent_id, payload.expected_revision, payload.entry_id))
 
 
 @router.get("/{collection_id}", response_model=CollectionRead)
@@ -107,3 +134,4 @@ def read_entry_artwork(
         path, media_type={".png":"image/png", ".jpg":"image/jpeg", ".webp":"image/webp"}[path.suffix.lower()],
         headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff"},
     )
+

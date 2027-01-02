@@ -82,7 +82,7 @@ def test_hard_removing_world_assignment_preserves_attached_source_and_template(d
     db.add(source); db.commit()
     source_collections.save_collection(db, scope, collection.id, CollectionUpdate(
         expected_revision=1, name=collection.name, description=collection.description,
-        archived=False, nodes=[entry("root", sources=[source.id])],
+        archived=False, nodes=[entry("root"), entry("arc", "root", 1), entry("story", "arc", 2, sources=[source.id])],
     ))
 
     source_collections.delete_collection_assignment(db, scope, collection.id, 2)
@@ -167,7 +167,7 @@ def test_hierarchy_item_accepts_one_source_and_legacy_excess_can_be_removed(db, 
     assert too_many.value.status_code == 422
 
     # Old persisted entries can still be edited to remove excess references.
-    collection.nodes = [entry("adventure", sources=["file-1", "file-2"]).model_dump(mode="json")]
+    db.get(SourceCollection, collection.id).nodes = [entry("adventure", sources=["file-1", "file-2"]).model_dump(mode="json")]
     db.commit()
     reduced = source_collections.save_collection(db, scope, collection.id, CollectionUpdate(
         expected_revision=1, name=collection.name,
@@ -308,3 +308,4 @@ def test_delete_template_preserves_shared_template_for_another_world(db):
     assert len(source_collections.list_collections(db, OntologyScope(8, "Other"), "narrative")) == 1
     template = next(item for item in list_hierarchies(db) if item.id == "adventure")
     assert template.archived is False and template.version == 1
+

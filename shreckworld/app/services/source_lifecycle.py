@@ -3,11 +3,12 @@ import logging
 import shutil
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.models import ShreckWorld, ShreckWorldDocument, ShreckWorldLibraryItem
+from app.models import ShreckWorld, ShreckWorldDocument, ShreckWorldLibraryItem, SourceCollection
 from app.services.retrieval_index import delete_item_chunks
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,26 @@ def delete_source(session: Session, item: ShreckWorldLibraryItem) -> None:
     if root is not None and (root == media or media not in root.parents):
         root = None
     projected = session.scalar(select(ShreckWorldDocument.id).where(ShreckWorldDocument.library_item_id == item_id).limit(1))
+    if item.ontology_id is not None:
+        for collection in session.scalars(select(SourceCollection).where(SourceCollection.ontology_id == item.ontology_id)):
+            if any(item_id in node.get("source_ids", []) for node in collection.nodes or []):
+                nodes = []
+                for node in collection.nodes or []:
+                    sources = node.get("source_ids", [])
+                    if item_id not in sources:
+                        nodes.append(node)
+                        continue
+                    remaining = [source for source in sources if source != item_id]
+                    has_children = any(child.get("parent_id") == node["id"] for child in collection.nodes)
+                    if remaining or has_children or collection.source_type != "narrative":
+                        nodes.append({**node, "source_ids": remaining})
+                result = session.execute(update(SourceCollection).where(
+                    SourceCollection.id == collection.id,
+                    SourceCollection.revision == collection.revision,
+                ).values(nodes=nodes, revision=collection.revision + 1))
+                if result.rowcount != 1:
+                    session.rollback()
+                    raise HTTPException(409, "Hierarchy changed during deletion; retry")
     session.delete(item)
     session.commit()
     if root is not None:
@@ -55,3 +76,4 @@ def delete_world(session: Session, world: ShreckWorld) -> None:
     session.commit()
     shutil.rmtree(root, ignore_errors=True)
     _remove_vectors(projected)
+

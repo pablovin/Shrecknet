@@ -411,3 +411,42 @@ def test_active_game_master_can_assign_ledgers_without_membership_admin(table, m
     with signed_in("2"):
         assert not table.client.get(base, headers=table.headers).json()["can_assign_ledgers"]
         assert table.client.get(base + "/ledger-assignments", headers=table.headers).status_code == 403
+
+
+def test_ledger_sharing_is_read_only_scoped_and_revocable(table, monkeypatch):
+    from types import SimpleNamespace
+    from app.integrations import knowledge_graph
+
+    def lookup(world, object_id, token):
+        assert world == 7
+        if object_id == "missing":
+            raise HTTPException(404, "Object not found")
+        return SimpleNamespace(gm_only=object_id.startswith("private"), can_edit=object_id != "private-other")
+
+    monkeypatch.setattr(knowledge_graph, "read_object", lookup)
+    def action(object_id, verb):
+        return table.client.post(table.url+"/ledger-sharing", headers=table.headers, json={"object_id":object_id,"action":verb})
+    def ids(world=7):
+        return table.client.get(table.url+"/revealed-ledgers", headers=table.headers, params={"ontology_id":world})
+    with signed_in("2"):
+        assert action("public","reveal").status_code == 403
+        assert ids().json() == []
+    assert action("missing","present").status_code == 404
+    assert action("private-other","reveal").status_code == 403
+    assert action("private-owned","reveal").status_code == 200
+    first = action("public","present").json()["ledgers"]["presentation"]
+    second = action("public","present").json()["ledgers"]["presentation"]
+    assert first["event_id"] != second["event_id"]
+    with signed_in("2"):
+        assert ids().json() == ["private-owned","public"]
+        assert ids(8).json() == []
+        assert table.read().json()["library"]["ledgers"]["presentation"] == second
+        assert action("private-owned","hide").status_code == 403
+    with signed_in("9"):
+        assert ids().status_code == 403
+    assert action("public","dismiss").status_code == 200
+    with signed_in("3"):
+        assert ids().json() == ["private-owned"]
+    assert action("private-owned","hide").status_code == 200
+    with signed_in("2"):
+        assert ids().json() == []

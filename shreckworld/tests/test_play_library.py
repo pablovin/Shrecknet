@@ -65,11 +65,11 @@ def test_a_scene_is_prepared_while_another_lies_on_the_table(stage, prepared):  
 def test_what_one_prepares_is_private_until_it_is_shared(stage, prepared):  # noqa: F811
     cave = prepared.scene("Cave", "4")
     letter = stage.picture(png(), name="Letter.png", user="4")["id"]
-    assert prepared.library("4")["scenes"][0] | {"id": 0} == {"id": 0, "name": "Cave", "is_map": True, "picture_id": None, "user_id": "4", "shared": False, "can_share": True}
+    assert prepared.library("4")["scenes"][0] | {"id": 0} == {"id": 0, "name": "Cave", "is_map": True, "picture_id": None, "user_id": "4", "shared": False, "can_share": True, "folder": []}
     assert prepared.scenes() == ["Plain"] and prepared.pictures() == []
     # An administrator sees everything, a player learns nothing.
     assert prepared.scenes(role="admin") == ["Plain", "Cave"] and prepared.pictures(role="admin") == ["Letter"]
-    assert prepared.library("2") == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": []}
+    assert prepared.library("2") == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": [], "ledgers": {"revealed": [], "presentation": None}}
     for user in ("1", "2"):
         prepared.on(cave, "GET", "/stage", user, expect=404)
         prepared.on(cave, "POST", "/fog", user, json={"cover": True}, expect=404)
@@ -204,9 +204,24 @@ def test_everybody_hears_of_a_revealed_picture_at_once(stage, prepared, table): 
         assert (await _until(other, "library"))["scenes"] == []
         await asyncio.to_thread(prepared.scene, "Cave", "4")
         assert [scene["name"] for scene in (await _until(other, "library"))["scenes"]] == ["Cave"]
-        assert (await _until(player, "library")) == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": []}
+        assert (await _until(player, "library")) == {"can_prepare": False, "scenes": [], "npcs": [], "pictures": [], "revealed": [], "ledgers": {"revealed": [], "presentation": None}}
         await asyncio.to_thread(prepared.reveal, letter)
         assert [one["name"] for one in (await _until(player, "library"))["revealed"]] == ["Letter"]
         await player.aclose()
         await other.aclose()
     asyncio.run(play())
+
+
+def test_map_folder_moves_preserve_prepared_map_visibility(stage, prepared):
+    cave = prepared.scene("Cave", "4")
+    path = f"/scenes/{cave}/folder"
+    stage.call("PUT", path, "2", json={"folder":["Kingdom"]}, expect=404)
+    stage.call("PUT", path, "1", json={"folder":["Kingdom"]}, expect=404)
+    stage.call("PUT", path, "4", json={"folder":[".."]}, expect=422)
+    answer = stage.call("PUT", path, "4", json={"folder":["Kingdom", "Forest"]})
+    assert answer["scenes"][0]["folder"] == ["Kingdom", "Forest"]
+    assert prepared.library("2")["scenes"] == []
+    stage.call("PATCH", f"/scenes/{cave}", "4", json={"shared":True})
+    assert next(item for item in prepared.library()["scenes"] if item["id"] == cave)["folder"] == ["Kingdom", "Forest"]
+    stage.call("PUT", path, "1", json={"folder":[]}, expect=403)
+    assert stage.call("PUT", path, "4", json={"folder":[]})["scenes"][0]["folder"] == []

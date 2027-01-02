@@ -262,3 +262,24 @@ The room's seat records now optionally include `assigned_object_ids`, filtered
 to the viewer's own seat and the active GM. Assigned private selections are not
 broadcast as other players' primary character IDs. The legacy `object_id` remains
 for seat/map workflows; opening any assigned sheet does not need to change it.
+
+## Gameplay workspace
+
+- `PUT /api/v1/shrecktables/tables/{table_id}/play/scenes/{scene_id}/folder` with
+  `{"folder":["Campaign","Chapter"]}` moves a prepared map. The scene owner (or administrator) must have
+  preparation access; use an empty array for the root. Paths have at most 12 nonempty components,
+  at most 80 characters each, and no slash, backslash, dot or dot-dot components. This does not move files,
+  change the live map, or reset tokens; `library.scenes[].folder` is returned only to authorized preparers.
+- `POST /api/v1/shrecktables/tables/{table_id}/play/ledger-sharing` with
+  `{"object_id":"ledger-id","action":"reveal"}` (also `present`, `hide`, `dismiss`)
+  returns the updated Library. Only the enrolled, active GM may mutate sharing. The target must be
+  readable in the table's world; private reveals require Ledger owner/admin edit permission, not a borrowed grant.
+  `reveal` persists a read-only grant; `present` opens a temporary grant until dismissed/replaced;
+  `hide` withdraws a persistent grant and matching presentation; `dismiss` ends only presentation.
+  The library stream sends `ledgers: {revealed: string[], presentation: {object_id,event_id}|null}`.
+  A fresh event ID permits presenting the same Ledger twice.
+- `GET /api/v1/shrecktables/tables/{table_id}/play/revealed-ledgers?ontology_id={ontology_id}`
+  returns currently revealed/presented Ledger IDs for enrolled members of the active table, and an empty array for
+  a mismatched world. Shrecknet uses this caller-scoped contract for table-aware Ledger reads.
+  Existing public or independently granted access is unaffected when a reveal is withdrawn.
+  Invalid/unauthorized object IDs are rejected; nonmembers cannot obtain grants.

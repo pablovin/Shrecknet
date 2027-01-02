@@ -364,6 +364,18 @@ class ShreckWorldAPI:
         self._transport.token = self._identity.token
         return await self._transport.raw_request(method, path, **kwargs)
 
+    async def revealed_play_ledgers(self, table_id: int, ontology_id: int) -> list[str]:
+        """Ledger IDs currently visible through membership of this play table."""
+        return await self._request("GET", f"/api/v1/shrecktables/tables/{table_id}/play/revealed-ledgers", params={"ontology_id": ontology_id})
+
+    async def share_play_ledger(self, table_id: int, object_id: str, action: Literal["reveal", "present", "hide", "dismiss"]) -> dict[str, Any]:
+        """Active GM only: update a table-local Ledger reveal or presentation."""
+        return await self._request("POST", f"/api/v1/shrecktables/tables/{table_id}/play/ledger-sharing", json={"object_id": object_id, "action": action})
+
+    async def move_play_map(self, table_id: int, scene_id: int, folder: list[str]) -> dict[str, Any]:
+        """Move a prepared map to a nested folder; an empty path is the root."""
+        return await self._request("PUT", f"/api/v1/shrecktables/tables/{table_id}/play/scenes/{scene_id}/folder", json={"folder": folder})
+
     @staticmethod
     def _scope_path(scope: int | str, *, items: bool = False, admin: bool = False) -> str:
         if isinstance(scope, int):

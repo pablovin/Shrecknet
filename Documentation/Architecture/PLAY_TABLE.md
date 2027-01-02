@@ -294,3 +294,18 @@ A [contest](CONTESTS.md) or a [hunt](HUNTS.md) is played at the table as it is e
 - A proxy in front must not buffer the stream and must wait longer than 15 seconds for the next byte: a heartbeat comes that often. The
   response carries `X-Accel-Buffering: no`.
 - Secrets are safe from other players, not from who runs the server: they are stored in clear text.
+
+## Standalone gameplay workspace
+
+ShreckOS hosts the same Play Table at a standalone authenticated route. The room, stage, requests and
+library streams remain authoritative. Table-aware Ledger readers consume separate read-only reveal grants
+in addition to existing membership assignments and borrowed mechanics access. A reveal cannot authorize
+updates, change the Ledger's world visibility, or create a second Ledger. Presentations are table-wide
+and temporary; a persistent reveal stays available until withdrawn. Only an active enrolled GM can
+present/reveal, and a private Ledger requires existing owner/admin permission.
+
+Map folders are logical paths on prepared scenes, not filesystem locations. Empty folders are implicit;
+existing maps default to the root. Both folder paths and Ledger sharing are persisted in the existing
+ShreckWorld database. Startup adds nullable JSON columns to existing databases, without rewriting
+maps or tokens. Older clients ignore the additive library fields. On rollback, the extra columns can
+remain in the database; a client without the new reader will not receive the new read grants.

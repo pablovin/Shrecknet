@@ -14,8 +14,8 @@ from app.api.deps import ShrecknetPrincipal
 from app.models.play_table import PlayNpc, PlayPicture, PlayScene, PlayTable, PlayToken
 from app.models.shrecktables import Table
 from app.schemas.play_library import (LibraryRead, NpcCreate, NpcUpdate, PictureUpdate, PreparedNpc, PreparedPicture, PreparedScene,
-                                      RevealedPicture, SceneShare)
-from app.services import play_pictures
+                                      RevealedPicture, SceneShare, SceneFolder)
+from app.services import play_pictures, play_ledger_sharing
 from app.services.play_fog import fog_of, open_to_players
 from app.services.play_live import live_tables
 from app.services.play_rights import is_owner, may_prepare, prepared_for, sees_prepared
@@ -33,12 +33,12 @@ def read(session: Session, table: Table, principal: ShrecknetPrincipal) -> Libra
     _, prepares = _state(session, table, principal)
     pictures = list(session.scalars(select(PlayPicture).where(PlayPicture.table_id == table.id).order_by(PlayPicture.created_at, PlayPicture.name)))
     revealed = sorted((one for one in pictures if one.revealed), key=lambda one: one.revealed)
-    library = LibraryRead(can_prepare=prepares, scenes=[], npcs=[], pictures=[], revealed=[RevealedPicture.model_validate(one) for one in revealed])
+    library = LibraryRead(can_prepare=prepares, ledgers=play_ledger_sharing.read(session, table, principal), scenes=[], npcs=[], pictures=[], revealed=[RevealedPicture.model_validate(one) for one in revealed])
     if prepares:
         used = {picture_id for query in _uses(table.id) for picture_id in session.scalars(query)}
         library.scenes = [
             PreparedScene(id=scene.id, name=scene.name, is_map=scene.is_map, picture_id=scene.picture_id, user_id=scene.user_id,
-                          shared=scene.shared, can_share=is_owner(scene, principal))
+                          shared=scene.shared, can_share=is_owner(scene, principal), folder=scene.folder or [])
             for scene in session.scalars(select(PlayScene).where(PlayScene.table_id == table.id, prepared_for(PlayScene, principal)).order_by(PlayScene.id))]
         library.npcs = [
             PreparedNpc(id=npc.id, name=npc.name, picture_id=npc.picture_id, colour=npc.colour, size=npc.size, card=npc.card, user_id=npc.user_id,
@@ -171,6 +171,13 @@ def share_scene(session: Session, table: Table, scene_id: int, payload: SceneSha
     scene.shared = payload.shared
     if scene.user_id is None:  # it belonged to nobody; from now on to who decides about it
         scene.user_id = principal.user_id
+    _save(session, table.id)
+
+
+def move_scene(session: Session, table: Table, scene_id: int, payload: SceneFolder, principal: ShrecknetPrincipal) -> None:
+    scene = prepared_scene(session, table, scene_id, principal)
+    _need_owner(scene, principal)
+    scene.folder = payload.folder
     _save(session, table.id)
 
 

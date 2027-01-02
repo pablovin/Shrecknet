@@ -158,7 +158,7 @@ class KnowledgeGraphAPI:
                    skip: int = 0, limit: int = 50, table_id: int | None = None) -> KnowledgeGraphObjectPage:
         """List object summaries of a world, optionally by blueprint entity type or name.
 
-        `table_id` is a Play Table that the user leads: hidden sheets that are on it are then included.
+        `table_id` is a Play Table that the user leads (hidden sheets on it), or belongs to (read-only revealed Ledgers).
         """
         params: dict[str, Any] = {"skip": skip, "limit": limit}
         if entity_id:
@@ -187,7 +187,7 @@ class KnowledgeGraphAPI:
     async def get(self, ontology_id: int, object_id: str, *, table_id: int | None = None) -> KnowledgeGraphObject:
         """Fetch one object with values, links and blueprint drift warnings.
 
-        `table_id` is a Play Table that the user leads: a hidden sheet that is on it can then be read.
+        `table_id` is a Play Table that the user leads (hidden sheets on it), or belongs to (read-only revealed Ledgers).
         """
         data = await self._client.raw_request("GET", self._path(ontology_id, f"/{object_id}"), params=self._table(table_id))
         return KnowledgeGraphObject.model_validate(data)

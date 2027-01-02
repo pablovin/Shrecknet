@@ -1174,3 +1174,16 @@ async def test_multiple_ledger_grants_are_mechanical_only_and_revocable(world):
         await service.get_object(7, first.id, actor=OTHER, token="t")
     assert (await service.get_object(7, second.id, actor=OTHER, token="t")).can_change_values
     assert (await service.get_object(7, first.id, actor=OWNER, token="t")).can_edit
+
+@pytest.mark.asyncio
+async def test_table_reveal_is_read_only_and_revocable(world):
+    service = world["service"]
+    knight = await service.create_object(7, KGObjectCreate(entity_id=KNIGHT, alias="Secret", gm_only=True), actor=OWNER, token="t")
+    service.revealed = frozenset({knight.id})
+    seen = await service.get_object(7, knight.id, actor=OTHER, token="t")
+    assert not seen.can_edit and not seen.can_change_values
+    with pytest.raises(KGForbidden):
+        await service.update_object(7, knight.id, KGObjectUpdate(expected_revision=1, values={SWORD: {"current_value": 9}}), actor=OTHER, token="t")
+    service.revealed = frozenset()
+    with pytest.raises(KGNotFound):
+        await service.get_object(7, knight.id, actor=OTHER, token="t")

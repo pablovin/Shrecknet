@@ -204,3 +204,54 @@ def test_custom_hierarchy_and_atomic_story_creation(db, tmp_path, monkeypatch):
             before_commit=lambda item: stage_story(db, OntologyScope(8, 'Other'), item, hierarchy.id, 'year', record.revision))
     assert unauthorized.value.status_code == 404
     assert db.query(ShreckWorldLibraryItem).count() == 1
+
+
+def test_legacy_migration_preserves_source_documents(db):
+    from app.db.sources import migrate_sources
+    from app.models import SourceCollection
+    from app.schemas.source_collections import CustomHierarchyCreate
+    from app.services.source_collections import create_custom_hierarchy
+    scope = OntologyScope(7, 'World')
+    hierarchy = create_custom_hierarchy(db, scope, CustomHierarchyCreate(name='Custom', section_types=['Ano', 'História']))
+    record = db.get(SourceCollection, hierarchy.id)
+    record.nodes = [dict(id='year', parent_id=None, level=0, order=0, title='514', description='metadata', image_key=None, source_ids=['original'])]
+    db.add(ShreckWorldLibraryItem(id='original', ontology_id=7, source_type='narrative', title='Old story', pdf_path='/original.md', source_sha256='a'*64, source_revision=3))
+    db.commit()
+    engine = db.get_bind()
+    migrate_sources(engine)
+    db.expire_all()
+    record = db.get(SourceCollection, hierarchy.id)
+    assert record.revision == 2
+    assert record.nodes[0]['source_ids'] == []
+    assert record.nodes[1]['source_ids'] == ['original']
+    assert db.get(ShreckWorldLibraryItem,'original').source_revision == 3
+    assert db.get(ShreckWorldLibraryItem,'original').source_sha256 == 'a'*64
+    assert not db.get(SourceHierarchy,(hierarchy.id,1)).archived
+    db.commit()
+    migrate_sources(engine)
+    db.expire_all()
+    assert db.get(SourceCollection,hierarchy.id).revision == 2
+
+
+def test_uploaded_story_commits_file_and_placement_together(db, tmp_path, monkeypatch):
+    from io import BytesIO
+    from fastapi import UploadFile
+    from app.api.routers import shreckworlds
+    from app.schemas.source_collections import CustomHierarchyCreate
+    from app.services.source_collections import create_custom_hierarchy, scoped_collection
+    monkeypatch.setattr(shreckworlds, 'get_settings', lambda: SimpleNamespace(media_root=tmp_path, max_document_bytes=10000))
+    scope = OntologyScope(7, 'World')
+    hierarchy = create_custom_hierarchy(db, scope, CustomHierarchyCreate(name='Custom', section_types=['Chronicle']))
+    def upload(revision):
+        return shreckworlds.upload_library_item(scope, pdf=UploadFile(filename='story.md',file=BytesIO(b'Original story.')),
+            form_title='Opening', form_authors=None, form_description=None, session=db, source_type='narrative',
+            hierarchy_template_id='rpg-campaign', hierarchy_template_version=1, auto_extract_metadata=False,
+            story_collection_id=hierarchy.id, story_expected_revision=revision)
+    with pytest.raises(HTTPException) as stale:
+        upload(2)
+    assert stale.value.status_code == 409
+    assert db.query(ShreckWorldLibraryItem).count() == 0
+    assert not list(tmp_path.rglob('*.md'))
+    result = upload(1)
+    assert Path(result.storage_path).read_bytes() == b'Original story.'
+    assert scoped_collection(db, scope, hierarchy.id).nodes[0]['source_ids'] == [result.id]

@@ -16,6 +16,18 @@ class CollectionCreate(Contract):
     name: Title | None = None
 
 
+class CustomHierarchyCreate(Contract):
+    name: Title
+    description: str = Field(default="", max_length=10000)
+    section_types: list[Title] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def distinct_levels(self):
+        if len(set(self.section_types)) != len(self.section_types):
+            raise ValueError("Hierarchy level names must be distinct")
+        return self
+
+
 class CollectionEntry(Contract):
     id: SafeEntryId
     parent_id: SafeEntryId | None = None
@@ -82,3 +94,4 @@ class CollectionRead(Contract):
     archived: bool
     revision: int
     nodes: list[CollectionEntry]
+

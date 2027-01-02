@@ -198,6 +198,8 @@ def upload_library_item(
     source_type: Literal["narrative", "explanatory"] = Form("explanatory"),
     hierarchy_template_id: str = Form("rulebook"),
     hierarchy_template_version: int = Form(1),
+    story_collection_id: str | None = None, story_parent_id: str | None = None,
+    story_expected_revision: int | None = None, story_entry_id: str | None = None,
 ) -> ShreckWorldLibraryItem:
     _world_or_404(session, shreckworld_id)
     extension = Path(pdf.filename or "").suffix.lower()
@@ -249,7 +251,16 @@ def upload_library_item(
             cover = target.parent / "cover.png"
             cover.write_bytes(metadata.cover)
             item.cover_path = str(cover.resolve())
+        if story_collection_id is not None:
+            from app.services.source_collections import stage_story
+            if not isinstance(shreckworld_id, OntologyScope) or story_expected_revision is None:
+                raise HTTPException(422, "Story placement requires a world and hierarchy revision")
+            stage_story(session, shreckworld_id, item, story_collection_id, story_parent_id,
+                        story_expected_revision, story_entry_id)
         session.commit()
+    except HTTPException:
+        session.rollback(); shutil.rmtree(target.parent, ignore_errors=True)
+        raise
     except OSError as exc:
         session.rollback()
         shutil.rmtree(target.parent, ignore_errors=True)
@@ -645,3 +656,4 @@ async def companion_media(shreckworld_id: str, payload: MediaRequest, token: str
 router.include_router(admin_router)
 router.include_router(settings_router)
 router.include_router(query_router)
+

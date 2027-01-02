@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import GraphSourceImport, ShreckWorldLibraryItem, SourceCollection, SourceHierarchy
 from app.repositories.source_scope import OntologyScope
-from app.schemas.source_collections import CollectionCreate, CollectionEntry, CollectionRead, CollectionUpdate, CollectionTemplateUpdate
+from app.schemas.source_collections import CollectionCreate, CollectionEntry, CollectionRead, CollectionUpdate, CollectionTemplateUpdate, CustomHierarchyCreate
 
 
 def fail(status: int, detail: str):
@@ -114,6 +114,54 @@ def create_collection(db: Session, scope: OntologyScope, payload: CollectionCrea
     return read_collection(db, record)
 
 
+def create_custom_hierarchy(db: Session, scope: OntologyScope, payload: CustomHierarchyCreate) -> CollectionRead:
+    """One private organizational definition per collection; no template selection."""
+    identifier = str(uuid4())
+    template = SourceHierarchy(id=identifier, version=1, name=payload.name,
+        description=payload.description, section_types=payload.section_types,
+        source_type="narrative", archived=False)
+    record = SourceCollection(id=identifier, ontology_id=scope.ontology_id,
+        source_type="narrative", hierarchy_template_id=identifier,
+        hierarchy_template_version=1, name=payload.name, description=payload.description,
+        nodes=[], revision=1, archived=False)
+    db.add_all([template, record])
+    db.commit()
+    return read_collection(db, record)
+
+
+def stage_story(db: Session, scope: OntologyScope, item: ShreckWorldLibraryItem,
+                collection_id: str, parent_id: str | None, expected_revision: int,
+                entry_id: str | None = None) -> None:
+    """Place the source in its final-level entry in the caller's transaction."""
+    record = scoped_collection(db, scope, collection_id)
+    if record.archived or record.source_type != "narrative" or item.source_type != "narrative" or item.ontology_id != scope.ontology_id:
+        fail(422, "Choose an active narrative hierarchy in this world")
+    if record.revision != expected_revision:
+        fail(409, "Hierarchy was updated elsewhere. Reload before saving")
+    nodes = [CollectionEntry.model_validate(node) for node in record.nodes or []]
+    level = len(template_for(db, record).section_types) - 1
+    parent = next((node for node in nodes if node.id == parent_id), None)
+    if (level == 0 and parent_id is not None) or (level > 0 and (parent is None or parent.level != level - 1 or parent.source_ids)):
+        fail(422, "Stories must belong to the final hierarchy level")
+    if entry_id:
+        entry = next((node for node in nodes if node.id == entry_id), None)
+        if entry is None or entry.level != level or entry.parent_id != parent_id or entry.source_ids:
+            fail(409, "The legacy story draft is no longer available")
+        entry.source_ids = [item.id]
+    else:
+        nodes.append(CollectionEntry(id=f"story-{uuid4().hex}", parent_id=parent_id, level=level,
+            order=max((node.order for node in nodes if node.parent_id == parent_id), default=-1) + 1,
+            title=item.title, description=(item.description or "")[:10000], source_ids=[item.id]))
+    if len(nodes) > 2000:
+        fail(422, "Hierarchy exceeds the supported number of entries")
+    result = db.execute(update(SourceCollection).where(SourceCollection.id == collection_id,
+        SourceCollection.ontology_id == scope.ontology_id, SourceCollection.revision == expected_revision).values(
+        nodes=[node.model_dump(mode="json", exclude={"graph_source_entity_ids"}) for node in nodes],
+        revision=expected_revision + 1))
+    if result.rowcount != 1:
+        fail(409, "Hierarchy was updated elsewhere. Reload before saving")
+
+
 def _validate_entries(db: Session, collection: SourceCollection, entries: list[CollectionEntry]) -> None:
     template = template_for(db, collection)
     by_id = {node.id: node for node in entries}
@@ -130,6 +178,9 @@ def _validate_entries(db: Session, collection: SourceCollection, entries: list[C
             if parent is None or node.level != parent.level + 1:
                 fail(422, "Entries must belong to the next hierarchy level")
         old = previous.get(node.id)
+        if collection.source_type == "narrative" and node.level < len(template.section_types) - 1 and node.source_ids:
+            if not old or not set(node.source_ids).issubset(old.source_ids):
+                fail(422, "Narrative folders cannot contain source documents")
         if len(node.source_ids) > 1:
             previous_sources = set(old.source_ids) if old else set()
             # Existing over-limit entries remain editable so callers can remove
@@ -319,3 +370,4 @@ def entry_image(db: Session, scope: OntologyScope, collection_id: str, entry_id:
     if media not in path.parents or not path.is_file():
         fail(404, "Entry artwork unavailable")
     return path
+

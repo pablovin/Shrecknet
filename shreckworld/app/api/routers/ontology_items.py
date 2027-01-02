@@ -39,12 +39,16 @@ def upload_item(
     hierarchy_template_id: str = Form("rulebook"), hierarchy_template_version: int = Form(1),
     form_title: str | None = Form(None, alias="title"),
     form_authors: str | None = Form(None, alias="authors"), form_description: str | None = Form(None, alias="description"),
+    story_collection_id: str | None = None, story_parent_id: str | None = None,
+    story_expected_revision: int | None = None, story_entry_id: str | None = None,
     scope: OntologyScope = Depends(authorized_ontology), session: Session = Depends(get_db),
 ):
     return sources.upload_library_item(scope, title, pdf, authors, description, authority_tier,
         authority_priority, auto_extract_metadata, form_title, form_authors, form_description, session,
         source_type=source_type, hierarchy_template_id=hierarchy_template_id,
-        hierarchy_template_version=hierarchy_template_version)
+        hierarchy_template_version=hierarchy_template_version,
+        story_collection_id=story_collection_id, story_parent_id=story_parent_id,
+        story_expected_revision=story_expected_revision, story_entry_id=story_entry_id)
 
 
 @router.get("/items/{item_id}", response_model=ShreckWorldLibraryItemRead)
@@ -186,3 +190,4 @@ def document_media(item_id: str, document_id: str, media_id: str, revision: str,
 @router.post('/companion-media', response_model=MediaList)
 async def companion_media(payload: MediaRequest, ontology_id: int = Path(gt=0), token: str = Depends(oauth2_scheme), session: Session = Depends(get_db)):
     return await sources.companion_media(OntologyScope(ontology_id, f'Ontology {ontology_id}'), payload, token, session)
+

@@ -68,10 +68,28 @@ def migrate_sources(engine: Engine) -> None:
                     else:
                         connection.execute(text("UPDATE source_hierarchies SET archived=FALSE, source_type=:kind WHERE id=:id AND version=:version"),
                                            {"kind": source_type, "id": id, "version": current.version})
-            connection.execute(text("UPDATE source_hierarchies SET archived=TRUE WHERE id NOT IN ('rpg-campaign','rulebook') AND version=(SELECT MAX(h2.version) FROM source_hierarchies h2 WHERE h2.id=source_hierarchies.id)"))
+            if 'source_collections' in inspect(connection).get_table_names():
+                connection.execute(text("UPDATE source_hierarchies SET archived=TRUE WHERE id NOT IN ('rpg-campaign','rulebook') AND id NOT IN (SELECT hierarchy_template_id FROM source_collections WHERE source_type='narrative') AND version=(SELECT MAX(h2.version) FROM source_hierarchies h2 WHERE h2.id=source_hierarchies.id)"))
+            if 'source_collections' in inspect(connection).get_table_names():
+                from app.models.source_collection import SourceCollection
+                from app.db.narrative_placements import normalize_narrative_entries
+                collections = SourceCollection.__table__
+                for row in connection.execute(collections.select().where(collections.c.source_type == 'narrative')).mappings():
+                    template = connection.execute(SourceHierarchy.__table__.select().where(
+                        SourceHierarchy.__table__.c.id == row['hierarchy_template_id'],
+                        SourceHierarchy.__table__.c.version == row['hierarchy_template_version'],
+                    )).mappings().first()
+                    if template is None:
+                        continue
+                    normalized = normalize_narrative_entries(row['id'], row['nodes'] or [], template['section_types'])
+                    if normalized != row['nodes']:
+                        connection.execute(collections.update().where(collections.c.id == row['id']).values(
+                            nodes=normalized, revision=row['revision'] + 1))
+                        logger.info('Normalized narrative placements for %s', row['id'])
             unresolved = connection.execute(text('SELECT COUNT(*) FROM shreckworld_library_items WHERE ontology_id IS NULL')).scalar_one()
             connection.commit()
             logger.info('Sources startup migration complete; %s legacy items retain unresolved ontology ownership', unresolved)
         except Exception:
             connection.rollback()
             raise
+

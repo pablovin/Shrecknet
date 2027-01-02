@@ -663,6 +663,10 @@ def apply(session, world, category, part, files, decisions, templates):
             nodes.append(node)
             ids.add(node["id"])
             positions.add((node.get("parent_id"), node["order"]))
+        if collection.source_type == "narrative":
+            from app.db.narrative_placements import normalize_narrative_entries
+            template = session.get(SourceHierarchy, (template_id, version))
+            nodes = normalize_narrative_entries(collection.id, nodes, template.section_types)
         CollectionUpdate(expected_revision=collection.revision, name=collection.name, description=collection.description,
                          archived=collection.archived, nodes=nodes)
         collection.nodes = nodes
@@ -670,3 +674,4 @@ def apply(session, world, category, part, files, decisions, templates):
         collections.append(collection)
         report.append({"id": key, "label": raw["name"], "status": "conflict" if current else "new", "action": action})
     return report, mapping
+

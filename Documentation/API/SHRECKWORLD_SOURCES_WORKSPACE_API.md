@@ -386,3 +386,42 @@ Back up ShreckWorld's database and media before deploying this change.
 Rollback is setting `SHRECKWORLD_GRAPH_IMPORT_ON_STARTUP=false` and restarting
 the service; imported SQL
 records/files remain until explicitly deleted or restored from backup.
+
+
+## Custom narrative hierarchy workspace
+
+The normal authoring UI uses **custom-only** hierarchy definitions. No preset or
+shared-template selection is required. `POST /ontologies/{id}/source-collections/custom`
+(admin only) accepts `{name, description?, section_types: [string, ...]}`; labels
+must be nonempty and distinct, with 1–32 levels. It creates a private definition
+and collection together. The final level is a narrative document; earlier levels
+contain only metadata and child entries. The old collection/entry representation
+is retained as a compatibility projection for source IDs, import/export, artwork,
+Atlas routes and Architect provenance; its template is not a document outline.
+
+`POST /ontologies/{id}/source-collections/{collection_id}/stories` (admin only)
+accepts `{title, parent_id?, expected_revision, entry_id?}`. It creates an empty,
+editable Markdown source and final-level placement in the same SQL transaction;
+`entry_id` fills an existing empty legacy story. For uploads, the existing
+`POST /ontologies/{id}/items` accepts query parameters `story_collection_id`,
+`story_parent_id`, `story_expected_revision`, and optional `story_entry_id`.
+The original upload and placement commit together, with file cleanup on failure.
+Stale revisions return 409, a foreign collection returns 404, and invalid parent
+levels or categories return 422. Intermediate folders cannot receive new source
+associations. Older API contracts remain available for compatibility.
+
+The additive source startup migration normalizes existing narrative placements
+without changing source IDs, source bytes, digests or index generations. Existing
+single-document leaves and folder metadata remain unchanged. Multiple documents
+at a leaf become sibling leaves; documents attached at folder levels are placed
+under deterministic recovery descendants. The same normalization runs on package
+import. Existing empty leaves remain drafts, and unplaced documents remain
+available in the admin recovery list. Archived collections remain archived.
+Oversized or malformed trees are not destructively truncated. Reference documents
+are displayed in a flat library; legacy book organization is not deleted.
+
+Before deployment, snapshot ShreckWorld SQL and media. Deploy the backend before
+the companion frontend; rollback to older application code still reads the
+compatibility tree, while a snapshot restores the exact former placement data.
+PDF/DOCX narrative reading is supported by existing readers; Architect's current
+Markdown-only analysis contract is unchanged by this organization update.

@@ -24,6 +24,7 @@ class PlayTable(Base):
     scene_id: Mapped[int | None] = mapped_column(Integer)
     # The tournament or hunt that everybody plays now: {"kind", "id"}, services/play_activities.py.
     activity: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    ledger_sharing: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     # Goes up with every change of the stage, so that a page never puts an older state over a newer one.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -94,6 +95,7 @@ class PlayScene(Base):
     shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     is_map: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    folder: Mapped[list | None] = mapped_column(JSON)
     picture_id: Mapped[str | None] = mapped_column(ForeignKey("play_pictures.id", ondelete="SET NULL"))
     # Everything on the scene is measured in the pixels of its picture.
     width: Mapped[int] = mapped_column(Integer, nullable=False)

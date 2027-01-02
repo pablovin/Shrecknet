@@ -14,12 +14,12 @@ from app.api.routers.game_rules import read_kg_object
 from app.api.routers.shrecktables import _table as member_table
 from app.db.session import get_db, session_factory
 from app.integrations.worlds import resolve_world
-from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare
+from app.schemas.play_library import LibraryRead, NpcCreate, NpcUpdate, PictureReveal, PictureUpdate, SceneShare, SceneFolder, LedgerShare
 from app.schemas.play_stage import (FogStroke, NpcGroup, PictureRead, SceneCreate, SceneLay, SceneUpdate, ShapeCreate, Signal, StageRead, TokenCreate,
                                     TokenMove, TokenStatuses, TokenUpdate, TurnEnd, TurnsWrite)
 from app.schemas.play_table import (ActivityWrite, CharacterWrite, GameMasterWrite, LentSheets, MessagePage, MessageRead, MessageWrite, PlayTableRead, RollAnswer,
                                     RollRequestCreate, RollRequestsRead, RoomRead)
-from app.services import play_activities, play_library, play_pictures, play_requests, play_stage
+from app.services import play_activities, play_library, play_ledger_sharing, play_pictures, play_requests, play_stage
 from app.services import play_table as service
 
 router = APIRouter(prefix="/api/v1/shrecktables/tables/{table_id}/play", tags=["Play Table"])
@@ -288,6 +288,28 @@ def signal(table_id: int, payload: Signal, principal: ShrecknetPrincipal = Depen
 @router.get("/library", response_model=LibraryRead)
 def read_library(table_id: int, principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
     return play_library.read(session, member_table(session, table_id, principal), principal)
+
+
+@router.get("/revealed-ledgers", response_model=list[str])
+def revealed_ledgers(table_id: int, ontology_id: int = Query(ge=1), principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    return play_ledger_sharing.visible_ids(session, table, principal) if table.ontology_id == ontology_id else []
+
+
+@router.post("/ledger-sharing", response_model=LibraryRead)
+def share_ledger(table_id: int, payload: LedgerShare, token: str = Depends(oauth2_scheme),
+                 principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_ledger_sharing.change(session, table, principal, token, payload)
+    return play_library.read(session, table, principal)
+
+
+@router.put("/scenes/{scene_id}/folder", response_model=LibraryRead)
+def move_scene(table_id: int, scene_id: int, payload: SceneFolder,
+               principal: ShrecknetPrincipal = Depends(get_current_user), session: Session = Depends(get_db)):
+    table = member_table(session, table_id, principal)
+    play_library.move_scene(session, table, scene_id, payload, principal)
+    return play_library.read(session, table, principal)
 
 
 @router.patch("/scenes/{scene_id}", response_model=LibraryRead)

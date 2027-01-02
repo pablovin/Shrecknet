@@ -64,6 +64,18 @@ async def fetch_ledger_access(ontology_id: int, token: str, table_id: int | None
         return frozenset(), frozenset()
 
 
+async def fetch_table_reveals(table_id: int, ontology_id: int, token: str) -> frozenset[str]:
+    """Table-specific read-only grants; never grant mechanical access."""
+    try:
+        data = await _read(f"/api/v1/shrecktables/tables/{table_id}/play/revealed-ledgers", token,
+                           [("ontology_id", str(ontology_id))])
+        if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+            return frozenset()
+        return frozenset(data)
+    except BlueprintUnavailable:
+        return frozenset()
+
+
 async def _read(path: str, token: str, params: list[tuple[str, str]] | None = None) -> Any:
     base_url = get_settings().shreckworld_base_url
     if not base_url:

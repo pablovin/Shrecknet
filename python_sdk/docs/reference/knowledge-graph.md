@@ -8,7 +8,7 @@ Blueprint-built objects (`/knowledge-graph/ontologies/{ontology_id}`); values ar
 
 List object summaries of a world, optionally by blueprint entity type or name.
 
-`table_id` is a Play Table that the user leads: hidden sheets that are on it are then included.
+`table_id` is a Play Table that the user leads (hidden sheets on it), or belongs to (read-only revealed Ledgers).
 
 ### `create(self, ontology_id, *, entity_id, alias, text='', node_avatar_url=None, values=None, gm_only=False)`
 
@@ -20,7 +20,7 @@ With `gm_only` nobody but Game Masters, admins and its owner can see it.
 
 Fetch one object with values, links and blueprint drift warnings.
 
-`table_id` is a Play Table that the user leads: a hidden sheet that is on it can then be read.
+`table_id` is a Play Table that the user leads (hidden sheets on it), or belongs to (read-only revealed Ledgers).
 
 ### `update(self, ontology_id, object_id, *, expected_revision, alias=None, text=None, node_avatar_url=None, values=None, remove_property_ids=None, drop_retired_values=False, gm_only=None, table_id=None)`
 

@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config_store import get_settings
 from app.core.roles import has_role
-from app.integrations.shreckworld_blueprints import fetch_blueprint, fetch_table_sheets, fetch_ledger_access
+from app.integrations.shreckworld_blueprints import fetch_blueprint, fetch_table_sheets, fetch_ledger_access, fetch_table_reveals
 from app.models.ontology import Ontology
 from app.models.user import User, UserRole
 from app.schemas.knowledge_graph import (
@@ -131,6 +131,7 @@ class KnowledgeGraphService:
         self.table = NO_TABLE
         self.assigned: frozenset[str] = frozenset()
         self.managed: frozenset[str] = frozenset()
+        self.revealed: frozenset[str] = frozenset()
 
     async def borrow_from(self, table_id: int, ontology_id: int, token: str) -> None:
         """For the rest of this request, what the Play Table lends to its Game Master, if the user is that (KNOWLEDGE_GRAPH_API.md, "Access")."""
@@ -139,10 +140,11 @@ class KnowledgeGraphService:
 
     async def load_assignments(self, ontology_id: int, token: str, table_id: int | None = None) -> None:
         self.assigned, self.managed = await fetch_ledger_access(ontology_id, token, table_id)
+        self.revealed = await fetch_table_reveals(table_id, ontology_id, token) if table_id is not None else frozenset()
 
     # -- shared helpers -------------------------------------------------
     def _viewer(self, actor: User) -> Viewer:
-        return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor), table=self.table, assigned=self.assigned | self.managed)
+        return Viewer(actor.id, sees_all=_is_admin(actor) or _is_game_master(actor), table=self.table, assigned=self.assigned | self.managed | self.revealed)
 
     async def _require_ontology(self, ontology_id: int) -> None:
         if await self.sql_session.get(Ontology, ontology_id) is None:

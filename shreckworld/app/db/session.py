@@ -87,8 +87,8 @@ def create_schema() -> None:
         for table, additions in {
             "game_engine_contests": {"table_id": "INTEGER"},
             "game_engine_hunts": {"table_id": "INTEGER"},
-            "play_tables": {"scene_id": "INTEGER", "revision": "INTEGER NOT NULL DEFAULT 0", "activity": "JSON"},
-            "play_scenes": {"user_id": "VARCHAR(64)", "shared": "BOOLEAN NOT NULL DEFAULT 0", "turns": "JSON"},
+            "play_tables": {"scene_id": "INTEGER", "revision": "INTEGER NOT NULL DEFAULT 0", "activity": "JSON", "ledger_sharing": "JSON"},
+            "play_scenes": {"user_id": "VARCHAR(64)", "shared": "BOOLEAN NOT NULL DEFAULT 0", "turns": "JSON", "folder": "JSON"},
             "play_pictures": {"shared": "BOOLEAN NOT NULL DEFAULT 0", "revealed": "BIGINT"},
             "play_undos": {"scene_id": "INTEGER"},
             "play_messages": {"run": "JSON"},

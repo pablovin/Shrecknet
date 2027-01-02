@@ -36,6 +36,7 @@ MAX_INPUTS, MAX_STEPS, MAX_OUTCOMES = 20, 50, 20
 MAX_CALL_DEPTH, MAX_RUN_STEPS = 4, 1000
 MAX_EFFECTS = 10
 MAX_ENTRY_FIELDS, MAX_ENTRY_TEXT = 20, 500
+MAX_TEXT_OPTIONS = 20
 MAX_MESSAGE = 300
 MESSAGE_NAME = re.compile(r"\{([a-z][a-z0-9_]{0,39})(\.opposite)?\}")
 MAX_SEMANTIC_TYPES = 10
@@ -288,6 +289,17 @@ class _Validator:
             self.error(f"{path}.max", "Must not be less than min")
         elif "default" in bounds and not bounds.get("min", -math.inf) <= bounds["default"] <= bounds.get("max", math.inf):
             self.error(f"{path}.default", "Must lie between min and max")
+
+    def text_options(self, path: str, item: Mapping[str, Any]) -> None:
+        """The texts a `text` input offers; no other is taken then."""
+        options = item["options"]
+        if (not isinstance(options, list) or not 2 <= len(options) <= MAX_TEXT_OPTIONS
+                or not all(isinstance(option, str) and option.strip() == option and 1 <= len(option) <= 100 for option in options)
+                or len(set(options)) != len(options)):
+            self.error(f"{path}.options", f"Must be a list of 2 to {MAX_TEXT_OPTIONS} different texts of 1 to 100 characters, "
+                                          "without spaces around them")
+        elif "default" in item and item["default"] not in options:
+            self.error(f"{path}.default", "Must be one of the options")
 
     def property_input(self, path: str, item: Mapping[str, Any]) -> None:
         """A property chosen by `semantic_type` when the rule runs, or the one named `property`."""
@@ -695,12 +707,16 @@ def _check(v: _Validator, document: Any, load_rule: RuleLoader | None,
             v.keys(path, item, {"key", "kind", "label", "default", "min", "max", "integer"}, {"key", "kind", "label"})
             v.number_input(path, item)
         elif kind == "text":
-            v.keys(path, item, {"key", "kind", "label", "default", "optional"}, {"key", "kind", "label"})
+            v.keys(path, item, {"key", "kind", "label", "default", "optional", "options", "multiline"}, {"key", "kind", "label"})
+            if not isinstance(item.get("multiline", False), bool) or item.get("multiline") and "options" in item:
+                v.error(f"{path}.multiline", "Must be true or false, and never true beside options")
             default = item.get("default", "-")
             if not isinstance(default, str) or not default.strip() or len(default) > MAX_ENTRY_TEXT:
                 v.error(f"{path}.default", f"Must be non-empty text of at most {MAX_ENTRY_TEXT} characters")
             if not isinstance(item.get("optional", False), bool):
                 v.error(f"{path}.optional", "Must be true or false")
+            if "options" in item:
+                v.text_options(path, item)
         else:
             v.error(f"{path}.kind", "Must be 'object', 'linked', 'property', 'entry', 'entries', 'number', 'boolean' or 'text'")
         if "label" in item:
@@ -1261,6 +1277,28 @@ def effect_property(effect: Mapping[str, Any], inputs: Mapping[str, Mapping[str,
     return (inputs.get(effect["entry"]) or {}).get("list") if "entry" in effect else effect.get("list")
 
 
+def written_texts(document: Mapping[str, Any], bound: Mapping[str, Mapping[str, Any]], blueprint: Blueprint) -> dict[str, str]:
+    """`text` input key -> what the property that the rule sets to it says now.
+
+    Only for a property found by name of an object in `bound` (object input key -> object), and
+    only where it has a text. It shows which of the input's options counts at present.
+    """
+    inputs = {item["key"]: item for item in document["inputs"]}
+    found: dict[str, str] = {}
+    for effect in outcome_effects(document):
+        kind, key = reference(effect.get("value")) or (None, None)
+        prop = inputs.get(effect.get("property"))
+        if kind != "text" or prop is None or not found_by_name(prop) or prop["object"] not in bound:
+            continue
+        obj = bound[prop["object"]]
+        pid, _ = blueprint.property_named(str(obj["entity_id"]), prop["property"])
+        slots = (obj.get("values") or {}).get(pid)
+        value = slots.get(effect.get("slot", CURRENT_VALUE)) if isinstance(slots, Mapping) else None
+        if isinstance(value, str):
+            found[key] = value
+    return found
+
+
 def effect_targets(document: Mapping[str, Any], load_rule: RuleLoader, depth: int = 0) -> list[str]:
     """Object and linked input keys whose objects the rule can write to, whatever the outcome.
 
@@ -1446,6 +1484,8 @@ def _text_value(item: Mapping[str, Any], given: Mapping[str, Any]) -> str | None
         raise RuleRunError(f"Fill in {item['label']}")
     if value is not None and len(value) > MAX_ENTRY_TEXT:
         raise RuleRunError(f"{item['label']} has at most {MAX_ENTRY_TEXT} characters")
+    if value is not None and "options" in item and value not in item["options"]:
+        raise RuleRunError(f"{item['label']} must be one of: {', '.join(item['options'])}")
     return value
 
 

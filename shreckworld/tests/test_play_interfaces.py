@@ -499,6 +499,76 @@ def test_generic_action_uses_published_rule_and_rejects_outside_roster(world, ad
     assert first["id"] == second["id"] and first["dice"][0]["total"] == 4 and not dice
 
 
+def test_an_instance_says_which_choice_counts_now_and_which_actions_roll(world, admin, api, ids, monkeypatch):  # noqa: F811
+    from test_game_rules import _create, _publish
+    monkeypatch.setattr("app.integrations.ontologies.shrecknet_read", lambda *_: {"id": 7, "name": "Factory", "description": None})
+    call, graph, dice = world
+    client, headers, _ = api
+    monkeypatch.setattr("app.integrations.knowledge_graph.write_values", lambda ontology_id, object_id, token, revision, values, *_a, **_k: graph.change(
+        ontology_id, token, {"idempotency_key": str(len(graph.sent)), "release": [], "changes": [{"object_id": object_id, "expected_revision": revision, "values": values}]})[0])
+    edit(lambda db, revision: studio.create_property(db, 7, ids["Robot"], {"name": "Mood", "data_type": "text", "cardinality": "one",
+         "value_schema": {"current_value": {"type": "text", "required": True, "nullable": True}}}, revision, "1"))
+    from app.db.session import session_factory
+    with session_factory()() as db:
+        mood = next(p["id"] for p in studio.stored_graph(db, 7)["properties"] if p["name"] == "Mood")
+    who, found = {"key": "who", "kind": "object", "label": "Who"}, {"key": "mood", "kind": "property", "label": "Mood", "object": "who", "property": "Mood"}
+    _as("admin")
+    choose = _create(client, headers, "Choose Mood", {"format": "shreck-rule/1", "inputs": [
+        who, {"key": "to", "kind": "text", "label": "Mood", "options": ["Calm", "Angry"]}, found],
+        "outcomes": [{"key": "done", "label": "Done", "effects": [{"op": "set", "property": "mood", "value": {"text": "to"}}]}]})
+    roll_ = _create(client, headers, "Roll Mood", {"format": "shreck-rule/1", "inputs": [who, found],
+        "steps": [{"id": "roll", "op": "roll", "count": 1, "sides": 6}],
+        "outcomes": [{"key": "done", "label": "Done", "effects": [{"op": "set", "property": "mood", "value": "Angry"}]}]})
+    _publish(client, headers, choose, roll_, name="Moods")
+    body = {"format": "shreck-play-interface/1", "pages": [{"title": "Mood", "components": [
+        {"type": "rule", "key": key, "label": key, "rule": name, "bindings": {"who": "ledger"}} for key, name in (("choose", "Choose Mood"), ("roll", "Roll Mood"))]}]}
+    item = published(admin, key="mood", body=body)
+    version = next(x for x in call("GET", "/play-interfaces", params={"object_id": "bolt"}) if x["id"] == item["id"])
+    run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"], version_id=version["version_id"], object_id="bolt")
+    path = "/play-interfaces/instances/" + run["id"]
+    assert run["rolling_actions"] == ["roll"] and run["action_values"] == {"choose": {}, "roll": {}}
+    assert next(spec for spec in run["action_inputs"]["choose"] if spec["key"] == "to")["options"] == ["Calm", "Angry"]
+    act = {"expected_revision": run["revision"]}
+    call("POST", path + "/actions", 422, action="choose", request_id="1", inputs={"to": "Sad"}, **act)
+    call("POST", path + "/actions", action="choose", request_id="2", inputs={"to": "Calm"}, **act)
+    assert graph.objects["bolt"].values[mood]["current_value"] == "Calm"
+    assert call("GET", path)["action_values"]["choose"] == {"to": "Calm"}
+
+
+def test_a_gm_action_runs_for_each_ticked_record_and_starts_with_a_records_value(world, admin, api, ids):  # noqa: F811
+    from app.db.session import session_factory
+    from app.models.play_table import PlayCharacter
+    from app.models.shrecktables import Table, TableMember
+    from test_game_rules import _create
+    client, headers, _ = api
+    call, _, _ = world
+    _as("admin")
+    _create(client, headers, "Note", {"format": "shreck-rule/1", "inputs": [{"key": "who", "kind": "object", "label": "Who"}, {"key": "year", "kind": "number", "label": "Year"}],
+                                      "outcomes": [{"key": "done", "label": "Done"}]})
+    action = {"type": "rule", "key": "note", "label": "Note", "rule": "Note", "bindings": {"who": "group"}, "each": "who", "prefill": {"year": {"role": "main", "field": "Oil"}}}
+    group = {"key": "group", "label": "Group", "for": ["Robot"], "min": 1, "max": 9, "all": True}
+    body = {"format": "shreck-play-interface/1", "participants": [group, {"key": "main", "label": "Main", "for": ["Robot"]}], "pages": [{"title": "Note", "components": [action]}]}
+    problems = lambda **changed: made(admin, key="bad" + str(len(str(changed))), types=(), type="gm", body={**body, "pages": [{"title": "Note", "components": [{**action, **changed}]}]})["problems"]  # noqa: E731
+    assert problems(each="other") and problems(prefill={"year": {"role": "group", "field": "Oil"}})
+    assert problems(prefill={"missing": {"role": "main", "field": "Oil"}}) and problems(prefill={"year": {"role": "main", "field": "Unheard of"}})
+    item = published(admin, key="note", body=body, types=(), type="gm")
+    with session_factory()() as db:
+        table = Table(world_id="world-7", ontology_id=7, name="Test", created_by="1")
+        table.memberships = [TableMember(user_id="3")]
+        db.add(table)
+        db.flush()
+        # Who left the table plays nobody there any more.
+        db.add_all([PlayCharacter(table_id=table.id, user_id="3", object_id="bolt"), PlayCharacter(table_id=table.id, user_id="9", object_id="old")])
+        db.commit()
+        table_id = table.id
+    _as("admin")
+    option = next(x for x in call("GET", "/play-interfaces", params={"table_id": table_id}) if x["id"] == item["id"])
+    assert option["body"]["participants"][0]["all"] and option["body"]["pages"][0]["components"][0]["prefill"] == action["prefill"]
+    run = call("POST", "/play-interfaces/instances", 201, interface_id=item["id"], version_id=option["version_id"], table_id=table_id, participants={"group": ["bolt"], "main": ["bolt"]})
+    assert run["table_ids"] == ["bolt"]
+    _as("player", "3")
+
+
 BONUS_ROLL = {
     "format": "shreck-rule/1",
     "inputs": [{"key": "who", "kind": "object", "label": "Who"},

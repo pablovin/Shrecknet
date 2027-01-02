@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import ShrecknetPrincipal
 from app.models.game_engine import GameExecution
 from app.models.play_table import PlayCharacter, PlayMessage, PlayTable, PlayToken
-from app.models.shrecktables import Table
+from app.models.shrecktables import Table, TableMember
 from app.schemas.play_table import ActivityWrite, MessageRead, MessageWrite, RoomRead
 from app.services import dice_colours, game_rules, interface_documents, ledger_assignments, play_activities
 from app.services import game_rule_engine as engine
@@ -60,6 +60,13 @@ def lent_sheets(session: Session, table: Table, principal: ShrecknetPrincipal) -
     if state.scene_id is not None:
         sheets.update(card.get("object_id") for card in session.scalars(select(PlayToken.card).where(PlayToken.scene_id == state.scene_id)) if card)
     return {"ontology_id": table.ontology_id, "sheets": sorted(sheets - {None}), "members": sorted(members)}
+
+
+def characters_of(session: Session, table_id: int) -> set[str]:
+    """The records that the members of a table play, chosen or assigned."""
+    chosen = session.scalars(select(PlayCharacter.object_id).join(TableMember, (TableMember.table_id == PlayCharacter.table_id) & (TableMember.user_id == PlayCharacter.user_id))
+                             .where(PlayCharacter.table_id == table_id))
+    return {ident for ident in (*chosen, *(ident for _, ident in ledger_assignments.member_grants(session, table_id))) if ident}
 
 
 def room(session: Session, table: Table, principal: ShrecknetPrincipal) -> dict:

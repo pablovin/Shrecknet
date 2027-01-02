@@ -682,6 +682,8 @@ A bonus, with the passions slice's additions. *Inspiration* writes it and *Skill
 | `semantic_type` | `property` only: the blueprint `semantic_type` the property must carry, at most 100 characters, or a list of 1 to 10 different ones of which it carries one. Required unless `property` is given. |
 | `property` | `property` only, instead of `semantic_type`: the name of the property, at most 200 characters, ignoring case (decision 21). |
 | `optional` | Default `false`. On a `property` found by name: the object may lack the property. On a `text`: it may stay empty. |
+| `options` | `text`, optional: 2 to 20 different texts of 1 to 100 characters, the only ones the input takes. A `default` must be one of them. Another text is refused. |
+| `multiline` | `text`, optional: `true` offers a field of several lines. Not together with `options`. |
 | `list` | `entry` and `entries`, required: the key of a `property` input declared before it, not an optional one, whose property is a [list property](LIST_PROPERTIES.md). |
 | `where` | `entry` and `entries`, optional: the entries that can be chosen, as 1 to 20 `field: literal` pairs that must all be equal. An empty true/false field counts as `false`. |
 | `relationship` | `linked` only, required: the name or inverse name of a blueprint relationship, at most 200 characters (decision 13). |
@@ -794,7 +796,7 @@ when the outcome matches:
 
 | `op` | Fields | Does |
 | --- | --- | --- |
-| `set` | `property` (a property input key), `slot` (default `current_value`), `value` (a number or condition expression) | Sets a value slot. |
+| `set` | `property` (a property input key), `slot` (default `current_value`), `value` (a number or condition expression; for a text property a literal text or `{"text": "<text input key>"}`) | Sets a value slot. |
 | `add` | `list` (a property input key), `values` | Adds an entry at the end of a [list property](LIST_PROPERTIES.md). |
 | `change` | `entry` (an entry input key), or `list` and optionally `where`; `values` | Changes the given fields of the chosen entry, or of every entry that fits `where` (all of them without it). |
 | `remove` | `entry`, or `list` and optionally `where` | Removes the same entries. |

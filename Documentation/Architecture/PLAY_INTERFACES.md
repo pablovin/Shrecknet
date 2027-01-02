@@ -58,6 +58,21 @@ already started runs use their version. If the active ruleset changes, further r
 Only the launcher advances or finishes an instance. A GM Side body can declare `shareable: true` and the GM can launch with `shared: true` at a table. Only enrolled members with a personal Ledger in the roster can open the shared instance; unseen records stay hidden. Actions default to `actor: "launcher"`; a shareable interface can declare `actor: "participant"` for player actions that act for and change only personal Ledgers. Authority, record access, membership and personal association are rechecked on every operation. Conditional page transitions, automatic triggering, reusable transaction/catalog components and conversion
 of legacy body formats to generic components are later extensions. Existing specialized interfaces remain usable without conversion.
 
+### One action for several records
+
+- A participant role with `"all": true` takes everybody who fits without a question, as long as they are at most `max`. With more, the
+  launcher chooses as usual. This is the client's work: the launch still names every record, and the server checks them as always.
+- An action's `each` names one of its bound inputs. The page then lists the records of that role with check boxes, and the client starts the
+  rule once for each ticked one, each with its own `request_id`. Every run has its own record, effects and line in the table's log. There is
+  no common transaction: when one fails, the others stand, and repeating a request with the same `request_id` changes nothing twice.
+  An action with `actor: "participant"` can't have it.
+- An action's `prefill` lets a number or text input start with what a record says, and the value stays editable:
+  `"prefill": {"year": {"role": "campaign", "field": "Current Year"}}`. The role has `max: 1`. The field follows renames like `fields` does.
+- An instance answers with `table_ids`, the participants that members of its table play (chosen or assigned), for its launcher only. They
+  are ticked at first.
+
+A ShreckWorld older than 2027-01-02 refuses a body with `all`, `each` or `prefill`.
+
 ### Colours
 
 The body can have a `theme` with the colours of a [sheet layout](CHARACTER_SHEETS.md) (`paper`, `ink`, `heading`, `subheading`, `panel`,
@@ -75,7 +90,7 @@ Under `/api/v1/game-engine/worlds/{world_id}/play-interfaces`:
 | GET | / | Published launch options; `object_id` for User Side, `table_id` for GM Side |
 | GET | /instances | The caller's active instances for the same object/table scope |
 | POST | /instances | Launch selected `interface_id`, `version_id`, optional `object_id`, `table_id`, `shared`, `participants` role-to-id-list |
-| GET | /instances/{id} | Current page, definition, participant records and active-rule input specs |
+| GET | /instances/{id} | Current page, definition, participant records and active-rule input specs (`action_inputs`). `action_values`: for each action, text input key to what the property that the rule writes it to says now. `rolling_actions`: the actions whose rule rolls dice. `/instances` returns the same |
 | PATCH | /instances/{id} | Set page with `expected_revision` |
 | POST | /instances/{id}/finish | Finish with page and expected revision |
 | POST | /instances/{id}/actions | Invoke current-page action key, inputs, `expected_revision` and per-click `request_id`; returns existing ExecutionRead |

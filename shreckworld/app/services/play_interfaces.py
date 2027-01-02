@@ -77,6 +77,8 @@ def _analysed(kind: str, text: str) -> tuple[tuple[dict[str, str], ...], tuple[R
                 path = ("pages", i, "components", j)
                 if isinstance(component, Action):
                     refs.append(Reference("rule", component.rule, (*path, "rule")))
+                    refs.extend(Reference("property", given.field, (*path, "prefill", key, "field"), about="")
+                                for key, given in component.prefill.items())
                 elif isinstance(component, Records):
                     refs.extend(Reference("property", name, (*path, "fields", k), about="")
                                 for k, name in enumerate(component.fields))
@@ -176,6 +178,11 @@ def check(world: World, document: Mapping[str, Any]) -> tuple[list[dict[str, str
                 if set(component.bindings) != required:
                     problems.append(_problem("error", f"body.pages.{i}.components.{j}.bindings",
                                              "Bind every object or linked rule input, and only those inputs"))
+                typed = {item["key"] for item in inputs if item["kind"] in {"number", "text"}}
+                problems += [_problem("error", f"body.pages.{i}.components.{j}.prefill.{key}", "Only a number or text input of the rule can be filled in")
+                             for key in component.prefill if key not in typed]
+                if component.actor == "participant" and component.each:
+                    problems.append(_problem("error", f"body.pages.{i}.components.{j}.each", "A participant acts for one record at a time"))
     for ref in resolved:
         if not ref["ids"] and len(problems) < MAX_PROBLEMS:
             problems.append(_problem("error" if about.kind == "generic" else "warning", dotted(("body", *ref["path"])), "this world has " + _UNKNOWN[ref["kind"]].format(ref["name"])))

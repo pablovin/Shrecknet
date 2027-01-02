@@ -14,7 +14,7 @@ from app.models.play_interfaces import PlayInterfaceInstance, PlayInterfaceVersi
 from app.models.shrecktables import Table
 from app.schemas.game_rules import LiveRunCreate
 from app.schemas.interface_runtime import Action, GenericBody, Invoke, Launch, Move, SheetAction
-from app.services import game_play, game_rules, interface_documents, ledger_assignments, play_interfaces, play_table
+from app.services import game_play, game_rule_engine, game_rules, interface_documents, ledger_assignments, play_interfaces, play_table
 
 
 def authority(session, world, principal, side, table_id):
@@ -168,9 +168,9 @@ def _entry_for(version, page, action, entries):
 
 
 def state(session, world, principal, token, ident):
-    row, version, _, objects, body, blueprint, launcher, personal = _context(session, world, principal, token, ident)
+    row, version, table, objects, body, blueprint, launcher, personal = _context(session, world, principal, token, ident)
     active, entries, _ = game_rules.active_version(session, world)
-    actions, definitions = {}, {}
+    actions, definitions, current, rolling = {}, {}, {}, []
     if active and active.id == row.ruleset_version_id:
         for component in body.pages[row.page].components:
             if isinstance(component, Action) and (launcher or component.actor == "participant"):
@@ -178,10 +178,15 @@ def state(session, world, principal, token, ident):
                 if entry:
                     actions[component.key] = entry["document"]["inputs"]
                     definitions[component.key] = entry["definition_id"]
+                    bound = {key: objects[ids[0]].model_dump() for key, role in component.bindings.items()
+                             if len(ids := row.participants.get(role, [])) == 1 and ids[0] in objects}
+                    current[component.key] = game_rule_engine.written_texts(entry["document"], bound, blueprint)
+                    if game_rule_engine.rolls_dice(entry["document"], game_rules.version_loader(entries)):
+                        rolling.append(component.key)
     ledger = next((objects[ident] for ident in row.participants.get("ledger", []) if ident in objects), None)
     return {"id": row.id, "title": version.document["title"], "theme": _theme(session, world, body, blueprint, ledger.entity_id if ledger else None), "interface_id": version.interface_id, "action_inputs": actions, "action_definitions": definitions,
-            "revision": row.revision, "page": row.page, "finished": row.finished, "can_advance": launcher, "shared": row.shared,
-            "personal_ids": sorted(personal), "body": body.model_dump(by_alias=True),
+            "action_values": current, "rolling_actions": rolling, "revision": row.revision, "page": row.page, "finished": row.finished, "can_advance": launcher, "shared": row.shared,
+            "personal_ids": sorted(personal), "table_ids": sorted(play_table.characters_of(session, table.id) & objects.keys()) if table and launcher else [], "body": body.model_dump(by_alias=True),
             "participants": {role: [ident for ident in ids if ident in objects] for role, ids in row.participants.items()},
             "records": {ident: {"id": obj.id, "alias": obj.alias, "entity_name": obj.entity_name,
                                 "values": {prop["name"]: obj.values.get(pid, {}) for pid, prop in blueprint.sheet_properties(obj.entity_id)}}

@@ -2301,6 +2301,33 @@ def test_text_inputs_are_checked_and_passed_to_called_rules():
     assert _errors(caller, loader(deed))["steps[0].inputs.what"] == "Must name a text input of this rule"
 
 
+def test_a_text_input_can_offer_the_only_texts_it_takes():
+    document = copy.deepcopy(DEED)
+    document["inputs"][1]["options"] = ["Cut", "Burn"]
+    document["inputs"][2].update(options=["No reason", "Luck"])
+    engine.validate_document(document)
+
+    def kinds(**typed):
+        record = engine.run(document, _list_blueprint(), {"knight": _hurt()}, {}, dice(), numbers=typed, new_id=lambda: "new")
+        return [effect["value"].get("kind") for effect in record["effects"]]
+
+    assert kinds(what="Burn") == ["Burn", "No reason", None]
+    for typed, message in (({"what": "burn"}, "What happened must be one of: Cut, Burn"), ({}, "Fill in What happened"),
+                           ({"what": "Cut", "why": "Fate"}, "Reason must be one of")):
+        with pytest.raises(engine.RuleRunError, match=message):
+            kinds(**typed)
+    for options in ("Cut", ["Cut"], ["Cut", "Cut"], ["Cut", " Burn"], ["Cut", 3], [str(i) for i in range(21)]):
+        document["inputs"][1]["options"] = options
+        assert "Must be a list of 2 to 20 different texts" in _errors(document)["inputs[1].options"]
+    document["inputs"][1]["options"] = ["Cut", "Burn"]
+    document["inputs"][2]["default"] = "Fate"
+    assert _errors(document) == {"inputs[2].default": "Must be one of the options"}
+    document["inputs"][2] = {**DEED["inputs"][2], "multiline": True}
+    engine.validate_document(document)
+    document["inputs"][1]["multiline"] = True
+    assert "never true beside options" in _errors(document)["inputs[1].multiline"]
+
+
 def test_a_run_takes_long_texts_but_no_long_ids():
     from fastapi import HTTPException
     from app.schemas.game_rules import SandboxRunCreate

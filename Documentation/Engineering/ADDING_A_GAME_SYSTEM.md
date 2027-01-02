@@ -118,7 +118,7 @@ Prove the doubtful ones with a small rule in the sandbox of Game Rules, which ca
 | Experience: ticks, points to spend | data, as a rule or a procedure. The `improve` step rolls above a value to raise it |
 | Tables with ranges, tables that lead to tables | data in creation and procedures (`table`). Rules have no tables: use `if` for a small one |
 | Levels or classes that change many values | data, as a procedure. A type has only one, so everything guided for a character shares it: begin it with a choice of what to do |
-| A rule that sets a text (a class, a state) on a property | engine. Rules set numbers and yes/no values, and write texts only into list entries. Procedures and creation set texts |
+| A rule that sets a text (a class, a state) on a property | engine. A rule sets a text from a `text` input, which can offer a fixed choice (`options`), or a text written in the rule |
 | Rules that create objects or change links | engine. The market, creation and procedures can do it |
 | A fight of one against one, in rounds | data, a contest |
 | A fight of groups, positions, a map | by hand at the [Play Table](../Architecture/PLAY_TABLE.md); initiative too |

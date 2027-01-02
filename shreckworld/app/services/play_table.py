@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -161,6 +161,25 @@ def messages(session: Session, table_id: int, user_id: str, *, before: int | Non
         query = query.where(PlayMessage.id < before)
     rows = list(session.scalars(query.order_by(PlayMessage.id.desc()).limit(LATEST + 1)))
     return rows[:LATEST][::-1], len(rows) > LATEST
+
+
+def remove_messages(session: Session, table: Table, principal: ShrecknetPrincipal, message_id: int | None = None) -> None:
+    """Remove a visible line (author or active GM), or clear the table log (active GM only)."""
+    leads = game_master_of(session, table.id) == principal.user_id
+    if message_id is None:
+        if not leads:
+            raise HTTPException(403, "Only the active Game Master can clear the chat")
+        session.execute(delete(PlayMessage).where(PlayMessage.table_id == table.id))
+    else:
+        row = session.scalar(select(PlayMessage).where(PlayMessage.table_id == table.id,
+                                                       PlayMessage.id == message_id, _visible(principal.user_id)))
+        if row is None:
+            raise HTTPException(404, "Message not found")
+        if not leads and row.user_id != principal.user_id:
+            raise HTTPException(403, "Only the author or Game Master can remove a message")
+        session.delete(row)
+    session.commit()
+    live_tables.tell(table.id, "log")
 
 
 def missed(session: Session, table_id: int, user_id: str, after: int) -> list[PlayMessage] | None:

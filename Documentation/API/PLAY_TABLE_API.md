@@ -283,3 +283,9 @@ for seat/map workflows; opening any assigned sheet does not need to change it.
   a mismatched world. Shrecknet uses this caller-scoped contract for table-aware Ledger reads.
   Existing public or independently granted access is unaffected when a reveal is withdrawn.
   Invalid/unauthorized object IDs are rejected; nonmembers cannot obtain grants.
+
+### Log moderation and dropped Ledger tokens
+
+- `DELETE /messages/{message_id}`: author or active GM, visible messages only. `DELETE /messages`: active GM only, clears the entire table log, including historical pages. Both return 204. Neither reverses game executions.
+- The SSE `log` view contains the viewer-specific `MessagePage` snapshot, on connection and moderation, so removed messages disappear from open tables.
+- `POST /tokens` optionally accepts `picture_id` (an accessible picture in this table), `card` (a GM-only token card with `object_id`), `ledger_link: true` (direct dossier shortcut), and the existing `x`/`y` map coordinates, for a single-step Ledger token creation. Visible linked tokens return a `ledger_id`; accessing that Ledger still requires ordinary Ledger authorization.

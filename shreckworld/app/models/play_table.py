@@ -41,7 +41,7 @@ class PlayCharacter(Base):
 
 
 class PlayMessage(Base):
-    """One line of the table's log: something said, a roll or a note of the table itself. Never changed or deleted."""
+    """One line of the table's log: something said, a roll or a note of the table itself. May be removed by its author or the active Game Master."""
 
     __tablename__ = "play_messages"
     __table_args__ = (UniqueConstraint("table_id", "user_id", "idempotency_key", name="uq_play_message_idempotency"),

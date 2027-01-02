@@ -86,12 +86,17 @@ class TokenCreate(_Strict):
     count: int = Field(default=1, ge=1, le=20)
     x: Place | None = None
     y: Place | None = None
+    picture_id: str | None = Field(default=None, max_length=36)
+    card: TokenCard | None = None
+    ledger_link: bool = False
 
     @model_validator(mode="after")
     def _is_somebody(self) -> "TokenCreate":
         if self.name is None and self.npc_id is None:
             raise ValueError("name or npc_id is needed")
-        if self.npc_id is not None and self.user_id is not None:
+        if self.ledger_link and (not self.card or not self.card.object_id or self.npc_id is not None):
+            raise ValueError("A Ledger token needs its Ledger reference")
+        if self.npc_id is not None and (self.user_id is not None or self.picture_id is not None or self.card is not None):
             raise ValueError("An NPC belongs to the Game Master")
         return self
 
@@ -217,6 +222,7 @@ class TokenRead(BaseModel):
     state: str | None = Field(description="How it fares, in a word that everybody may read.")
     statuses: list[str]
     card: TokenCard | None = Field(description="Only for the Game Master.")
+    ledger_id: str | None = Field(default=None, description="A direct Ledger shortcut on a visible token; does not grant Ledger access.")
     way: list[Point] = Field(description="Where it stood before in this turn. Empty without a turn order, and for players the way of an enemy.")
 
 
